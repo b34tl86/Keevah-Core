@@ -13,20 +13,39 @@ import { EmptyState, ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { ListToolbar } from "@/components/common/ListToolbar";
+import { SortHeader } from "@/components/common/SortHeader";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { signInOptionsQuery } from "@/features/login/api";
 import { tenantQuery, tenantsQuery } from "@/features/tenants/api";
 import { SkeletonRows } from "@/features/users/table-parts";
+import { useListControls, type FilterDef } from "@/hooks/use-list-controls";
 import { can } from "@/lib/capabilities";
 import { errorMessage } from "@/lib/errors";
 import { refocusSoon } from "@/lib/focus";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, humanize } from "@/lib/format";
 import { parseTenantId } from "@/lib/params";
 import type { Member } from "@/types/api";
 import { accessSummary, memberKeys, membersApi, membersQuery, memberStatus, ROLE_ORDER } from "./api";
 import { MemberDialog } from "./MemberDialog";
 
 const PAGE_TITLE = "Members";
+
+type MemberSort = "name" | "email" | "role" | "status";
+type MemberFilter = "role" | "access" | "status";
+
+const SORT_LABELS: Record<MemberSort, string> = { name: "Name", email: "Email", role: "Role", status: "Status" };
+const STATUS_RANK = { Active: 0, Invited: 1, "Invite failed": 2, "Switched off": 3 } as const;
+const SORTERS: Record<MemberSort, (m: Member) => string | number | null> = {
+  name: (m) => m.full_name,
+  email: (m) => m.email,
+  // Equal roles keep the list's own order (role, then name), so a custom role's people stay by name.
+  role: (m) => ROLE_ORDER.indexOf(m.role),
+  status: (m) => STATUS_RANK[memberStatus(m)],
+};
+const INITIAL_SORT: { key: MemberSort; direction: "asc" | "desc" } = { key: "role", direction: "asc" };
+const searchText = (m: Member) =>
+  [m.full_name, m.email, m.role_name, m.extension ?? "", ...(m.departments ?? []).flatMap((d) => [d, humanize(d)])].join(" ");
 
 const STATUS_TONE: Record<ReturnType<typeof memberStatus>, StateTone> = {
   Active: "success",
@@ -83,6 +102,43 @@ function Members({ tenantId }: { tenantId: number }) {
       ),
     [members.data],
   );
+
+  const filters = useMemo<Record<MemberFilter, FilterDef<Member>>>(() => {
+    const roleNames = [...new Set(rows.map((m) => m.role_name))];
+    return {
+      role: { label: "Role", options: roleNames.map((name) => ({ value: name, label: name, test: (m: Member) => m.role_name === name })) },
+      access: {
+        label: "Access",
+        options: [
+          { value: "transcripts", label: "Can read transcripts", test: (m) => m.full_access || m.can_read_transcripts },
+          { value: "export", label: "Can export", test: (m) => m.full_access || m.can_export },
+          { value: "all-departments", label: "All departments", test: (m) => m.full_access || m.departments === null },
+          { value: "some-departments", label: "Some departments", test: (m) => !m.full_access && m.departments !== null },
+        ],
+      },
+      status: {
+        label: "Status",
+        options: ["Active", "Switched off", "Invited"].map((label) => ({
+          value: label,
+          label,
+          // A failed invite is still an invite.
+          test: (m: Member) => {
+            const status = memberStatus(m);
+            return status === label || (label === "Invited" && status === "Invite failed");
+          },
+        })),
+      },
+    };
+  }, [rows]);
+  const controls = useListControls({
+    rows,
+    searchText,
+    sorters: SORTERS,
+    initialSort: INITIAL_SORT,
+    labels: SORT_LABELS,
+    filters,
+    storageKey: `ng:list:members:${tenantId}`,
+  });
 
   const [dialog, setDialog] = useState<{ open: boolean; member: Member | null }>({ open: false, member: null });
   const returnFocus = useRef<HTMLElement | null>(null);
@@ -186,17 +242,20 @@ function Members({ tenantId }: { tenantId: number }) {
         ) : rows.length === 0 ? (
           <EmptyState icon={UsersIcon} title="Nobody here yet" description="Invite the people who answer calls or run the receptionist." />
         ) : (
+          <>
+            <div className="p-(--card-spacing) pb-2">
+              <ListToolbar controls={controls} searchLabel="Find a member" />
+            </div>
           <Table aria-label="Members">
             <TableHeader>
               <TableRow className="hover:bg-transparent">
-                <TableHead scope="col" className="pl-(--card-spacing)">
-                  Name
-                </TableHead>
-                <TableHead scope="col">Role</TableHead>
+                <SortHeader label="Name" sortKey="name" controls={controls} className="pl-(--card-spacing)" />
+                <SortHeader label="Email" sortKey="email" controls={controls} className="hidden md:table-cell" />
+                <SortHeader label="Role" sortKey="role" controls={controls} />
                 <TableHead scope="col" className="hidden md:table-cell">
                   Access
                 </TableHead>
-                <TableHead scope="col">Status</TableHead>
+                <SortHeader label="Status" sortKey="status" controls={controls} />
                 <TableHead scope="col" className="hidden lg:table-cell">
                   Last sign-in
                 </TableHead>
@@ -206,7 +265,14 @@ function Members({ tenantId }: { tenantId: number }) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {rows.map((member) => {
+              {controls.visible.length === 0 && (
+                <TableRow className="hover:bg-transparent">
+                  <TableCell colSpan={7} className="py-8 text-center text-muted-foreground">
+                    No members match.
+                  </TableCell>
+                </TableRow>
+              )}
+              {controls.visible.map((member) => {
                 const status = memberStatus(member);
                 const isMe = member.user_id === me.id;
                 return (
@@ -216,10 +282,11 @@ function Members({ tenantId }: { tenantId: number }) {
                         {member.full_name}
                         {isMe && <span className="ml-1.5 font-normal text-muted-foreground">(you)</span>}
                       </div>
-                      <div className="text-xs break-all text-muted-foreground">{member.email}</div>
+                      <div className="text-xs break-all text-muted-foreground md:hidden">{member.email}</div>
                       {/* Phones: the access summary goes under the name. */}
                       <div className="mt-1 text-xs text-muted-foreground md:hidden">{accessSummary(member)}</div>
                     </TableCell>
+                    <TableCell className="hidden break-all text-muted-foreground md:table-cell">{member.email}</TableCell>
                     <TableCell>
                       <RoleBadge role={member.role} label={member.role_name} />
                     </TableCell>
@@ -249,6 +316,7 @@ function Members({ tenantId }: { tenantId: number }) {
               })}
             </TableBody>
           </Table>
+          </>
         )}
       </Card>
 
