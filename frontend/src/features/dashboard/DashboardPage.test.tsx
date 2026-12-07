@@ -1,4 +1,5 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { createQueryClient } from "@/lib/query-client";
 import { server } from "@/test/msw";
@@ -285,7 +286,9 @@ describe("DashboardPage: the group", () => {
       withApi();
       window.innerWidth = 375;
       const { unmount } = renderRoutes(routes, { path: "/", me: superMe });
-      await screen.findByRole("table", { name: "By organisation" });
+      // On phones the organisations are rows, not a table.
+      await waitFor(() => expect(screen.queryByRole("table", { name: "By organisation" })).not.toBeInTheDocument());
+      expect(await screen.findByRole("list", { name: "By organisation" })).toBeInTheDocument();
       expect(screen.queryByRole("region", { name: /Live calls/ })).not.toBeInTheDocument();
       unmount();
       window.innerWidth = 1280;
@@ -987,5 +990,63 @@ describe("DashboardPage: a new release", () => {
     await screen.findByRole("region", { name: "Headline numbers" });
     expect(asked).toBe(false);
     expect(screen.queryByText(/is available/)).not.toBeInTheDocument();
+  });
+});
+
+describe("DashboardPage: on phones", () => {
+  const original = { width: window.innerWidth, matchMedia: window.matchMedia };
+  beforeEach(() => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 375 });
+    window.matchMedia = ((query: string) =>
+      ({
+        matches: query === "(max-width: 767px)",
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }) as unknown as MediaQueryList) as typeof window.matchMedia;
+  });
+  afterEach(() => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: original.width });
+    window.matchMedia = original.matchMedia;
+  });
+
+  it("opens on the period, the hours, Messages to return, then the compact tiles and the chart", async () => {
+    withApi();
+    withMessages([message()]);
+    renderRoutes(routes, { path: "/" });
+    const hours = await screen.findByRole("button", { name: /Open/ });
+    const period = screen.getByRole("button", { name: /Today/ });
+    const messages = await screen.findByRole("region", { name: "Messages to return" });
+    const calls = await screen.findByRole("group", { name: "Calls received" });
+    const chart = await screen.findByRole("region", { name: "Calls per hour" });
+    expect(within(calls).getByText("Calls")).toBeInTheDocument();
+    expectInOrder([period, hours, messages, calls, chart]);
+    expect(screen.queryByRole("group", { name: "Quick dates" })).not.toBeInTheDocument();
+    const tiles = within(screen.getByRole("region", { name: "Headline numbers" })).getAllByRole("group");
+    expect(tiles.map((t) => t.getAttribute("aria-label"))).toEqual([
+      "Calls received", "Handled by the receptionist", "Average call", "Hung up early", "Minutes on the phone",
+    ]);
+    expect(within(tiles[2]!).getByText("Avg call")).toBeInTheDocument();
+  });
+
+  it("pressing the hours line opens the band beneath it", async () => {
+    const user = userEvent.setup();
+    withApi();
+    renderRoutes(routes, { path: "/" });
+    const hours = await screen.findByRole("button", { name: /Open/ });
+    expect(hours).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("region", { name: "Today" })).not.toBeInTheDocument();
+    await user.click(hours);
+    expect(hours).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByRole("region", { name: "Today" })).toBeInTheDocument();
+  });
+
+  it("the group lists organisations as rows, with no table, each linking to its dashboard", async () => {
+    withApi({ data: makeData([row(), row({ id: 8, name: "Wayne Trading", calls_today: 3 })]) });
+    renderRoutes(routes, { path: "/", me: superMe });
+    await waitFor(() => expect(screen.queryByRole("table")).not.toBeInTheDocument());
+    const list = await screen.findByRole("list", { name: "By organisation" });
+    expect(within(list).getByRole("link", { name: /Wayne Trading/ })).toHaveAttribute("href", "/organisations/8");
+    expect(screen.queryByRole("region", { name: "Messages to return" })).not.toBeInTheDocument();
   });
 });
