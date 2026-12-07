@@ -1,0 +1,136 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
+import { server, testFile } from "@/test/msw";
+import { renderPage } from "@/test/render";
+import { ImportDialog, ImportMenu } from "./ImportDialog";
+import type { PreviewResult } from "./api";
+
+const preview: PreviewResult = {
+  rows: [
+    { line: 2, status: "new", reason: null, values: { Name: "Sales", Extension: "101" } },
+    { line: 3, status: "update", reason: null, values: { Name: "Billing", Extension: "102" } },
+    { line: 4, status: "same", reason: null, values: { Name: "Support", Extension: "103" } },
+    { line: 5, status: "error", reason: "Extension must be digits", values: { Name: "=Bad", Extension: "x" } },
+  ],
+  counts: { new: 1, update: 1, same: 1, error: 1 },
+  over_limit: 0,
+};
+const columns = ["Name", "Extension"];
+
+function dialog(props: Partial<React.ComponentProps<typeof ImportDialog>> = {}) {
+  const onApplied = vi.fn();
+  const utils = renderPage(
+    <ImportDialog tenantId={7} list="departments" title="Upload departments" columns={columns} onApplied={onApplied} {...props} />,
+  );
+  return { ...utils, onApplied };
+}
+
+async function upload(user: ReturnType<typeof dialog>["user"]) {
+  await user.click(screen.getByRole("button", { name: "Upload list" }));
+  const input = await screen.findByLabelText(/choose a file/i);
+  await user.upload(input, testFile(["Name,Extension\nSales,101\n"], "d.csv", "text/csv"));
+}
+
+describe("ImportDialog", () => {
+  it("shows the rows and counts after a file is chosen", async () => {
+    server.use(http.post("/api/tenants/7/imports/departments/preview", () => HttpResponse.json(preview)));
+    const { user } = dialog();
+    await upload(user);
+    expect(await screen.findByText("1 new · 1 update · 1 no change · 1 error")).toBeInTheDocument();
+    expect(screen.getByText("Sales")).toBeInTheDocument();
+    expect(screen.getByText("Extension must be digits")).toBeInTheDocument();
+    expect(screen.getByText("No change")).toBeInTheDocument();
+  });
+
+  it("filters to the error rows with Errors only", async () => {
+    server.use(http.post("/api/tenants/7/imports/departments/preview", () => HttpResponse.json(preview)));
+    const { user } = dialog();
+    await upload(user);
+    await screen.findByText("Sales");
+    await user.click(screen.getByRole("button", { name: /filter/i }));
+    await user.click(await screen.findByRole("checkbox", { name: "Errors only" }));
+    expect(screen.queryByText("Sales")).not.toBeInTheDocument();
+    expect(screen.getByText("Extension must be digits")).toBeInTheDocument();
+    expect(screen.getByText("Showing 1 of 4")).toBeInTheDocument();
+  });
+
+  it("sends mode=add for Add new only, then reports and closes", async () => {
+    let mode: string | null = null;
+    server.use(
+      http.post("/api/tenants/7/imports/departments/preview", () => HttpResponse.json(preview)),
+      http.post("/api/tenants/7/imports/departments/apply", async ({ request }) => {
+        mode = /name="mode"\r?\n\r?\n([^\r\n]*)/.exec(await request.text())?.[1] ?? null;
+        return HttpResponse.json({ added: 1, updated: 0, skipped: 2, errors: [] });
+      }),
+    );
+    const { user, onApplied } = dialog();
+    await upload(user);
+    await screen.findByText("Sales");
+    await user.click(screen.getByRole("radio", { name: "Add new only" }));
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(onApplied).toHaveBeenCalled());
+    expect(mode).toBe("add");
+    expect(await screen.findByText("Added 1, updated 0, skipped 2")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("disables Apply when nothing would change", async () => {
+    server.use(
+      http.post("/api/tenants/7/imports/departments/preview", () =>
+        HttpResponse.json({ ...preview, rows: [preview.rows[2]], counts: { new: 0, update: 0, same: 1, error: 0 } }),
+      ),
+    );
+    const { user } = dialog();
+    await upload(user);
+    await screen.findByText("Support");
+    expect(screen.getByRole("button", { name: "Apply" })).toBeDisabled();
+  });
+
+  it("shows the server's message when the file is refused", async () => {
+    server.use(
+      http.post("/api/tenants/7/imports/departments/preview", () =>
+        HttpResponse.json({ detail: "The file has no Name column." }, { status: 422 }),
+      ),
+    );
+    const { user } = dialog();
+    await upload(user);
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("The file has no Name column.")).toBeInTheDocument();
+  });
+
+  it("offers the errors download only when there are errors", async () => {
+    server.use(http.post("/api/tenants/7/imports/departments/preview", () => HttpResponse.json(preview)));
+    const { user } = dialog();
+    await upload(user);
+    expect(await screen.findByRole("button", { name: "Download rows with errors" })).toBeInTheDocument();
+  });
+
+  it("disables Upload and says why", () => {
+    dialog({ disabledReason: "Save or discard your changes first." });
+    expect(screen.getByRole("button", { name: "Upload list" })).toBeDisabled();
+    expect(screen.getByText("Save or discard your changes first.")).toBeInTheDocument();
+  });
+});
+
+describe("ImportMenu downloads", () => {
+  it.each([
+    ["Template (CSV)", "template", "csv"],
+    ["Template (Excel)", "template", "xlsx"],
+    ["Current list (CSV)", "current", "csv"],
+    ["Current list (Excel)", "current", "xlsx"],
+  ])("%s asks for the right file", async (label, kind, format) => {
+    const seen: string[] = [];
+    URL.createObjectURL = vi.fn(() => "blob:x");
+    URL.revokeObjectURL = vi.fn();
+    server.use(
+      http.get(`/api/tenants/7/imports/staff/${kind}`, ({ request }) => {
+        seen.push(new URL(request.url).searchParams.get("format") ?? "");
+        return new HttpResponse("a,b", { headers: { "Content-Type": "text/csv" } });
+      }),
+    );
+    const { user } = renderPage(<ImportMenu tenantId={7} list="staff" />);
+    await user.click(screen.getByRole("button", { name: "Download" }));
+    await user.click(await screen.findByRole("menuitem", { name: label }));
+    await waitFor(() => expect(seen).toEqual([format]));
+  });
+});
