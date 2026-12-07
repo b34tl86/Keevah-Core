@@ -234,7 +234,7 @@ describe("MembersPage: extra access", () => {
   it("shows the fieldset for a Staff member and hides it for an Admin", async () => {
     const { user, dialog } = await openEdit();
     expect(within(dialog).getByText("Extra access")).toBeInTheDocument();
-    for (const name of ["View contacts", "Add and edit contacts", "Merge and delete contacts", "View appointments"]) {
+    for (const name of ["View contacts", "Add and edit contacts", "Merge and delete contacts", "View appointments", "Manage branding"]) {
       expect(within(dialog).getByRole("checkbox", { name })).not.toBeChecked();
     }
     await user.selectOptions(within(dialog).getByLabelText("Role"), "Admin");
@@ -248,7 +248,7 @@ describe("MembersPage: extra access", () => {
       .getAllByRole("checkbox")
       .map((b) => b.id)
       .filter((id) => id.includes("-extra-"));
-    expect(boxes.map((id) => id.split("-extra-")[1])).toEqual(["contacts.view", "contacts.edit"]);
+    expect(boxes.map((id) => id.split("-extra-")[1])).toEqual(["contacts.view", "contacts.edit", "branding.manage"]);
   });
 
   it("ticks View when Add and edit is ticked, and keeps it while it's needed", async () => {

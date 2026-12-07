@@ -40,7 +40,8 @@ export type Capability =
   | "contacts.view"
   | "contacts.edit"
   | "contacts.delete"
-  | "appointments.view";
+  | "appointments.view"
+  | "branding.manage";
 
 /** Appointments is one switch per organisation: off, nobody uses it there, operators included (the API refuses too). */
 export const APPOINTMENT_CAPS: readonly Capability[] = ["appointments.view", "appointments.manage"];

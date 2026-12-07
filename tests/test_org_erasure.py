@@ -20,6 +20,7 @@ from backend.database import Base, utcnow
 from backend.models import (
     ApiToken,
     AuditEvent,
+    BrandLogo,
     CallLog,
     CallTally,
     CallTallyBreakdown,
@@ -159,6 +160,7 @@ def populate(db, tenant, tag: str) -> dict:
         OutboundCall(tenant_id=tenant.id, extension="201", number_e164="+971501234567", started_at=utcnow(),
                      answered=False, pbx_call_id=f"1.{tag}"),  # #58
         ReturnCallLink(tenant_id=tenant.id, state="connected"),
+        BrandLogo(tenant_id=tenant.id, variant="light", content_type="image/png", data=b"png-bytes"),  # #22
         WaitingAudioFile(tenant_id=tenant.id, kind="music", name="Jingle.wav", key="ab" * 32, duration_ms=2000,
                          rights_confirmed=True),
         AuditEvent(action="tenant.created", tenant_id=tenant.id, target_type="tenant", target_id=str(tenant.id),
