@@ -1,4 +1,4 @@
-"""Uploading lists from a CSV or Excel file: departments and staff here; members follow the same two steps.
+"""Uploading lists from a CSV or Excel file: departments, staff and members.
 
 Preview reads the file and says what each row would do, storing nothing. Apply reads the same file again with a mode
 and saves the valid rows. The template and current list download as CSV or Excel.
@@ -6,13 +6,14 @@ and saves the valid rows. The template and current list download as CSV or Excel
 import asyncio
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Request, Response, UploadFile, status
 from sqlalchemy.orm import Session
 
 from backend.dependencies import get_db, org_scope
 from backend.middleware.rate_limit import limiter
 from backend.permissions import Cap
 from backend.services.imports import departments as department_import
+from backend.services.imports import members as member_import
 from backend.services.imports import staff as staff_import
 from backend.services.imports.departments import normalise_department  # noqa: F401  (staff and members reuse it)
 from backend.services.imports.files import MAX_BYTES, ImportFileError, read_table, write_table
@@ -24,6 +25,7 @@ MEDIA = {"csv": "text/csv; charset=utf-8",
          "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
 
 DEPARTMENTS = org_scope(Cap.SETTINGS_DEPARTMENTS)  # the staff directory is gated by the same right
+INVITE = org_scope(Cap.MEMBERS_INVITE)  # updating an existing member also needs members.change_role, per row
 
 router = APIRouter(prefix="/api/tenants", tags=["imports"])
 
@@ -107,3 +109,34 @@ def staff_template(format: Literal["csv", "xlsx"] = "csv", scope: OrgScope = Dep
 @router.get("/{tenant_id}/imports/staff/current")
 def staff_current(format: Literal["csv", "xlsx"] = "csv", scope: OrgScope = Depends(DEPARTMENTS)):
     return _download(staff_import.COLUMNS, staff_import.current_rows(scope.tenant), format, "staff")
+
+
+@router.post("/{tenant_id}/imports/members/preview")
+@limiter.limit(UPLOAD_LIMIT, key_func=_per_person)
+async def preview_members(request: Request, file: UploadFile, db: Session = Depends(get_db),
+                          scope: OrgScope = Depends(INVITE)):
+    _, rows = await _table(file, member_import.COLUMNS, member_import.REQUIRED)
+    return member_import.preview(db, scope, rows)
+
+
+@router.post("/{tenant_id}/imports/members/apply")
+@limiter.limit(UPLOAD_LIMIT, key_func=_per_person)
+async def apply_members(
+    request: Request, file: UploadFile, mode: Annotated[Literal["add", "add_update"], Form()],
+    background: BackgroundTasks, db: Session = Depends(get_db), scope: OrgScope = Depends(INVITE),
+):
+    """Each row through the members rules (invite, role ceiling, change_role for updates); one row's refusal doesn't
+    stop the rest."""
+    name, rows = await _table(file, member_import.COLUMNS, member_import.REQUIRED)
+    return member_import.apply(db, scope, background, rows, mode, name, request)
+
+
+@router.get("/{tenant_id}/imports/members/template")
+def members_template(format: Literal["csv", "xlsx"] = "csv", scope: OrgScope = Depends(INVITE)):
+    return _download(member_import.COLUMNS, [], format, "members")
+
+
+@router.get("/{tenant_id}/imports/members/current")
+def members_current(format: Literal["csv", "xlsx"] = "csv", db: Session = Depends(get_db),
+                    scope: OrgScope = Depends(INVITE)):
+    return _download(member_import.COLUMNS, member_import.current_rows(db, scope.tenant_id), format, "members")
