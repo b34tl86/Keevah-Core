@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Phones show Call logs, Messages and the dashboard as rows and a first screen.** Below 768 px, Call logs and Messages are lists of rows with a find box, a Filter sheet, and swipe or menu actions: Call back and Mark returned. A call opens full screen, message first, with Call back and Mark returned at the bottom. The dashboard opens with one period menu (Today, Yesterday, 7 days, 30 days, Dates…), an hours line (tap it for the full day), Messages to return and compact tiles; the group dashboard lists its organisations as rows. Tablets and desktop look the same as before. (#56)
+
 ## [1.21.0] - 2026-12-07
 
 Return calls on the Yeastar S-Series, a tab bar for phones, branding per organisation, find, filter and sort for long lists, and extra access for one person.
