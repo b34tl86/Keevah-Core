@@ -70,7 +70,8 @@ export function CallDetailRoute() {
   const phone = useIsMobile();
   // On a phone the call is a screen of its own: closing goes back to where it was opened from (the list, Messages).
   const close = () =>
-    phone && location.key !== "default" ? navigate(-1) : navigate({ pathname: "/call-logs", search: location.search });
+    phone && ((window.history.state as { idx?: number } | null)?.idx ?? 0) > 0
+      ? navigate(-1) : navigate({ pathname: "/call-logs", search: location.search });
 
   return (
     <Sheet open onOpenChange={(open) => !open && close()}>
@@ -78,7 +79,7 @@ export function CallDetailRoute() {
         side={phone ? "bottom" : "right"}
         className={cn(
           "w-full gap-0 data-[side=right]:sm:max-w-2xl",
-          phone && "data-[side=bottom]:h-dvh data-[side=bottom]:max-h-none data-[side=bottom]:border-t-0 rounded-none",
+          phone && "data-[side=bottom]:h-dvh data-[side=bottom]:max-h-none data-[side=bottom]:border-t-0 rounded-none [&>button]:size-11",
         )}
         // There's no trigger to return to; the row that opened this call is the natural place.
         onCloseAutoFocus={(e) => {
@@ -319,6 +320,12 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
             <ResendSummaryButton callId={call.id} />
             <ShareCallButton callId={call.id} />
             <BlockCallerButton call={call} />
+            {call.disposition === "voicemail" && call.returned_at && (
+              <span className="inline-flex items-center gap-1 text-sm font-medium text-tone-success-fg">
+                <span>Returned</span>
+                <span aria-hidden="true">✓</span>
+              </span>
+            )}
           </div>
         </SheetHeader>
 

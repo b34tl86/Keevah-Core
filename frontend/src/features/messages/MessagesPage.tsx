@@ -110,7 +110,7 @@ export function MessagesPage() {
           <ul className="divide-y divide-board-rule overflow-hidden rounded-md border bg-card">
             {items.map((m) =>
               phone ? (
-                <SwipeRow key={m.id} name={m.caller_name || formatPhone(m.caller_id)} actions={actionsFor(m)}>
+                <SwipeRow key={m.id} name={m.caller_name || formatPhone(m.caller_id) || "this call"} actions={actionsFor(m)}>
                   <MessageRow bare message={m} canMark={canMark} onMarked={onMarked} />
                 </SwipeRow>
               ) : (

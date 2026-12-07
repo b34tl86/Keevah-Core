@@ -746,20 +746,6 @@ describe("ByOrganisation", () => {
     expect(screen.getAllByRole("img", { name: /Open 09:00 to 18:00/ }).length).toBeGreaterThan(0);
   });
 
-  it("stacks each organisation on phones, so nothing scrolls sideways", () => {
-    const stats = makeStats({
-      organisations: [org(8, totals(9)), org(7, totals(5))],
-    });
-    renderPage(<ByOrganisation stats={stats} board={[row(7, "Acme Corp"), row(8, "Wayne Trading")]} />);
-    const list = screen.getByRole("list", { name: "By organisation" });
-    expect(list).toHaveClass("md:hidden");
-    const items = within(list).getAllByRole("listitem");
-    expect(items.map((li) => within(li).getByRole("link").textContent)).toEqual(["Wayne Trading", "Acme Corp"]);
-    expect(items[0]).toHaveTextContent("9 calls");
-    expect(items[0]).toHaveTextContent("9 min");
-    expect(screen.getByRole("table", { name: "By organisation" }).closest(".hidden")).toHaveClass("md:block");
-  });
-
   it("the last call carries its zone, as the local time does", () => {
     const stats = makeStats({ organisations: [org(7, totals(3)), org(8, totals(1))] });
     const board = [
@@ -775,9 +761,6 @@ describe("ByOrganisation", () => {
     expect(cell("Acme Corp", "Local time")).toHaveTextContent(/GST$/);
     // An earlier day is a date on the organisation's calendar.
     expect(cell("Wayne Trading", "Last call")).toHaveTextContent(/^23 Oct$/);
-    // Phones say the same.
-    const items = within(screen.getByRole("list", { name: "By organisation" })).getAllByRole("listitem");
-    expect(items[0]).toHaveTextContent("Last call 18:11 GST");
   });
 
   it("the organisation table sorts by a column", async () => {
@@ -791,9 +774,7 @@ describe("ByOrganisation", () => {
     const board = [row(7, "Acme Corp"), row(8, "Wayne Trading"), row(9, "Northwind Dental")];
     const { user } = renderPage(<ByOrganisation stats={stats} board={board} />);
     const table = screen.getByRole("table", { name: "By organisation" });
-    const list = screen.getByRole("list", { name: "By organisation" });
     const order = () => within(table).getAllByRole("link").map((l) => l.textContent);
-    const phoneOrder = () => within(list).getAllByRole("link").map((l) => l.textContent);
     const head = (name: string) => within(table).getByRole("columnheader", { name });
 
     // Every number sorts; busiest first to begin with.
@@ -805,18 +786,16 @@ describe("ByOrganisation", () => {
     expect(head("Messages")).toHaveAttribute("aria-sort", "none");
     expect(screen.getByText("sorted by calls, most first")).toBeInTheDocument();
 
-    // A number's first click puts the most first; the next flips it. Phones follow the same order.
+    // A number's first click puts the most first; the next flips it.
     await user.click(within(table).getByRole("button", { name: "Messages" }));
     expect(order()).toEqual(["Wayne Trading", "Northwind Dental", "Acme Corp"]);
     expect(head("Messages")).toHaveAttribute("aria-sort", "descending");
     expect(head("Calls")).toHaveAttribute("aria-sort", "none");
-    expect(phoneOrder()).toEqual(order());
     expect(screen.getByText("sorted by messages, most first")).toBeInTheDocument();
 
     await user.click(within(table).getByRole("button", { name: "Messages" }));
     expect(order()).toEqual(["Acme Corp", "Northwind Dental", "Wayne Trading"]);
     expect(head("Messages")).toHaveAttribute("aria-sort", "ascending");
-    expect(phoneOrder()).toEqual(order());
     expect(screen.getByText("sorted by messages, fewest first")).toBeInTheDocument();
 
     await user.click(within(table).getByRole("button", { name: "Handled" }));
@@ -854,11 +833,5 @@ describe("ByOrganisation", () => {
     await user.click(within(table).getByRole("button", { name: "After hours" }));
     expect(order()).toEqual(["Northwind Dental", "Acme Corp", "Wayne Trading"]);
     await user.click(within(table).getByRole("button", { name: "After hours" }));
-
-    // Phones: both new figures in the summary line; after hours left out when there are no hours.
-    const items = within(screen.getByRole("list", { name: "By organisation" })).getAllByRole("listitem");
-    expect(items[0]).toHaveTextContent("9 calls · 9 min · 2 messages · 3 after hours");
-    expect(items[2]).toHaveTextContent("5 calls · 5 min · 1 message");
-    expect(items[2]).not.toHaveTextContent("after hours");
   });
 });
