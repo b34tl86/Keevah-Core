@@ -82,7 +82,7 @@ def test_preview_marks_each_row_and_stores_nothing(owner_client, db, tenant, own
                      "Pat,pat@example.com,Boss,,",
                      "Pat,pat2@example.com,Staff,,Nowhere",
                      "Pat,pat3@example.com,Staff,12ab,",
-                     "Owner,owner@test.com,Owner,,")                          # your own row
+                     "Owner,owner@test.com,Admin,,")                          # a change to your own row
     assert statuses(result) == [
         ("new", None),
         ("update", None),
@@ -206,14 +206,25 @@ def test_template_and_current_list(owner_client, db, tenant, owner, staff, share
     assert set(by_email) == {"owner@test.com", "staff@test.com", "shared@test.com", "two@test.com"}
     assert by_email["two@test.com"] == ["Two", "two@test.com", "Staff", "42", "billing;support"]
     assert by_email["owner@test.com"] == ["Owner", "owner@test.com", "Owner", "", ""]
-    # The current list uploads again as nothing to do, apart from your own row.
+    # The current list uploads again as nothing to do, your own row included.
     again = owner_client.post(url(tenant, "preview"), headers=H,
                               files={"file": ("members.csv", resp.content, "text/csv")}).json()
     assert {(r["values"]["Email"], r["status"]) for r in again["rows"]} == {
-        ("owner@test.com", "error"), ("staff@test.com", "same"), ("shared@test.com", "same"),
+        ("owner@test.com", "same"), ("staff@test.com", "same"), ("shared@test.com", "same"),
         ("two@test.com", "same")}
 
 
 def test_people_who_cannot_invite_are_refused(manager_client, tenant):
     assert post(manager_client, tenant, "preview", ["Ola,ola@example.com,Staff,,"]).status_code == 403
     assert manager_client.get(url(tenant, "current")).status_code == 403
+
+
+def test_your_own_unchanged_row_is_no_change_and_never_updated(owner_client, db, tenant, owner, monkeypatch):
+    from backend.services import memberships
+
+    assert statuses(preview(owner_client, tenant, "Owner,owner@test.com,Owner,,")) == [("same", None)]
+    called = []
+    monkeypatch.setattr(memberships, "update_member", lambda *a, **k: called.append(a))
+    result = apply(owner_client, tenant, "Owner,owner@test.com,Owner,,")
+    assert result == {"added": 0, "updated": 0, "skipped": 0, "errors": []}
+    assert called == []
