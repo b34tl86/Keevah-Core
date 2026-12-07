@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.21.0] - 2026-12-07
+
+Return calls on the Yeastar S-Series, a tab bar for phones, branding per organisation, find, filter and sort for long lists, and extra access for one person.
+
 ### Added
 - **Find, filter and sort long lists.** Members, the Staff directory and Departments each have a find box (name, extension, department, email; capitals and accents don't matter, and Arabic works), a Filter menu and headings you click to sort. While a find or filter is in use, "Showing 3 of 12" and Clear appear. Your choices are kept for the visit, per organisation. In the Staff directory and Departments they never change the order the list is saved in, and Add shows the new row. (#52, #53)
 - **Staff can have an email address.** Optional, shown on the person's line in the Staff directory with a PIN icon (PIN set or No PIN) and a warning icon for extension problems. Each address can be used once in an organisation, whatever its capitals. (#52)
