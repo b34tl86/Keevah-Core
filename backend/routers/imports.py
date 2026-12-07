@@ -1,0 +1,81 @@
+"""Uploading lists from a CSV or Excel file: departments here; staff and members follow the same two steps.
+
+Preview reads the file and says what each row would do, storing nothing. Apply reads the same file again with a mode
+and saves the valid rows. The template and current list download as CSV or Excel.
+"""
+import asyncio
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response, UploadFile, status
+from sqlalchemy.orm import Session
+
+from backend.dependencies import get_db, org_scope
+from backend.middleware.rate_limit import limiter
+from backend.permissions import Cap
+from backend.services.imports import departments as department_import
+from backend.services.imports.departments import normalise_department  # noqa: F401  (staff and members reuse it)
+from backend.services.imports.files import MAX_BYTES, ImportFileError, read_table, write_table
+from backend.services.scope import OrgScope
+
+UPLOAD_LIMIT = "20/hour"
+TOO_BIG = "The file is over 1 MB."
+MEDIA = {"csv": "text/csv; charset=utf-8",
+         "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
+
+DEPARTMENTS = org_scope(Cap.SETTINGS_DEPARTMENTS)
+
+router = APIRouter(prefix="/api/tenants", tags=["imports"])
+
+
+def _per_person(request: Request) -> str:
+    return f"user:{getattr(request.state, 'user_id', 'anonymous')}"
+
+
+async def _read_upload(file: UploadFile) -> tuple[str, bytes]:
+    """The file's name and bytes; 413 when it is over the size limit."""
+    data = await file.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, TOO_BIG)
+    return file.filename or "", data
+
+
+async def _table(file: UploadFile, columns: list[str], required: set[str]):
+    name, data = await _read_upload(file)
+    try:
+        rows = await asyncio.to_thread(read_table, name, data, columns, required)
+    except ImportFileError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+    return name, rows
+
+
+def _download(columns: list[str], rows: list[list[str]], fmt: str, stem: str) -> Response:
+    return Response(content=write_table(columns, rows, fmt), media_type=MEDIA[fmt],
+                    headers={"Content-Disposition": f'attachment; filename="{stem}.{fmt}"',
+                             "Cache-Control": "private, no-store"})
+
+
+@router.post("/{tenant_id}/imports/departments/preview")
+@limiter.limit(UPLOAD_LIMIT, key_func=_per_person)
+async def preview_departments(request: Request, file: UploadFile, scope: OrgScope = Depends(DEPARTMENTS)):
+    _, rows = await _table(file, department_import.COLUMNS, {"Name", "Extension"})
+    return department_import.preview(scope.tenant, rows)
+
+
+@router.post("/{tenant_id}/imports/departments/apply")
+@limiter.limit(UPLOAD_LIMIT, key_func=_per_person)
+async def apply_departments(
+    request: Request, file: UploadFile, mode: Annotated[Literal["add", "add_update"], Form()],
+    db: Session = Depends(get_db), scope: OrgScope = Depends(DEPARTMENTS),
+):
+    name, rows = await _table(file, department_import.COLUMNS, {"Name", "Extension"})
+    return department_import.apply(db, scope, rows, mode, name, request)
+
+
+@router.get("/{tenant_id}/imports/departments/template")
+def departments_template(format: Literal["csv", "xlsx"] = "csv", scope: OrgScope = Depends(DEPARTMENTS)):
+    return _download(department_import.COLUMNS, [], format, "departments")
+
+
+@router.get("/{tenant_id}/imports/departments/current")
+def departments_current(format: Literal["csv", "xlsx"] = "csv", scope: OrgScope = Depends(DEPARTMENTS)):
+    return _download(department_import.COLUMNS, department_import.current_rows(scope.tenant), format, "departments")

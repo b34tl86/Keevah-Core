@@ -26,6 +26,7 @@ from backend.routers import (
     contacts,
     dashboard,
     first_run,
+    imports,
     integrations,
     internal,
     internal_booking,
@@ -191,6 +192,7 @@ def create_app() -> FastAPI:
     app.include_router(branding.router)
     app.include_router(users.router)
     app.include_router(members.router)
+    app.include_router(imports.router)
     app.include_router(roles.router)
     app.include_router(voices.router)
     app.include_router(call_logs.router)
