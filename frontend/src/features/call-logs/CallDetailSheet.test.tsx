@@ -745,6 +745,15 @@ describe("CallDetailRoute on phones", () => {
     expect(details.open).toBe(true);
   });
 
+  it("overrides the bottom sheet's own height and border so it covers the screen", async () => {
+    mockCallLogList();
+    mockCallLogDetail(message());
+    renderCallLogs("/call-logs/101", makeMe("admin"));
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(dialog.className).toContain("data-[side=bottom]:h-dvh");
+    expect(dialog.className).toContain("data-[side=bottom]:border-t-0");
+  });
+
   it("says what was spoken under the summary, not in the header", async () => {
     mockCallLogList();
     mockCallLogDetail(message({ languages: ["ar", "en"] }));
