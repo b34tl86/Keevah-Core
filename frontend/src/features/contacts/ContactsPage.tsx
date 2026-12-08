@@ -18,6 +18,8 @@ import { Link, Navigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { useUser } from "@/auth/auth";
 import { useConfirm } from "@/components/common/confirm";
+import { PhoneListBar } from "@/components/common/PhoneFilters";
+import { SortBar } from "@/components/common/SortBar";
 import { PageHeader } from "@/components/common/PageHeader";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
@@ -31,6 +33,7 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { tenantQuery, tenantsQuery } from "@/features/tenants/api";
 import { FilterSelect, SearchInput, SkeletonRows, SortableHead, TableSummary } from "@/features/users/table-parts";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { useTableControls } from "@/hooks/use-table-controls";
 import { useCan } from "@/lib/capabilities";
 import { errorMessage, isStatus } from "@/lib/errors";
@@ -43,16 +46,13 @@ import type { Contact, ContactSource } from "@/types/api";
 import { contactApi, contactKeys, contactsQuery } from "./api";
 import { CallerSettingsCard } from "./CallerSettingsCard";
 import { ContactDialog } from "./ContactDialog";
+import { ContactRows, Suggestion } from "./ContactRows";
+import { historyLine, SOURCE_LABELS } from "./labels";
 import { MergeDialog } from "./MergeDialog";
 
 type SortKey = "name" | "lastCall" | "calls";
 type SourceFilter = "all" | ContactSource;
 
-const SOURCE_LABELS: Record<ContactSource, string> = {
-  call: "From a call",
-  dial_out: "Dial-out",
-  admin: "Added by an admin",
-};
 const SOURCE_OPTIONS: ReadonlyArray<{ value: SourceFilter; label: string }> = [
   { value: "all", label: "All contacts" },
   { value: "call", label: SOURCE_LABELS.call },
@@ -75,7 +75,6 @@ const sorters: Record<SortKey, (c: Contact) => string | number | null> = {
   calls: (c) => c.times_called,
 };
 
-const times = (n: number) => (n === 1 ? "once" : `${n} times`);
 /** The last nine digits: in every form a caller ID is stored in, so the call log's caller filter finds them all. */
 const callerFilter = (number: string) => number.replace(/\D/g, "").slice(-9);
 
@@ -113,6 +112,7 @@ export function ContactsPage() {
 
 function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean }) {
   const user = useUser();
+  const isMobile = useIsMobile();
   const can = useCan();
   // Contacts has its own permissions: look, add and change, merge and delete. Dialling out and the caller settings stay with dial_out.manage.
   const canEdit = can("contacts.edit");
@@ -263,23 +263,47 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
           />
         ) : (
           <>
-            <div className="flex flex-col gap-2 border-b p-(--card-spacing) sm:flex-row sm:items-center">
-              <SearchInput
-                label="Search contacts"
-                placeholder="Search by name or number"
-                value={table.query}
-                onChange={table.setQuery}
-                inputRef={searchInput}
-                className="sm:max-w-xs"
-              />
-              <FilterSelect
-                label="Filter by where they came from"
-                value={source}
-                onChange={setSource}
-                options={SOURCE_OPTIONS}
-                className="sm:w-48"
-              />
-            </div>
+            {isMobile ? (
+              <div className="flex flex-col gap-2 border-b p-(--card-spacing)">
+                <PhoneListBar
+                  search={<div className="min-w-0 flex-1"><SearchInput label="Search contacts" placeholder="Search by name or number" value={table.query} onChange={table.setQuery} inputRef={searchInput} /></div>}
+                  chips={source === "all" ? [] : [{ key: "source", label: "From", value: SOURCE_LABELS[source] }]}
+                  onRemove={() => setSource("all")}
+                  onClearAll={() => setSource("all")}
+                  title="Filter contacts"
+                  doneLabel="Show contacts"
+                >
+                  <FilterSelect label="Filter by where they came from" value={source} onChange={setSource} options={SOURCE_OPTIONS} />
+                </PhoneListBar>
+                <SortBar
+                  controls={table}
+                  columns={[
+                    ["name", "Name"],
+                    ["lastCall", "Last call"],
+                    ["calls", "Calls"],
+                  ]}
+                />
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2 border-b p-(--card-spacing) sm:flex-row sm:items-center">
+                <SearchInput
+                  label="Search contacts"
+                  placeholder="Search by name or number"
+                  value={table.query}
+                  onChange={table.setQuery}
+                  inputRef={searchInput}
+                  className="sm:max-w-xs"
+                />
+                <FilterSelect
+                  label="Filter by where they came from"
+                  value={source}
+                  onChange={setSource}
+                  options={SOURCE_OPTIONS}
+                  className="sm:w-48"
+                />
+              </div>
+
+            )}
 
             {contacts.isPending ? (
               <>
@@ -311,6 +335,19 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
                 }
               />
             ) : (
+              isMobile ? (
+                <ContactRows
+                  rows={rows}
+                  canEdit={canEdit}
+                  canMerge={canDelete && total > 1}
+                  canDelete={canDelete}
+                  callsHref={callsHref}
+                  onEdit={openDialog}
+                  onMerge={openMerge}
+                  onDelete={(c, t) => void onDelete(c, t)}
+                  suggestion={{ busy: suggestion.isPending, answer: (contact, accept) => suggestion.mutate({ contact, accept }) }}
+                />
+              ) : (
               <Table aria-label="Contacts">
                 <TableHeader>
                   <TableRow className="hover:bg-transparent">
@@ -352,15 +389,7 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
                         </div>
                         <div className="text-xs text-muted-foreground">{SOURCE_LABELS[contact.source] ?? contact.source}</div>
                         {/* Phones: the history in a line or two, where its columns don't fit. */}
-                        <div className="text-xs text-muted-foreground md:hidden">
-                          {contact.last_called_at
-                            ? `Called ${times(contact.times_called)}, last on ${formatDateTime(contact.last_called_at)}`
-                            : contact.source === "call"
-                              ? null
-                              : contact.last_dialled_at
-                                ? `Dialled ${times(contact.times_dialled)}, last on ${formatDateTime(contact.last_dialled_at)}`
-                                : "Not dialled yet"}
-                        </div>
+                        <div className="text-xs text-muted-foreground md:hidden">{historyLine(contact)}</div>
                         {contact.suggested_name && canEdit && (
                           <Suggestion
                             contact={contact}
@@ -416,6 +445,7 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
                   ))}
                 </TableBody>
               </Table>
+              )
             )}
             {contacts.isSuccess && (
               <TableSummary shown={rows.length} total={total} noun={["contact", "contacts"]} />
@@ -439,45 +469,6 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
         contacts={all ?? []}
         onCloseAutoFocus={onDialogCloseAutoFocus}
       />
-    </div>
-  );
-}
-
-/** A later caller on this number gave a different name: never applied by itself. */
-function Suggestion({
-  contact,
-  busy,
-  onAnswer,
-}: {
-  contact: Contact;
-  busy: boolean;
-  onAnswer: (accept: boolean) => void;
-}) {
-  return (
-    <div className="mt-1 flex flex-wrap items-center gap-x-2 text-xs">
-      <span>
-        A caller gave the name <span dir="auto">“{contact.suggested_name}”</span>.
-      </span>
-      <Button
-        variant="link"
-        size="sm"
-        className="h-auto p-0 text-xs"
-        disabled={busy}
-        aria-label={`Rename ${contact.name} to ${contact.suggested_name}`}
-        onClick={() => onAnswer(true)}
-      >
-        Use it
-      </Button>
-      <Button
-        variant="link"
-        size="sm"
-        className="h-auto p-0 text-xs"
-        disabled={busy}
-        aria-label={`Keep the name ${contact.name}`}
-        onClick={() => onAnswer(false)}
-      >
-        Keep {contact.name}
-      </Button>
     </div>
   );
 }

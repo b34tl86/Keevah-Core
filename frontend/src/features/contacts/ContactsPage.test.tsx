@@ -1,3 +1,4 @@
+import { setWidth, resetWidth } from "@/test/width";
 import { screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { toast } from "sonner";
@@ -431,5 +432,83 @@ describe("ContactsPage: what each permission allows", () => {
     server.use(http.get("/api/live-calls", () => HttpResponse.json([])));
     renderRoutes(appRoutes, { me: withCaps(makeMe("staff"), { add: ["dial_out.manage"] }), path: "/settings/contacts" });
     expect(await screen.findByText("You don't have permission to view this page")).toBeInTheDocument();
+  });
+});
+
+describe("ContactsPage: on phones (#56)", () => {
+  beforeEach(() => setWidth(375));
+  afterEach(() => resetWidth());
+
+  async function renderRows(contacts: Contact[] = [...CONTACTS, SARA], me: Me = makeMe("admin")) {
+    mockContacts({ contacts });
+    const utils = renderPage(<ContactsPage />, { path: "/settings/contacts", me });
+    await screen.findByText("Sara Khan");
+    return utils;
+  }
+
+  it("lists contacts as rows, not a table", async () => {
+    await renderRows();
+    expect(screen.queryByRole("table")).toBeNull();
+    const row = within(screen.getByText("Sara Khan").closest("li")!);
+    expect(row.getByText(/055 987 6543/)).toBeInTheDocument();
+    expect(row.getByText(/From a call/)).toBeInTheDocument();
+    expect(row.getByText(/Called 4 times, last on/)).toBeInTheDocument();
+  });
+
+  it("the menu lists Edit, Merge…, See their calls and Delete", async () => {
+    const { user } = await renderRows();
+    await user.click(screen.getByRole("button", { name: "Actions for Sara Khan" }));
+    const items = (await screen.findAllByRole("menuitem")).map((i) => i.textContent);
+    expect(items).toEqual(["Edit", "Merge…", "See their calls", "Delete"]);
+    expect(screen.getByRole("menuitem", { name: "See their calls" })).toHaveAttribute("href", "/call-logs?caller_id=559876543");
+  });
+
+  it("a viewer's menu has only See their calls, and no suggestion buttons", async () => {
+    const viewer = withCaps(makeMe("staff"), { add: ["contacts.view"] });
+    const { user } = await renderRows([...CONTACTS, SARA], viewer);
+    expect(screen.queryByRole("button", { name: /Rename Sara Khan/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Actions for Sara Khan" }));
+    expect((await screen.findAllByRole("menuitem")).map((i) => i.textContent)).toEqual(["See their calls"]);
+  });
+
+  it("Use it sends the answer", async () => {
+    const sent = mockContacts({ contacts: [SARA] });
+    const { user } = renderPage(<ContactsPage />, { path: "/settings/contacts", me: makeMe("admin") });
+    await user.click(await screen.findByRole("button", { name: "Rename Sara Khan to Sara K" }));
+    await waitFor(() => expect(sent.suggestions).toEqual([["3", true]]));
+  });
+
+  it("choosing From a call in the Filter sheet shows a chip, and removing it shows every contact again", async () => {
+    const { user } = await renderRows();
+    expect(screen.getByText("Ahmed at Emaar")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Filter" }));
+    expect(await screen.findByRole("dialog", { name: "Filter contacts" })).toBeInTheDocument();
+    await user.click(screen.getByRole("combobox", { name: "Filter by where they came from" }));
+    await user.click(await screen.findByRole("option", { name: "From a call" }));
+    await user.click(screen.getByRole("button", { name: "Show contacts" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByText("From:")).toBeInTheDocument();
+    expect(screen.queryByText("Ahmed at Emaar")).toBeNull();
+    expect(screen.getByText("Sara Khan")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Remove filter: From" }));
+    expect(await screen.findByText("Ahmed at Emaar")).toBeInTheDocument();
+    expect(screen.queryByText("From:")).toBeNull();
+  });
+
+  it("sorts by Calls", async () => {
+    const { user } = await renderRows();
+    expect(screen.getByText("Sort by")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^Calls/ }));
+    await user.click(screen.getByRole("button", { name: /^Calls/ }));
+    const first = screen.getAllByRole("listitem")[0]!;
+    expect(first.textContent).toContain("Sara Khan");
+  });
+
+  it("keeps the table from 768 px up", async () => {
+    resetWidth();
+    setWidth(1024);
+    mockContacts();
+    renderPage(<ContactsPage />, { path: "/settings/contacts", me: makeMe("admin") });
+    expect(await screen.findByRole("table", { name: "Contacts" })).toBeInTheDocument();
   });
 });
