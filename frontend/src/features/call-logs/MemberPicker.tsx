@@ -5,33 +5,48 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { foldText } from "@/hooks/use-list-controls";
-import type { ShareRecipient } from "./api";
+
+/** Someone who can be picked. `id` is unique across every group. */
+export interface PickablePerson {
+  id: string;
+  name: string;
+  email: string;
+}
+export interface PickerGroup {
+  label: string;
+  people: PickablePerson[];
+}
 
 /**
- * Pick several members from a dropdown: a find box and a ticked list in a popover, the picks shown as removable tags
- * under the button. Stays one line tall however many members the organisation has.
+ * Pick several people from a dropdown: a find box and a ticked list in a popover, in groups (members, then the staff
+ * directory), the picks shown as removable tags under the button. Stays one line tall however many people there are.
+ * The group names show only when there is more than one group to tell apart.
  */
 export function MemberPicker({
-  people,
+  groups,
   picked,
   onChange,
   labelId,
 }: {
-  people: ShareRecipient[];
-  picked: number[];
-  onChange: (picked: number[]) => void;
+  groups: PickerGroup[];
+  picked: string[];
+  onChange: (picked: string[]) => void;
   /** The "Send to" label, so the button is named by it. */
   labelId: string;
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const [find, setFind] = useState("");
-  const chosen = people.filter((p) => picked.includes(p.user_id));
+  const everyone = useMemo(() => groups.flatMap((g) => g.people), [groups]);
+  const chosen = picked.flatMap((pid) => everyone.find((p) => p.id === pid) ?? []);
+  const named = groups.filter((g) => g.people.length > 0).length > 1;
   const shown = useMemo(() => {
     const q = foldText(find.trim());
-    return q ? people.filter((p) => foldText(`${p.name} ${p.email}`).includes(q)) : people;
-  }, [people, find]);
-  const toggle = (uid: number) => onChange(picked.includes(uid) ? picked.filter((x) => x !== uid) : [...picked, uid]);
+    return groups
+      .map((g) => ({ ...g, people: q ? g.people.filter((p) => foldText(`${p.name} ${p.email}`).includes(q)) : g.people }))
+      .filter((g) => g.people.length > 0);
+  }, [groups, find]);
+  const toggle = (pid: string) => onChange(picked.includes(pid) ? picked.filter((x) => x !== pid) : [...picked, pid]);
   const summary =
     chosen.length === 0 ? "Choose members" : chosen.length === 1 ? chosen[0]!.name : `${chosen.length} people chosen`;
 
@@ -76,37 +91,54 @@ export function MemberPicker({
               autoComplete="off"
             />
           </div>
-          <ul id={`${id}-list`} aria-label="Members" className="max-h-64 overflow-y-auto p-1">
-            {shown.length === 0 && <li className="px-3 py-6 text-center text-sm text-muted-foreground">No one matches.</li>}
-            {shown.map((person) => {
-              const on = picked.includes(person.user_id);
-              return (
-                <li key={person.user_id}>
-                  <button
-                    type="button"
-                    role="checkbox"
-                    aria-checked={on}
-                    onClick={() => toggle(person.user_id)}
-                    className="flex min-h-11 w-full items-center gap-3 rounded-md px-2 py-1.5 text-start outline-none hover:bg-accent focus-visible:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50 sm:min-h-0"
+          <div id={`${id}-list`} className="max-h-64 overflow-y-auto p-1">
+            {shown.length === 0 && <p className="px-3 py-6 text-center text-sm text-muted-foreground">No one matches.</p>}
+            {shown.map((group, g) => (
+              <div key={group.label}>
+                {named && (
+                  <p
+                    id={`${id}-group-${g}`}
+                    className={cn("px-2 pb-1 text-xs font-medium text-muted-foreground", g > 0 ? "pt-3" : "pt-1")}
                   >
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        "flex size-4 shrink-0 items-center justify-center rounded-[4px] border",
-                        on ? "border-primary bg-primary text-primary-foreground" : "border-input",
-                      )}
-                    >
-                      {on && <CheckIcon className="size-3.5" />}
-                    </span>
-                    <span className="grid min-w-0">
-                      <span className="truncate text-sm font-medium">{person.name}</span>
-                      <span className="truncate text-xs text-muted-foreground">{person.email}</span>
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+                    {group.label}
+                  </p>
+                )}
+                <ul
+                  aria-label={named ? undefined : group.label}
+                  aria-labelledby={named ? `${id}-group-${g}` : undefined}
+                >
+                  {group.people.map((person) => {
+                    const on = picked.includes(person.id);
+                    return (
+                      <li key={person.id}>
+                        <button
+                          type="button"
+                          role="checkbox"
+                          aria-checked={on}
+                          onClick={() => toggle(person.id)}
+                          className="flex min-h-11 w-full items-center gap-3 rounded-md px-2 py-1.5 text-start outline-none hover:bg-accent focus-visible:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50 sm:min-h-0"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              "flex size-4 shrink-0 items-center justify-center rounded-[4px] border",
+                              on ? "border-primary bg-primary text-primary-foreground" : "border-input",
+                            )}
+                          >
+                            {on && <CheckIcon className="size-3.5" />}
+                          </span>
+                          <span className="grid min-w-0">
+                            <span className="truncate text-sm font-medium">{person.name}</span>
+                            <span className="truncate text-xs text-muted-foreground">{person.email}</span>
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))}
+          </div>
           {chosen.length > 0 && (
             <div className="flex items-center justify-between gap-2 border-t p-2 text-sm">
               <span className="text-muted-foreground">{chosen.length} chosen</span>
@@ -121,7 +153,7 @@ export function MemberPicker({
         <ul aria-label="Chosen members" className="flex flex-wrap gap-1.5">
           {chosen.map((person) => (
             <li
-              key={person.user_id}
+              key={person.id}
               className="inline-flex max-w-full items-center gap-1 rounded-full border bg-muted ps-2.5 text-sm"
               title={person.email}
             >
@@ -129,7 +161,7 @@ export function MemberPicker({
               <button
                 type="button"
                 aria-label={`Remove ${person.name}`}
-                onClick={() => toggle(person.user_id)}
+                onClick={() => toggle(person.id)}
                 className="relative inline-flex size-6 items-center justify-center rounded-full text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:after:absolute pointer-coarse:after:-inset-2.5"
               >
                 <XIcon className="size-3.5" aria-hidden="true" />

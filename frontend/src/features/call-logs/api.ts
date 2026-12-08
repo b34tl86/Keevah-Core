@@ -54,9 +54,30 @@ export const shareRecipientsQuery = (id: number) =>
     queryFn: ({ signal }) => api.get<ShareRecipient[]>(`/api/call-logs/${id}/recipients`, undefined, signal),
   });
 
-/** Emails the chosen parts of a call to members of its organisation; only members, only over encryption. */
-export const shareCall = (id: number, body: { user_ids: number[] } & Record<SharePart, boolean>) =>
-  api.post<ShareResult>(`/api/call-logs/${id}/share`, body);
+/** Someone on the organisation's staff directory a call can be emailed to: no Keevah account, so no transcript. */
+export interface ShareStaffRecipient {
+  /** Names them in a share: the server looks the address up itself. */
+  key: string;
+  name: string;
+  email: string;
+}
+
+/** The staff-directory people of the call's organisation it can be emailed to (admins). */
+export const shareStaffRecipientsQuery = (id: number) =>
+  queryOptions({
+    queryKey: [...callLogKeys.detail(id), "staff-recipients"] as const,
+    queryFn: ({ signal }) => api.get<ShareStaffRecipient[]>(`/api/call-logs/${id}/staff-recipients`, undefined, signal),
+  });
+
+/** At most this many people per share, members and staff-directory people together. */
+export const SHARE_MAX = 10;
+
+/** Emails the chosen parts of a call to members and staff-directory people of its organisation; only over
+ * encryption. Members are named by account and staff by key, never by address. */
+export const shareCall = (
+  id: number,
+  body: { user_ids: number[]; staff_keys: string[] } & Record<SharePart, boolean>,
+) => api.post<ShareResult>(`/api/call-logs/${id}/share`, body);
 
 /** CSV download link for the current filters, in the organisation this tab is using: calls.export. */
 export const exportUrl = (filters: CallLogFilters) => withActiveOrg(`/api/call-logs/export${toQueryString({ ...filters })}`);
