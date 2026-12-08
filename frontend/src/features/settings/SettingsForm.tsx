@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { tenantApi, tenantKeys, tenantQuery } from "@/features/tenants/api";
 import { DangerZone } from "@/features/tenants/DangerZone";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes";
 import { ApiError, errorMessage } from "@/lib/errors";
 import type { PbxTestDraft, Tenant, TenantUpdate } from "@/types/api";
@@ -304,16 +305,17 @@ function SaveBar({
   saving: boolean;
   onDiscard: () => void;
 }) {
+  const phoneButton = useIsMobile() ? "min-h-11" : undefined;
   return (
     // The opaque strip hides content scrolling underneath; the card floats on it.
     <div ref={ref} className="sticky bottom-[var(--phone-bottom,0px)] z-10 bg-background pt-2 pb-4">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-xl border bg-card px-4 py-3 shadow-[0_-6px_16px_-8px_color-mix(in_oklab,var(--foreground)_22%,transparent)]">
         <p className="text-sm font-medium">You have unsaved changes</p>
         <div className="ml-auto flex items-center gap-2">
-          <Button type="button" variant="outline" disabled={saving} onClick={onDiscard}>
+          <Button type="button" variant="outline" className={phoneButton} disabled={saving} onClick={onDiscard}>
             Discard
           </Button>
-          <Button type="submit" disabled={saving}>
+          <Button type="submit" className={phoneButton} disabled={saving}>
             {saving && <Spinner data-icon="inline-start" aria-hidden="true" />}
             Save changes
           </Button>

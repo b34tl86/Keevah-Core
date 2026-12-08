@@ -1,5 +1,6 @@
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useIsMobile } from "@/hooks/use-mobile";
 
 export function Pagination({
   page,
@@ -14,6 +15,7 @@ export function Pagination({
   onPageChange: (page: number) => void;
   busy?: boolean;
 }) {
+  const phoneButton = useIsMobile() ? "min-h-11" : undefined;
   if (total === 0) return null;
   const first = (page - 1) * pageSize + 1;
   const last = Math.min(page * pageSize, total);
@@ -30,11 +32,11 @@ export function Pagination({
         <span className="hidden text-muted-foreground tabular-nums sm:inline">
           Page {page} of {pages}
         </span>
-        <Button variant="outline" size="sm" disabled={page <= 1 || busy} onClick={() => onPageChange(page - 1)}>
+        <Button variant="outline" size="sm" className={phoneButton} disabled={page <= 1 || busy} onClick={() => onPageChange(page - 1)}>
           <ChevronLeftIcon data-icon="inline-start" aria-hidden="true" />
           Previous
         </Button>
-        <Button variant="outline" size="sm" disabled={last >= total || busy} onClick={() => onPageChange(page + 1)}>
+        <Button variant="outline" size="sm" className={phoneButton} disabled={last >= total || busy} onClick={() => onPageChange(page + 1)}>
           Next
           <ChevronRightIcon data-icon="inline-end" aria-hidden="true" />
         </Button>
