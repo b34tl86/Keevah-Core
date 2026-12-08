@@ -42,7 +42,7 @@ const PERSONAL_ADDRESSES =
 
 /** Picker ids: one list holds both kinds of people. */
 const memberPick = (p: ShareRecipient) => `member:${p.user_id}`;
-const staffPick = (p: ShareStaffRecipient) => `staff:${p.key}`;
+const staffPick = (p: Pick<ShareStaffRecipient, "key">) => `staff:${p.key}`;
 
 /** Staff-directory people have no Keevah account, so no transcript can go to them. */
 const notMembersHint = (names: string[]) =>
@@ -109,14 +109,7 @@ function ShareCallForm({ callId, onSent }: { callId: number; onSent: (line: stri
   const loading = recipients.isPending || staffRecipients.isPending;
 
   const send = useMutation({
-    mutationFn: () =>
-      shareCall(callId, {
-        user_ids: chosen.map((p) => p.user_id),
-        // The address shown is a check only: the server sends to its own staff list's address, or says it changed.
-        staff: chosenStaff.map((p) => ({ key: p.key, email: p.email })),
-        ...parts,
-        transcript,
-      }),
+    mutationFn: (body: Parameters<typeof shareCall>[1]) => shareCall(callId, body),
     meta: { handlesErrors: true },
     onSuccess: ({ sent, failed }) => {
       const line = failed[0]
@@ -126,10 +119,15 @@ function ShareCallForm({ callId, onSent }: { callId: number; onSent: (line: stri
       else toast.success(line);
       onSent(line);
     },
-    onError: (error) => {
+    onError: async (error, body) => {
       setProblem(errorMessage(error));
-      // Show the address as it is now, so the next Send uses it.
-      if (error instanceof ApiError && error.code === STAFF_EMAIL_CHANGED) void staffRecipients.refetch();
+      if (!(error instanceof ApiError && error.code === STAFF_EMAIL_CHANGED)) return;
+      // Untick whoever's address changed, so Send can't go to an address the sender hasn't seen: they're picked again
+      // from the list, which shows it as it is now. Everyone else stays picked. If the list won't load, untick them all.
+      const fresh = await staffRecipients.refetch();
+      const now = new Map((fresh.isSuccess ? fresh.data.people : []).map((p) => [p.key, p.email]));
+      const changed = new Set(body.staff.filter((s) => now.get(s.key) !== s.email).map(staffPick));
+      setPicked((current) => current.filter((pick) => !changed.has(pick)));
     },
   });
 
@@ -143,7 +141,13 @@ function ShareCallForm({ callId, onSent }: { callId: number; onSent: (line: stri
         if (!count) return setProblem("Choose at least one person.");
         if (count > SHARE_MAX) return setProblem(`Choose up to ${SHARE_MAX} people.`);
         if (nothing) return setProblem("Choose at least one part of the call to send.");
-        send.mutate();
+        send.mutate({
+          user_ids: chosen.map((p) => p.user_id),
+          // The address shown is a check only: the server sends to its own staff list's address, or says it changed.
+          staff: chosenStaff.map((p) => ({ key: p.key, email: p.email })),
+          ...parts,
+          transcript,
+        });
       }}
     >
       <DialogHeader>

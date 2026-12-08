@@ -7,7 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
-- **Email a call to people on the staff directory too.** "Email this call to a member" now lists, after the members, staff-directory people whose email address is on a domain that Owners or Admins (people who can invite members) already sign in with. Addresses at a public email provider (Gmail, Outlook and the like) are never listed: invite those people as members instead. Keevah takes the address from the staff directory and checks it again when sending; if it changed since the dialog showed it, nothing is sent and the dialog shows the new one. They get the caller details and summary, never the transcript or a "View in Keevah" link.
+- **Email a call to people on the staff directory too.** "Email this call to a member" now lists, after the members, staff-directory people whose email address is on a domain that Owners or Admins (people who can invite members) already sign in with. Addresses at the common public email, internet-provider and relay domains (Gmail, Outlook, Yahoo, BT, Comcast, Orange, Duck and others, and any part of them) are never listed: invite those people as members instead. Keevah takes the address from the staff directory and checks it again when sending; if it changed since the dialog showed it, nothing is sent and the dialog unticks that person, so they are picked again from the list, which shows the new address. They get the caller details and summary, never the transcript or a "View in Keevah" link.
 
 ### Fixed
 - **Reloading a page no longer signs you out later.** A reload could leave your sign-in out of step, and about 30 seconds later the next page you opened sent you to the sign-in page.

@@ -146,16 +146,21 @@ def test_a_member_who_changes_their_own_email_opens_no_domain(db, tenant, super_
 def test_staff_at_a_public_email_provider_are_never_offered(db, tenant, super_admin, admin_client, mail):
     save_server(db, super_admin)
     make_member(db, tenant, "boss@gmail.com", MemberRole.owner)  # can invite, but gmail.com is everyone's
+    make_member(db, tenant, "eve@x.gmail.com", MemberRole.admin)  # and so is any part of it
     staff_list(db, tenant,
                ("Gee Mail", "gee@GMAIL.com"),
                ("Oh Look", "o@outlook.com"),
                ("Em Ae", "em@eim.ae"),
+               ("Sub Gee", "sub@x.gmail.com"),
+               ("Bee Tee", "bt@btinternet.com"),  # an internet provider's mailboxes
+               ("Duck Duck", "dd@duck.com"),  # a relay: any address behind it
                ("Boss Twin", "boss@gmail.com"),  # a member: listed as one, not counted as hidden
                ("Bob Lee", "bob@test.com"))
     call = make_call_log(db, tenant)
     assert listed(admin_client, call) == {
-        "people": [{"key": "bob lee", "name": "Bob Lee", "email": "bob@test.com"}], "hidden_public": 3}
-    for key, name, address in (("gee mail", "Gee Mail", "gee@gmail.com"), ("oh look", "Oh Look", "o@outlook.com")):
+        "people": [{"key": "bob lee", "name": "Bob Lee", "email": "bob@test.com"}], "hidden_public": 6}
+    for key, name, address in (("gee mail", "Gee Mail", "gee@gmail.com"), ("oh look", "Oh Look", "o@outlook.com"),
+                               ("sub gee", "Sub Gee", "sub@x.gmail.com")):
         response = share(admin_client, call, staff=[(key, address)])
         assert response.status_code == 422
         assert response.json()["detail"] == PUBLIC.format(name=name)
@@ -163,12 +168,20 @@ def test_staff_at_a_public_email_provider_are_never_offered(db, tenant, super_ad
 
 
 def test_the_public_providers_are_the_agreed_list():
-    from backend.services.email_domains import PUBLIC_EMAIL_DOMAINS
+    from backend.services.email_domains import PUBLIC_EMAIL_DOMAINS, is_public_domain
 
-    assert len(PUBLIC_EMAIL_DOMAINS) == 61
+    assert len(PUBLIC_EMAIL_DOMAINS) == 107
     assert {"gmail.com", "outlook.com", "hotmail.co.uk", "yahoo.co.in", "proton.me", "qq.com", "naver.com",
-            "emirates.net.ae", "eim.ae"} <= PUBLIC_EMAIL_DOMAINS
+            "emirates.net.ae", "eim.ae",
+            "outlook.jp", "hotmail.com.au", "live.nl", "yahoo.com.br", "gmx.us", "btinternet.com", "comcast.net",
+            "orange.fr", "t-online.de", "rogers.com", "duck.com", "privaterelay.appleid.com", "addy.io",
+            "posteo.de"} <= PUBLIC_EMAIL_DOMAINS
     assert all(d == d.lower() and d.isascii() and "@" not in d for d in PUBLIC_EMAIL_DOMAINS)
+    # A listed domain, or any part of one; nothing that merely ends the same way.
+    for public in ("gmail.com", "x.gmail.com", "a.b.gmail.com", "GMAIL.COM", "relay.duck.com"):
+        assert is_public_domain(public), public
+    for private in ("notgmail.com", "gmail.com.evil.example", "acme.com", "xgmail.com", "test.com", "gmail"):
+        assert not is_public_domain(private), private
 
 
 @pytest.mark.parametrize("address", ["pat@straße.example", "pat@xn--strae-oqa.example", "pät@strasse.example"])
@@ -246,9 +259,18 @@ def test_a_staff_person_gets_the_call_at_the_staff_list_address_without_a_link(
     save_server(db, super_admin)
     staff_list(db, tenant, ("Bob Lee", "bob@test.com"))
     call = make_call_log(db, tenant)
-    # Any other address in the request goes nowhere: the key names the person, the address is only a check.
+    # No other field is taken, an address least of all: the key names the person, the address is only a check.
     response = share(admin_client, call, user_ids=[admin.id], staff=[("bob lee", "bob@test.com")],
                      to="leak@evil.example", email="leak@evil.example", emails=["leak@evil.example"])
+    assert response.status_code == 422
+    response = admin_client.post(f"/api/call-logs/{call.id}/share", headers=H, json={
+        "staff": [{"key": "bob lee", "email": "bob@test.com", "to": "leak@evil.example"}]})
+    assert response.status_code == 422
+    assert mail == []
+    # Exactly what the dialog sends.
+    response = admin_client.post(f"/api/call-logs/{call.id}/share", headers=H, json={
+        "user_ids": [admin.id], "staff": [{"key": "bob lee", "email": "bob@test.com"}],
+        "details": True, "summary": True, "transcript": False})
     assert response.status_code == 200, response.text
     assert response.json() == {"sent": ["admin@test.com", "bob@test.com"], "failed": []}
     member, person = mail
