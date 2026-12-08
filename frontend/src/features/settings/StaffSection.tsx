@@ -1,4 +1,4 @@
-import { KeyRoundIcon, PlusIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
+import { PlusIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
 import { Controller, useFieldArray, useWatch, type UseFormReturn } from "react-hook-form";
 import { cn } from "cn";
@@ -31,7 +31,7 @@ import {
   type StaffRow,
 } from "./settings-form";
 import { SettingsSection } from "./SettingsSection";
-import { StaffPinControl } from "./StaffPinDialog";
+import { StaffPinButton } from "./StaffPinDialog";
 
 // One line a person from 1024px: name, extension, department, email, then the warning, PIN and remove buttons (three
 // 2rem slots, kept even when empty so the columns line up). From 640px the email wraps to a second line; on a phone
@@ -352,7 +352,7 @@ export function StaffSection({
 }
 
 /** What a row can do about a PIN: nothing for a blank row, "save first" for a new or renamed person. */
-type PinState = { kind: "none" } | { kind: "unsaved" } | { kind: "saved"; name: string; hasPin: boolean };
+export type PinState = { kind: "none" } | { kind: "unsaved" } | { kind: "saved"; name: string; hasPin: boolean };
 
 function pinState(row: StaffRow | undefined, savedNames: Set<string>, withPin: Set<string>): PinState {
   if (!row || isBlankStaffRow(row)) return { kind: "none" };
@@ -395,7 +395,6 @@ function StaffItem({
   const nameField = register(`${path}.name`);
   const label = row?.name?.trim() || `person ${index + 1}`;
   const emailField = register(`${path}.email`);
-  const pinIsSet = pin.kind === "saved" && pin.hasPin;
 
   return (
     <li data-staff-index={index} className="space-y-1 py-3 first:pt-0 last:pb-0">
@@ -515,13 +514,7 @@ function StaffItem({
               </Tooltip>
             )}
           </span>
-          <span
-            role="img"
-            aria-label={pinIsSet ? "PIN set" : "No PIN"}
-            className={cn("inline-flex size-8 items-center justify-center", pinIsSet ? "text-foreground" : "text-muted-foreground/50")}
-          >
-            <KeyRoundIcon className="size-4" aria-hidden="true" />
-          </span>
+          <StaffPinButton tenantId={tenantId} pin={pin} id={id} />
           <Button
             type="button"
             variant="ghost"
@@ -539,12 +532,6 @@ function StaffItem({
       <FieldError id={`${id}-extension-error`}>{extensionError}</FieldError>
       <FieldError id={`${id}-department-error`}>{departmentError}</FieldError>
       <FieldError id={`${id}-email-error`}>{emailError}</FieldError>
-      {pin.kind === "saved" && <StaffPinControl tenantId={tenantId} name={pin.name} hasPin={pin.hasPin} id={id} />}
-      {pin.kind === "unsaved" && (
-        <p className="text-sm text-muted-foreground">
-          Dial-out PIN: <span className="font-medium">Save first</span>
-        </p>
-      )}
     </li>
   );
 }

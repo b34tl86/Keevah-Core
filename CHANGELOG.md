@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- **The Staff directory keeps each person on one line.** The dial-out PIN is set, changed or removed from the key button at the end of the line, which opens the same small dialog. The key is strong when a PIN is set and faint when not.
+
 ## [1.22.0] - 2026-12-07
 
 Phones get rows, a full-screen call and a dashboard that opens on what needs you; upload Departments, Staff and Members from a CSV or Excel file; and colleagues are told who is calling.
