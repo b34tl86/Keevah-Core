@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Give someone the staff list without the PINs.** A new permission, Manage staff directory, lets a person see and edit the staff list (names, extensions, departments and email addresses) and upload it, without dial-out PINs or the rest of Settings. Tick it for one person under Settings → Members → Extra access (for example a receptionist who keeps the extension list), or in a role. Owners, Admins and Managers have it already, and so does any role that can edit departments. A department limit does not narrow it when given to one person, who then edits the whole organisation's staff list.
+
 ### Changed
 - **Emailing a call to members: pick people from a dropdown.** "Send to" is now one dropdown with a find box (by name or email) and a ticked list, so it stays short however many members there are. The people picked show as tags under it, each with a button to remove them.
 

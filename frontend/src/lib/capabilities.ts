@@ -16,6 +16,7 @@ export type Capability =
   | "settings.view"
   | "settings.reception"
   | "settings.departments"
+  | "settings.staff"
   | "settings.hours"
   | "settings.ai_notice"
   | "knowledge.view"

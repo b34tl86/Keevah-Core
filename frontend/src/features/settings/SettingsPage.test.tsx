@@ -3,6 +3,7 @@ import type { UserEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import type { RouteObject } from "react-router";
 import { toast } from "sonner";
+import { withCaps } from "@/test/caps";
 import { server, testFile } from "@/test/msw";
 import { makeMe, makeTenant, renderRoutes } from "@/test/render";
 import type { BoardRow } from "@/features/board/api";
@@ -3208,5 +3209,92 @@ describe("SettingsPage: uploading departments (#51)", () => {
     expect(await within(departments).findByDisplayValue("sales")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(screen.queryByText("You have unsaved changes")).not.toBeInTheDocument();
+  });
+});
+
+describe("SettingsPage: the staff directory without PINs (settings.staff)", () => {
+  const JOHN = { name: "John Smith", extension: "1023", department: null };
+  const clerk = () => withCaps(makeMe("receptionist"), { add: ["settings.staff"] });
+
+  it("shows a receptionist with the extra the staff page, editable, with no PIN buttons or PIN filter", async () => {
+    mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN] }) });
+    renderSettings({ me: clerk(), page: "staff" });
+
+    const staff = await screen.findByRole("region", { name: "Staff directory" });
+    const name = await within(staff).findByDisplayValue("John Smith");
+    expect(name).toBeEnabled();
+    expect(within(staff).getByRole("textbox", { name: "Email" })).toBeEnabled();
+    expect(within(staff).queryByRole("button", { name: /dial-out PIN/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("PIN set")).not.toBeInTheDocument();
+    expect(screen.queryByText("No PIN")).not.toBeInTheDocument();
+    expect(screen.getByText(/Renaming someone removes their PIN\./)).toBeInTheDocument();
+    expect(within(staff).getByRole("button", { name: /Upload list/ })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Staff recognition" })).not.toBeInTheDocument();
+  });
+
+  it("offers the PIN filter and the buttons to someone who also has settings.departments", async () => {
+    mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN] }) });
+    renderSettings({ me: makeMe("manager"), page: "staff" });
+    const staff = await screen.findByRole("region", { name: "Staff directory" });
+    expect(await within(staff).findByRole("button", { name: "Set the dial-out PIN for John Smith" })).toBeInTheDocument();
+  });
+
+  it("keeps the Departments page and the phone system closed to them", async () => {
+    mockTenantApi();
+    renderSettings({ me: clerk(), page: "departments" });
+    expect(await screen.findByText("You don't have permission to view this page")).toBeInTheDocument();
+  });
+
+  it("refuses the staff page to a receptionist without it", async () => {
+    mockTenantApi();
+    renderSettings({ me: makeMe("receptionist"), page: "staff" });
+    expect(await screen.findByText("You don't have permission to view this page")).toBeInTheDocument();
+  });
+});
+
+describe("SettingsPage: staff list for someone who sees nothing else of the organisation", () => {
+  const JOHN = { name: "John Smith", extension: "1023", department: null };
+  const clerk = () => withCaps(makeMe("receptionist"), { add: ["settings.staff"] });
+  // What the API sends them: the staff list and the department names, the rest blank.
+  const blankTenant = () =>
+    makeTenant({
+      staff_directory: [JOHN],
+      pbx_host: "",
+      pbx_port: 0,
+      ami_username: "",
+      ai_persona_prompt: "",
+      ai_fallback_extension: "",
+      subdomain: "",
+      department_extensions: {},
+    });
+
+  it("saves an email, sending only the staff list, though the other cards are blank", async () => {
+    const { puts } = mockTenantApi({ tenant: blankTenant() });
+    const { user } = renderSettings({ me: clerk(), page: "staff" });
+    const staff = await screen.findByRole("region", { name: "Staff directory" });
+    await user.type(await within(staff).findByRole("textbox", { name: "Email" }), "john@example.com");
+    await user.click(saveButton());
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]).toEqual({ staff_directory: [{ ...JOHN, email: "john@example.com" }] });
+  });
+
+  it("warns that renaming may remove a PIN they can't see", async () => {
+    mockTenantApi({ tenant: blankTenant() });
+    const { user } = renderSettings({ me: clerk(), page: "staff" });
+    const staff = await screen.findByRole("region", { name: "Staff directory" });
+    const name = await within(staff).findByDisplayValue("John Smith");
+    expect(screen.queryByText(/Renaming may remove this person's dial-out PIN/)).not.toBeInTheDocument();
+    await user.clear(name);
+    await user.type(name, "John Smyth");
+    expect(await screen.findByText("Renaming may remove this person's dial-out PIN, if they have one.")).toBeInTheDocument();
+  });
+
+  it("does not say it to someone who sees PINs", async () => {
+    mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN] }) });
+    const { user } = renderSettings({ me: makeMe("manager"), page: "staff" });
+    const name = await screen.findByDisplayValue("John Smith");
+    await user.clear(name);
+    await user.type(name, "John Smyth");
+    expect(screen.queryByText(/Renaming may remove this person's dial-out PIN/)).not.toBeInTheDocument();
   });
 });
