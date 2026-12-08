@@ -27,6 +27,7 @@ class Cap(StrEnum):
     SETTINGS_VIEW = "settings.view"
     SETTINGS_RECEPTION = "settings.reception"
     SETTINGS_DEPARTMENTS = "settings.departments"
+    SETTINGS_STAFF = "settings.staff"  # the staff list, without PINs
     SETTINGS_HOURS = "settings.hours"
     SETTINGS_AI_NOTICE = "settings.ai_notice"
     KNOWLEDGE_VIEW = "knowledge.view"
@@ -100,6 +101,9 @@ CAP_INFO: dict[Cap, CapInfo] = {
                                     "What callers hear first about talking to an AI."),
     Cap.SETTINGS_DEPARTMENTS: CapInfo("Reception", "Edit departments",
                                       "Departments, the staff directory, the fallback extension and live transfers."),
+    Cap.SETTINGS_STAFF: CapInfo("Reception", "Manage staff directory",
+                                "See and edit the staff list (names, extensions, departments and email addresses). "
+                                "Not dial-out PINs."),
     Cap.SETTINGS_HOURS: CapInfo("Reception", "Edit opening hours", "When staff take transferred calls."),
     Cap.DIAL_OUT_MANAGE: CapInfo("Reception", "Manage dialling out",
                                  "The dial-out switch, the outside-line prefix, staff PINs and caller settings."),
@@ -145,14 +149,17 @@ class Access:
 
 # What an admin may give one person without changing their role (#60, #61). Nothing else can be an extra.
 PERSON_GRANTABLE: tuple[Cap, ...] = (Cap.CONTACTS_VIEW, Cap.CONTACTS_EDIT, Cap.CONTACTS_DELETE, Cap.APPOINTMENTS_VIEW,
-                                     Cap.BRANDING_MANAGE)
+                                     Cap.BRANDING_MANAGE, Cap.SETTINGS_STAFF)
 
 
 def with_implied(caps: Iterable[Cap]) -> frozenset[Cap]:
-    """`caps` plus what they need to be any use: adding or deleting contacts always comes with seeing them."""
+    """`caps` plus what they need to be any use: adding or deleting contacts always comes with seeing them, and anyone
+    who edits departments can always open the staff list (the staff directory is part of that page's work)."""
     caps = frozenset(caps)
     if caps & {Cap.CONTACTS_EDIT, Cap.CONTACTS_DELETE}:
         caps |= {Cap.CONTACTS_VIEW}
+    if Cap.SETTINGS_DEPARTMENTS in caps:
+        caps |= {Cap.SETTINGS_STAFF}
     return caps
 
 
@@ -192,7 +199,8 @@ _STAFF_CAPS = frozenset({Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIP
 _RECEPTIONIST_CAPS = frozenset({Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_MARK_RETURNED,
                                 Cap.CALLS_TAKE_OVER, Cap.CALLS_TAKE,
                                 Cap.CALLS_BLOCK})  # they see the spam first (#35)
-_MANAGER_CAPS = _STAFF_CAPS | {Cap.SETTINGS_VIEW, Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_HOURS, Cap.CALLS_TAKE_OVER,
+_MANAGER_CAPS = _STAFF_CAPS | {Cap.SETTINGS_VIEW, Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_STAFF, Cap.SETTINGS_HOURS,
+                               Cap.CALLS_TAKE_OVER,
                                Cap.CALLS_TAKE, Cap.KNOWLEDGE_VIEW, Cap.KNOWLEDGE_EDIT, Cap.CALLS_BLOCK,
                                Cap.REPORTS_VIEW, Cap.REPORTS_EXPORT, Cap.REPORTS_BUILD, Cap.REPORTS_SCHEDULE}
 
@@ -218,7 +226,8 @@ LEGACY_ROLE = {MemberRole.owner: "admin", MemberRole.admin: "admin",
                MemberRole.manager: "viewer", MemberRole.staff: "viewer"}
 
 # Every TenantUpdate field and the capability that changes it. None: operators only.
-TENANT_FIELD_CAPS: dict[str, Cap | None] = {
+# A tuple: any one of them will do.
+TENANT_FIELD_CAPS: dict[str, Cap | tuple[Cap, ...] | None] = {
     "name": None, "subdomain": None, "is_active": None, "show_server_status": None, "appointments_enabled": None,
     "branding_allowed": None,
     "asterisk_trunk": None, "asterisk_context": None, "sip_extension": None, "sip_password": None,
@@ -236,7 +245,7 @@ TENANT_FIELD_CAPS: dict[str, Cap | None] = {
     "ai_notice_template": Cap.SETTINGS_AI_NOTICE, "ai_notice_enabled": Cap.SETTINGS_AI_NOTICE,
     "opening_hours": Cap.SETTINGS_HOURS,
     "ai_fallback_extension": Cap.SETTINGS_DEPARTMENTS, "department_extensions": Cap.SETTINGS_DEPARTMENTS,
-    "department_options": Cap.SETTINGS_DEPARTMENTS, "staff_directory": Cap.SETTINGS_DEPARTMENTS,
+    "department_options": Cap.SETTINGS_DEPARTMENTS, "staff_directory": (Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_STAFF),
     "staff_extension_length": Cap.SETTINGS_DEPARTMENTS, "staff_strip_prefixes": Cap.SETTINGS_DEPARTMENTS,
     "staff_match_caller_name": Cap.SETTINGS_DEPARTMENTS,
     "dial_out_enabled": Cap.DIAL_OUT_MANAGE, "outside_line_prefix": Cap.DIAL_OUT_MANAGE,
@@ -275,13 +284,15 @@ def effective_caps(role: RoleSpec, access: Access) -> frozenset[Cap]:
     the extras: none of PERSON_GRANTABLE is one they narrow. Only PERSON_GRANTABLE ever joins, whatever is stored."""
     if role.full_access:
         return role.caps
-    caps = role.caps | (access.extra_caps & frozenset(PERSON_GRANTABLE))
+    caps = with_implied(role.caps | (access.extra_caps & frozenset(PERSON_GRANTABLE)))
     if not access.can_read_transcripts:
         caps = caps - {Cap.CALLS_TRANSCRIPTS}
     if not access.can_export:
         caps = caps - {Cap.CALLS_EXPORT, Cap.REPORTS_EXPORT, Cap.REPORTS_SCHEDULE}
     if access.departments is not None:  # caller data requests span every department
         caps = caps - {Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_HOURS, Cap.CALLER_DATA}
+        if Cap.SETTINGS_STAFF not in access.extra_caps:  # the role's, like departments; a person's own stays
+            caps = caps - {Cap.SETTINGS_STAFF}
     return caps
 
 

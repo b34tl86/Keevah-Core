@@ -7,11 +7,36 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Fixed
+- **Reloading a page no longer signs you out later.** A reload could leave your sign-in out of step, and about 30 seconds later the next page you opened sent you to the sign-in page.
+
+## [1.22.2] - 2026-12-08
+
+Give someone the staff list without PINs, and pick members from a dropdown when emailing a call.
+
+### Added
+- **Give someone the staff list without the PINs.** A new permission, Manage staff directory, lets a person see and edit the staff list (names, extensions, departments and email addresses) and upload it, without dial-out PINs or the rest of Settings. Tick it for one person under Settings → Members → Extra access (for example a receptionist who keeps the extension list), or in a role. Owners, Admins and Managers have it already, and so does any role that can edit departments. A department limit does not narrow it when given to one person, who then edits the whole organisation's staff list.
+
+### Changed
+- **Emailing a call to members: pick people from a dropdown.** "Send to" is now one dropdown with a find box (by name or email) and a ticked list, so it stays short however many members there are. The people picked show as tags under it, each with a button to remove them.
+
+## [1.22.1] - 2026-12-08
+
+The Staff directory keeps each person on one line, with the dial-out PIN behind the key button.
+
+### Changed
+- **The Staff directory keeps each person on one line.** The dial-out PIN is set, changed or removed from the key button at the end of the line, which opens the same small dialog. The key is strong when a PIN is set and faint when not.
+
+## [1.22.0] - 2026-12-07
+
+Phones get rows, a full-screen call and a dashboard that opens on what needs you; upload Departments, Staff and Members from a CSV or Excel file; and colleagues are told who is calling.
+
+### Fixed
 - **Colleagues are told who's calling.** When a caller hasn't said their name, the colleague Keeva rings is now told the name their number is saved under (in Contacts or from an earlier call, said as "the number is saved as…") and the caller's number, instead of hearing that Keeva doesn't know. This applies to every warm transfer.
 
 ### Added
 - **Phones get rows, a full-screen call and a dashboard that opens on what needs you.** Below 768 px, Call logs is a list of rows with a find box and a Filter sheet, and Call logs and Messages rows have swipe and menu actions: Call back and Mark returned. A call opens full screen with the message first and Call back and Mark returned at the bottom, and shows whether it was returned. The dashboard opens with one period menu (Today, Yesterday, 7 days, 30 days, Dates…), an hours line (tap it for the full day), Messages to return and compact tiles; the group dashboard lists its organisations as rows. Tablets and desktop look the same as before. (#56)
 - **A reminder when a returned call is put through.** For a return call, Keeva reminds the colleague when they rang the caller, for example "you rang them today at 2:20 pm". Only the colleague hears the time. (#58)
+- **Upload Departments, the Staff directory and Members from a CSV or Excel file.** Upload list and Download are next to the find box (and beside Invite someone on Members). You see every row as New, Update, No change or Error before anything is saved, then choose Add new only (the default) or Add and update. Uploads only add or update and never remove anyone. Download a template, the current list, the rows with errors, or the rows you are looking at. (#51)
 
 ## [1.21.0] - 2026-12-07
 

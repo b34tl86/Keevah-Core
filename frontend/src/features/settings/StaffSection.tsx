@@ -1,4 +1,4 @@
-import { KeyRoundIcon, PlusIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
+import { PlusIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
 import { Controller, useFieldArray, useWatch, type UseFormReturn } from "react-hook-form";
 import { cn } from "cn";
@@ -7,6 +7,9 @@ import { SortHeader } from "@/components/common/SortHeader";
 import { Button } from "@/components/ui/button";
 import { FieldError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { useUser } from "@/auth/auth";
+import { ImportMenu } from "@/features/imports/ImportDialog";
+import { can } from "@/lib/capabilities";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { NativeSelect } from "@/components/ui/native-select";
 import { useHeldOrder } from "@/hooks/use-held-order";
@@ -28,7 +31,7 @@ import {
   type StaffRow,
 } from "./settings-form";
 import { SettingsSection } from "./SettingsSection";
-import { StaffPinControl } from "./StaffPinDialog";
+import { StaffPinButton } from "./StaffPinDialog";
 
 // One line a person from 1024px: name, extension, department, email, then the warning, PIN and remove buttons (three
 // 2rem slots, kept even when empty so the columns line up). From 640px the email wraps to a second line; on a phone
@@ -40,6 +43,7 @@ const ROW_GRID =
 /** Over each field on a phone, where the column labels don't fit; for screen readers only from 640px. */
 const FIELD_LABEL = "mb-1.5 block text-xs font-medium text-muted-foreground sm:sr-only";
 const LIMIT_ID = "staff-limit";
+const UNSAVED = "Save or discard your changes first.";
 
 /** As for departments: a duplicate name's error is on the later row, so editing one row can make or clear another's. */
 function revalidateOtherNames(form: UseFormReturn<SettingsValues>, except: number | null, key?: string) {
@@ -133,7 +137,22 @@ function revalidateOtherEmails(form: UseFormReturn<SettingsValues>, except: numb
   if (paths.length) void form.trigger(paths);
 }
 
-export function StaffSection({ form, tenant }: { form: UseFormReturn<SettingsValues>; tenant: Tenant }) {
+export function StaffSection({
+  form,
+  tenant,
+  dirty = false,
+  onImported,
+}: {
+  form: UseFormReturn<SettingsValues>;
+  tenant: Tenant;
+  /** The settings form has unsaved changes, so an upload (which saves at once) would clash with them. */
+  dirty?: boolean;
+  /** Runs after an upload is applied: the form takes the saved list. */
+  onImported?: () => void;
+}) {
+  const me = useUser();
+  // Who can see and manage dial-out PINs, as the API tells staff_with_pin (settings.departments or dial_out.manage).
+  const showPins = can(me, "settings.departments") || can(me, "dial_out.manage");
   const { control } = form;
   // A PIN belongs to a name on the saved list, so only a saved person can have one set.
   const savedNames = useMemo(() => new Set((tenant.staff_directory ?? []).map((p) => p.name)), [tenant.staff_directory]);
@@ -155,7 +174,12 @@ export function StaffSection({ form, tenant }: { form: UseFormReturn<SettingsVal
     pinSet: (() => { const p = pinState(row, savedNames, withPin); return p.kind === "saved" && p.hasPin; })(),
     warned: warningsByRow.has(index),
   }));
-  const filters = useMemo(() => staffFilters(departmentChoices(watchedDepartments ?? [])), [watchedDepartments]);
+  // PINs are settings.departments only: without it the PIN filter is not offered.
+  const filters = useMemo(() => {
+    const all = staffFilters(departmentChoices(watchedDepartments ?? []));
+    // Without the PIN filter the list controls just have three filters, not four: they go by the keys present.
+    return (showPins ? all : { department: all.department, email: all.email, warning: all.warning }) as typeof all;
+  }, [watchedDepartments, showPins]);
   const controls = useListControls({
     rows: items,
     searchText,
@@ -165,6 +189,21 @@ export function StaffSection({ form, tenant }: { form: UseFormReturn<SettingsVal
     filters,
     storageKey: `ng:list:staff:${tenant.id}`,
   });
+  const importMenu = (
+    <ImportMenu
+      tenantId={tenant.id}
+      list="staff"
+      canChange={can(me, "settings.staff")}
+      disabledReason={dirty ? UNSAVED : undefined}
+      onApplied={onImported}
+      shown={controls.visible.map(({ row }) => ({
+        Name: row.name.trim(),
+        Extension: row.extension.trim(),
+        Department: row.department,
+        Email: row.email.trim(),
+      }))}
+    />
+  );
   const listRef = useRef<HTMLUListElement>(null);
   const addRef = useRef<HTMLButtonElement>(null);
   const afterRemove = useRef<number | null>(null);
@@ -250,7 +289,7 @@ export function StaffSection({ form, tenant }: { form: UseFormReturn<SettingsVal
         ) : (
           <div className="space-y-2">
             <p className="max-w-prose text-sm text-muted-foreground">Renaming someone removes their PIN.</p>
-            <ListToolbar controls={controls} searchLabel="Find a person" />
+            <ListToolbar controls={controls} searchLabel="Find a person" actions={importMenu} />
             {/* The column labels sort. Each field has its own label too, which a screen reader reads. */}
             <div role="row" className="flex flex-wrap items-center gap-x-2 pt-1">
               <span className="text-xs text-muted-foreground">Sort by</span>
@@ -282,6 +321,7 @@ export function StaffSection({ form, tenant }: { form: UseFormReturn<SettingsVal
                     departments={departments}
                     onRemove={() => removeRow(index)}
                     pin={pinState(rows[index], savedNames, withPin)}
+                    showPin={showPins}
                     warning={(warningsByRow.get(index) ?? []).join(" ")}
                     tenantId={tenant.id}
                   />
@@ -296,6 +336,7 @@ export function StaffSection({ form, tenant }: { form: UseFormReturn<SettingsVal
         <FieldError>{listError}</FieldError>
 
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          {fields.length === 0 && importMenu}
           <Button
             ref={addRef}
             type="button"
@@ -319,7 +360,7 @@ export function StaffSection({ form, tenant }: { form: UseFormReturn<SettingsVal
 }
 
 /** What a row can do about a PIN: nothing for a blank row, "save first" for a new or renamed person. */
-type PinState = { kind: "none" } | { kind: "unsaved" } | { kind: "saved"; name: string; hasPin: boolean };
+export type PinState = { kind: "none" } | { kind: "unsaved" } | { kind: "saved"; name: string; hasPin: boolean };
 
 function pinState(row: StaffRow | undefined, savedNames: Set<string>, withPin: Set<string>): PinState {
   if (!row || isBlankStaffRow(row)) return { kind: "none" };
@@ -337,6 +378,7 @@ function StaffItem({
   departments,
   onRemove,
   pin,
+  showPin,
   warning,
   tenantId,
 }: {
@@ -348,6 +390,7 @@ function StaffItem({
   departments: string[];
   onRemove: () => void;
   pin: PinState;
+  showPin: boolean;
   /** What's wrong with their extension, in words; "" when nothing is. */
   warning: string;
   tenantId: number;
@@ -362,7 +405,9 @@ function StaffItem({
   const nameField = register(`${path}.name`);
   const label = row?.name?.trim() || `person ${index + 1}`;
   const emailField = register(`${path}.email`);
-  const pinIsSet = pin.kind === "saved" && pin.hasPin;
+  // Without sight of PINs the person can't tell who has one, so a rename gets a heads-up.
+  const was = form.formState.defaultValues?.staff?.[index]?.name;
+  const renamed = pin.kind === "unsaved" && !!was && tidyName(was) !== tidyName(row?.name ?? "");
 
   return (
     <li data-staff-index={index} className="space-y-1 py-3 first:pt-0 last:pb-0">
@@ -482,13 +527,7 @@ function StaffItem({
               </Tooltip>
             )}
           </span>
-          <span
-            role="img"
-            aria-label={pinIsSet ? "PIN set" : "No PIN"}
-            className={cn("inline-flex size-8 items-center justify-center", pinIsSet ? "text-foreground" : "text-muted-foreground/50")}
-          >
-            <KeyRoundIcon className="size-4" aria-hidden="true" />
-          </span>
+          {showPin && <StaffPinButton tenantId={tenantId} pin={pin} id={id} />}
           <Button
             type="button"
             variant="ghost"
@@ -503,15 +542,12 @@ function StaffItem({
         </div>
       </div>
       <FieldError id={`${id}-name-error`}>{nameError}</FieldError>
+      {!showPin && renamed && (
+        <p className="text-xs text-muted-foreground">Renaming may remove this person's dial-out PIN, if they have one.</p>
+      )}
       <FieldError id={`${id}-extension-error`}>{extensionError}</FieldError>
       <FieldError id={`${id}-department-error`}>{departmentError}</FieldError>
       <FieldError id={`${id}-email-error`}>{emailError}</FieldError>
-      {pin.kind === "saved" && <StaffPinControl tenantId={tenantId} name={pin.name} hasPin={pin.hasPin} id={id} />}
-      {pin.kind === "unsaved" && (
-        <p className="text-sm text-muted-foreground">
-          Dial-out PIN: <span className="font-medium">Save first</span>
-        </p>
-      )}
     </li>
   );
 }

@@ -16,6 +16,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { ListToolbar } from "@/components/common/ListToolbar";
 import { SortHeader } from "@/components/common/SortHeader";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { ImportMenu } from "@/features/imports/ImportDialog";
 import { signInOptionsQuery } from "@/features/login/api";
 import { tenantQuery, tenantsQuery } from "@/features/tenants/api";
 import { SkeletonRows } from "@/features/users/table-parts";
@@ -80,6 +81,15 @@ export function MembersPage() {
   }
   return <Members key={tenantId} tenantId={tenantId} />;
 }
+
+/** A member as the Members upload columns name them. */
+const memberRecord = (m: Member): Record<string, string> => ({
+  Name: m.full_name,
+  Email: m.email,
+  Role: m.role_name,
+  Extension: m.extension ?? "",
+  Departments: m.full_access || m.departments === null ? "" : m.departments.join("; "),
+});
 
 function Members({ tenantId }: { tenantId: number }) {
   const me = useUser();
@@ -214,11 +224,24 @@ function Members({ tenantId }: { tenantId: number }) {
     if (ok) remove.mutate(member);
   };
 
-  const inviteAction = canInvite && (
+  const inviteButtonEl = canInvite && (
     <Button ref={inviteButton} onClick={(e) => open(null, e.currentTarget)}>
       <PlusIcon data-icon="inline-start" aria-hidden="true" />
       Invite someone
     </Button>
+  );
+  // Upload and its downloads are for people who can invite and see members (the routes need both); anyone who sees
+  // the list can download the rows shown.
+  const inviteAction = (
+    <div className="flex flex-wrap items-start gap-2">
+      <ImportMenu
+        tenantId={tenantId}
+        list="members"
+        canChange={canInvite && can(me, "members.view")}
+        shown={members.data ? controls.visible.map(memberRecord) : undefined}
+      />
+      {inviteButtonEl}
+    </div>
   );
 
   return (
@@ -226,7 +249,7 @@ function Members({ tenantId }: { tenantId: number }) {
       <PageHeader
         title={PAGE_TITLE}
         description={`The people who use Keevah for ${organisation}, their role and what they can see.`}
-        actions={inviteAction || undefined}
+        actions={inviteAction}
       />
 
       <Card className="gap-0 py-0">

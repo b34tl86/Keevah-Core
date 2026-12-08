@@ -26,6 +26,7 @@ from backend.routers import (
     contacts,
     dashboard,
     first_run,
+    imports,
     integrations,
     internal,
     internal_booking,
@@ -178,6 +179,9 @@ def create_app() -> FastAPI:
     attach_to_app(app)
     app.add_middleware(CSRFMiddleware, secure=settings.cookies_secure)
     app.add_middleware(BodyLimit)  # report bodies (a list of caller numbers): before CSRF, inside the headers
+    # List uploads: a 1 MB file plus room for the multipart framing, refused before the form is parsed.
+    app.add_middleware(BodyLimit, pattern=r"/api/tenants/[^/]+/imports/", max_bytes=imports.MAX_BODY,
+                       detail=imports.TOO_BIG)
     app.add_middleware(SecurityHeadersMiddleware, hsts=prod)
 
     app.include_router(auth.router)
@@ -191,6 +195,7 @@ def create_app() -> FastAPI:
     app.include_router(branding.router)
     app.include_router(users.router)
     app.include_router(members.router)
+    app.include_router(imports.router)
     app.include_router(roles.router)
     app.include_router(voices.router)
     app.include_router(call_logs.router)

@@ -1,17 +1,18 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useEffect, useMemo, useRef, useState, type Ref } from "react";
-import { useForm, type FieldErrors } from "react-hook-form";
+import { useForm, type FieldErrors, type Resolver, type ResolverResult } from "react-hook-form";
 import { Link } from "react-router";
 import { toast } from "sonner";
 import { ME_KEY, useUser } from "@/auth/auth";
+import { can } from "@/lib/capabilities";
 import { PageHeader } from "@/components/common/PageHeader";
 import { PAGE_COLUMN } from "@/components/common/layout";
 import { FormError } from "@/components/common/states";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { tenantApi, tenantKeys } from "@/features/tenants/api";
+import { tenantApi, tenantKeys, tenantQuery } from "@/features/tenants/api";
 import { DangerZone } from "@/features/tenants/DangerZone";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes";
 import { ApiError, errorMessage } from "@/lib/errors";
@@ -54,13 +55,26 @@ import {
 
 const SAVED_MESSAGE = "Settings saved. New calls use them immediately.";
 
+/** The schema, but only what is wrong on the staff list counts: the other cards are blank for this person. */
+function staffOnlyResolver(schema: Parameters<typeof zodResolver>[0]): Resolver<SettingsValues> {
+  const full = zodResolver(schema) as unknown as Resolver<SettingsValues>;
+  return async (values, context, options) => {
+    const result = await full(values, context, options);
+    const staff = result.errors?.staff;
+    return (staff ? { values: {}, errors: { staff } } : { values, errors: {} }) as ResolverResult<SettingsValues>;
+  };
+}
+
 export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage }) {
   const me = useUser();
   const isSuper = me.is_super_admin;
   const queryClient = useQueryClient();
   const schema = useMemo(() => makeSchema(isSuper), [isSuper]);
+  // Only the staff list (settings.staff, no settings.view): the rest of the organisation comes back blank, so only
+  // the staff list is checked here. The API checks the rest.
+  const staffOnly = !isSuper && !can(me, "settings.view");
   const form = useForm<SettingsValues>({
-    resolver: zodResolver(schema),
+    resolver: staffOnly ? staffOnlyResolver(schema) : zodResolver(schema),
     defaultValues: valuesFrom(tenant),
     mode: "onTouched",
   });
@@ -179,6 +193,15 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
     }
   };
 
+  // An upload saves on the server at once. Once the saved organisation is back, the form takes it, as after a save,
+  // so the new rows show and the form isn't left stale or dirty.
+  const refreshAfterImport = () => {
+    void queryClient
+      .fetchQuery({ ...tenantQuery(tenant.id), staleTime: 0 })
+      .then((updated) => form.reset(valuesFrom(updated)))
+      .catch(() => undefined);
+  };
+
   const discard = () => {
     keepFocusOutOfSaveBar();
     form.reset();
@@ -214,11 +237,11 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
       case "report-attachments":
         return <ReportAttachmentsSection form={form} />;
       case "departments":
-        return <DepartmentsSection form={form} tenantId={tenant.id} savedNames={savedNames} />;
+        return <DepartmentsSection form={form} tenantId={tenant.id} savedNames={savedNames} dirty={isDirty} onImported={refreshAfterImport} />;
       case "fallback":
         return <FallbackSection form={form} />;
       case "staff":
-        return <StaffSection form={form} tenant={tenant} />;
+        return <StaffSection form={form} tenant={tenant} dirty={isDirty} onImported={refreshAfterImport} />;
       case "staff-recognition":
         return <StaffRecognitionSection form={form} tenantId={tenant.id} />;
       case "hours":

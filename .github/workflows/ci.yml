@@ -32,6 +32,9 @@ jobs:
         run: python -m pip install -r requirements-dev.txt
       - name: Test
         run: python -m pytest -q
+        env:
+          # Shared runners are slower than a developer machine for the 100k-call report timing test.
+          KEEVAH_PERF_BUDGET_SECONDS: "30"
 
   frontend:
     name: Dashboard tests, types, lint and build

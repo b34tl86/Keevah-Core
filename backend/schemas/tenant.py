@@ -87,7 +87,8 @@ class StaffMember(BaseModel):
     email: Annotated[EmailStr | None, BeforeValidator(_tidy_staff_email)] = None
 
 
-StaffDirectory = Annotated[list[StaffMember], Field(max_length=200)]
+STAFF_MAX = 200
+StaffDirectory = Annotated[list[StaffMember], Field(max_length=STAFF_MAX)]
 # Staff recognition (issue #28): the extension length a longer caller ID is read by (its last digits), and digits a
 # PBX may put before an extension. Digits only: the dashboard strips spaces, dashes and + before sending them.
 StaffExtensionLength = Annotated[int, Field(ge=2, le=10)]

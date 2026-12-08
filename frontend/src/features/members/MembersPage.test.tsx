@@ -3,7 +3,7 @@ import { http, HttpResponse } from "msw";
 import type { RouteObject } from "react-router";
 import { LegacyRedirect } from "@/components/layout/LegacyRedirect";
 import { withCaps } from "@/test/caps";
-import { server } from "@/test/msw";
+import { server, testFile } from "@/test/msw";
 import { makeMe, makeTenant, renderRoutes } from "@/test/render";
 import { builtinRoles, makeMember, mockRoles, ROLE_IDS } from "@/test/roles";
 import type { Me, Member, MemberInvite, MemberUpdate } from "@/types/api";
@@ -248,7 +248,7 @@ describe("MembersPage: extra access", () => {
       .getAllByRole("checkbox")
       .map((b) => b.id)
       .filter((id) => id.includes("-extra-"));
-    expect(boxes.map((id) => id.split("-extra-")[1])).toEqual(["contacts.view", "contacts.edit", "branding.manage"]);
+    expect(boxes.map((id) => id.split("-extra-")[1])).toEqual(["contacts.view", "contacts.edit", "branding.manage", "settings.staff"]);
   });
 
   it("ticks View when Add and edit is ticked, and keeps it while it's needed", async () => {
@@ -407,5 +407,46 @@ describe("MembersPage: find, filter and sort", () => {
     expect(screen.getByRole("searchbox", { name: "Find a member" })).toHaveValue("Ana");
     expect(has("Ben Okafor")).toBeNull();
     expect(screen.getByText("Showing 1 of 5")).toBeInTheDocument();
+  });
+});
+
+describe("MembersPage: uploading members (#51)", () => {
+  it("shows an Owner Upload list beside Invite someone", async () => {
+    mockApi();
+    render();
+    await screen.findByRole("row", { name: /Ana Kaya/ });
+    expect(screen.getByRole("button", { name: "Invite someone" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Upload list" })).toBeEnabled();
+  });
+
+  it("keeps Upload from a Manager who can't invite, who can still download the shown rows", async () => {
+    mockApi();
+    const { user } = render(makeMe("manager"));
+    await screen.findByRole("row", { name: /Ana Kaya/ });
+    expect(screen.queryByRole("button", { name: "Upload list" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Download" }));
+    expect(await screen.findByRole("menuitem", { name: "Shown rows (CSV)" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Template (CSV)" })).not.toBeInTheDocument();
+  });
+
+  it("refreshes the list after Apply", async () => {
+    const { asked } = mockApi();
+    server.use(
+      http.post("/api/tenants/:id/imports/members/preview", () =>
+        HttpResponse.json({
+          rows: [{ line: 2, status: "new", reason: null, values: { Name: "New Person", Email: "n@x.test" } }],
+          counts: { new: 1, update: 0, same: 0, error: 0 },
+          over_limit: 0,
+        }),
+      ),
+      http.post("/api/tenants/:id/imports/members/apply", () => HttpResponse.json({ added: 1, updated: 0, skipped: 0, errors: [] })),
+    );
+    const { user } = render();
+    await screen.findByRole("row", { name: /Ana Kaya/ });
+    const before = asked.length;
+    await user.click(screen.getByRole("button", { name: "Upload list" }));
+    await user.upload(await screen.findByLabelText(/choose a file/i), testFile(["Name,Email\nNew Person,n@x.test\n"], "m.csv", "text/csv"));
+    await user.click(await screen.findByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(asked.length).toBeGreaterThan(before));
   });
 });
