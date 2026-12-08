@@ -79,7 +79,7 @@ describe("useLiveCalls", () => {
     expect(result.current.calls).toEqual([]);
   });
 
-  it("on error: closes, refreshes the session, then reconnects with backoff", async () => {
+  it("on error: closes, waits, refreshes the session, then reconnects with backoff", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     sessionFlag.set(true);
     let refreshes = 0;
@@ -95,14 +95,34 @@ describe("useLiveCalls", () => {
     expect(first.closed).toBe(true);
     expect(result.current.status).toBe("reconnecting");
 
-    await vi.waitFor(() => expect(refreshes).toBe(1));
+    expect(refreshes).toBe(0);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(RETRY_MIN_MS);
     });
-    expect(FakeEventSource.instances).toHaveLength(2);
+    await vi.waitFor(() => expect(FakeEventSource.instances).toHaveLength(2));
+    expect(refreshes).toBe(1);
 
     unmount();
     expect(FakeEventSource.instances[1]!.closed).toBe(true);
+  });
+
+  it("sends no refresh when the stream drops because the page is unloading (a reload, a link out)", async () => {
+    // Chromium fires "error" on the open stream during pagehide. A refresh sent then is cut off by the navigation
+    // after the server has rotated the refresh token, so the browser keeps the old token and is signed out at its
+    // next refresh once the 30 s grace has passed. A page that has gone runs no timers: freeze them.
+    vi.useFakeTimers();
+    sessionFlag.set(true);
+    server.use(http.post("/auth/refresh", () => HttpResponse.json({})));
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    renderHook(() => useLiveCalls());
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+      FakeEventSource.instances[0]!.emit("error");
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(fetchSpy.mock.calls.filter(([url]) => String(url).includes("/auth/refresh"))).toHaveLength(0);
   });
 });
 
