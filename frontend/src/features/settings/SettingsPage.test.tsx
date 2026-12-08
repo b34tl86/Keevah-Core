@@ -2638,7 +2638,7 @@ describe("SettingsPage: staff directory list", () => {
     expect(puts).toHaveLength(0);
   });
 
-  it("has a PIN icon that says PIN set or No PIN, and a warning icon named by the warning", async () => {
+  it("has a PIN key button that says PIN set or No PIN, and a warning icon named by the warning", async () => {
     mockTenantApi({
       tenant: makeTenant({
         staff_directory: [ANN, BOB, { ...CY, extension: "1001" }],
@@ -2650,10 +2650,10 @@ describe("SettingsPage: staff directory list", () => {
     const staff = await staffSection();
     const shared = "Ann Lee and Cy Young share extension 1001, so the receptionist asks which of them is calling.";
     const ann = rowOf(staff, "Ann Lee");
-    expect(within(ann).getByRole("img", { name: "PIN set" })).toBeInTheDocument();
+    expect(within(ann).getByRole("button", { name: "Change or remove the dial-out PIN for Ann Lee" })).toHaveAccessibleDescription("PIN set");
     expect(within(ann).getByRole("img", { name: shared })).toBeInTheDocument();
     const bob = rowOf(staff, "Bob Ray");
-    expect(within(bob).getByRole("img", { name: "No PIN" })).toBeInTheDocument();
+    expect(within(bob).getByRole("button", { name: "Set the dial-out PIN for Bob Ray" })).toHaveAccessibleDescription("No PIN");
     expect(within(bob).queryByRole("img", { name: /share extension/ })).not.toBeInTheDocument();
     expect(within(rowOf(staff, "Cy Young")).getByRole("img", { name: shared })).toBeInTheDocument();
     // The summary stays at the bottom too.
