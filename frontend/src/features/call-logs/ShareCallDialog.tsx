@@ -17,7 +17,8 @@ import { Field, FieldDescription, FieldLabel, FieldLegend, FieldSet } from "@/co
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { errorMessage } from "@/lib/errors";
-import { shareCall, shareRecipientsQuery, type SharePart, type ShareRecipient } from "./api";
+import { shareCall, shareRecipientsQuery, type SharePart } from "./api";
+import { MemberPicker } from "./MemberPicker";
 
 const PARTS: { key: SharePart; label: string; hint: string }[] = [
   { key: "details", label: "Caller details", hint: "Name, company, phone number, callback number and reference." },
@@ -84,9 +85,6 @@ function ShareCallForm({ callId, onSent }: { callId: number; onSent: (line: stri
     onError: (error) => setProblem(errorMessage(error)),
   });
 
-  const toggle = (person: ShareRecipient, on: boolean) =>
-    setPicked((now) => (on ? [...now, person.user_id] : now.filter((uid) => uid !== person.user_id)));
-
   return (
     <form
       className="grid gap-5"
@@ -106,8 +104,8 @@ function ShareCallForm({ callId, onSent }: { callId: number; onSent: (line: stri
         </DialogDescription>
       </DialogHeader>
 
-      <FieldSet>
-        <FieldLegend variant="label">Send to</FieldLegend>
+      <div className="grid gap-2">
+        <FieldLabel id={`${id}-send-to`}>Send to</FieldLabel>
         {recipients.isPending ? (
           <div className="grid gap-2" aria-label="Loading members">
             <Skeleton className="h-6 w-2/3" />
@@ -118,29 +116,9 @@ function ShareCallForm({ callId, onSent }: { callId: number; onSent: (line: stri
         ) : people.length === 0 ? (
           <p className="text-sm text-muted-foreground">This organisation has no members who can sign in yet.</p>
         ) : (
-          <ul className="grid max-h-56 gap-2 overflow-y-auto">
-            {people.map((person) => {
-              const box = `${id}-member-${person.user_id}`;
-              return (
-                <li key={person.user_id}>
-                  <Field orientation="horizontal" className="items-start gap-3">
-                    <Checkbox
-                      id={box}
-                      className="mt-0.5"
-                      checked={picked.includes(person.user_id)}
-                      onCheckedChange={(checked) => toggle(person, checked === true)}
-                    />
-                    <FieldLabel htmlFor={box} className="grid cursor-pointer gap-0 font-normal">
-                      <span className="font-medium">{person.name}</span>
-                      <span className="text-sm text-muted-foreground break-all">{person.email}</span>
-                    </FieldLabel>
-                  </Field>
-                </li>
-              );
-            })}
-          </ul>
+          <MemberPicker people={people} picked={picked} onChange={setPicked} labelId={`${id}-send-to`} />
         )}
-      </FieldSet>
+      </div>
 
       <FieldSet>
         <FieldLegend variant="label">Include</FieldLegend>
