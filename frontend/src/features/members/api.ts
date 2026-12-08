@@ -82,6 +82,7 @@ export const EXTRA_ACCESS: ReadonlyArray<{ cap: Capability; label: string; hint:
   { cap: "contacts.delete", label: "Merge and delete contacts", hint: "Merge duplicates and delete contacts. Includes viewing." },
   { cap: "appointments.view", label: "View appointments", hint: "See the Appointments list and the ones on each call." },
   { cap: "branding.manage", label: "Manage branding", hint: "Change the logo, colour and email footer under Settings → Branding." },
+  { cap: "settings.staff", label: "Manage staff directory", hint: "See and edit the staff list (names, extensions, departments and email addresses). Not dial-out PINs." },
 ];
 const EXTRA_CAPS = new Set<Capability>(EXTRA_ACCESS.map((e) => e.cap));
 
@@ -106,6 +107,7 @@ export function accessSummary(
   if (contacts) parts.push(`Contacts: ${contacts}`);
   if (extras.includes("appointments.view")) parts.push("Appointments");
   if (extras.includes("branding.manage")) parts.push("Branding");
+  if (extras.includes("settings.staff")) parts.push("Staff directory");
   return parts.join(" · ");
 }
 
@@ -136,6 +138,7 @@ export function effectiveCaps(
   if (access.departments !== null) {
     out.delete("settings.departments");
     out.delete("settings.hours");
+    if (!(access.extra_caps ?? []).includes("settings.staff")) out.delete("settings.staff"); // the role's, not one given to the person
   }
   return out;
 }

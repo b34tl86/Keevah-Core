@@ -18,7 +18,8 @@ from backend.permissions import (
 from tests.conftest import authenticate, make_member
 
 H = {"X-CSRF-Token": "test-csrf-token"}
-ALL_FOUR = ["appointments.view", "branding.manage", "contacts.delete", "contacts.edit", "contacts.view"]  # all the grantable ones
+ALL_FOUR = ["appointments.view", "branding.manage", "contacts.delete", "contacts.edit", "contacts.view",
+            "settings.staff"]  # all the grantable ones
 
 
 def membership(db, user, tenant) -> Membership:
@@ -168,9 +169,10 @@ def test_the_member_list_shows_extras(owner_client, db, tenant, staff):
     assert people["owner@test.com"]["extra_caps"] == []
 
 
-def test_built_ins_get_none_of_the_four():
-    for key in ("manager", "receptionist", "staff"):
+def test_built_ins_get_none_of_the_extras_but_the_staff_list_for_managers():
+    for key in ("receptionist", "staff"):
         assert not ROLE_CAPS[key] & set(PERSON_GRANTABLE), key
+    assert ROLE_CAPS["manager"] & set(PERSON_GRANTABLE) == {Cap.SETTINGS_STAFF}, "manager"
     assert BUILTIN_ROLES["admin"].caps >= set(PERSON_GRANTABLE) <= BUILTIN_ROLES["owner"].caps
 
 

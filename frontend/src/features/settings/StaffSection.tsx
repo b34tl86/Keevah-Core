@@ -151,6 +151,7 @@ export function StaffSection({
   onImported?: () => void;
 }) {
   const me = useUser();
+  const showPins = can(me, "settings.departments");
   const { control } = form;
   // A PIN belongs to a name on the saved list, so only a saved person can have one set.
   const savedNames = useMemo(() => new Set((tenant.staff_directory ?? []).map((p) => p.name)), [tenant.staff_directory]);
@@ -172,7 +173,12 @@ export function StaffSection({
     pinSet: (() => { const p = pinState(row, savedNames, withPin); return p.kind === "saved" && p.hasPin; })(),
     warned: warningsByRow.has(index),
   }));
-  const filters = useMemo(() => staffFilters(departmentChoices(watchedDepartments ?? [])), [watchedDepartments]);
+  // PINs are settings.departments only: without it the PIN filter is not offered.
+  const filters = useMemo(() => {
+    const all = staffFilters(departmentChoices(watchedDepartments ?? []));
+    // Without the PIN filter the list controls just have three filters, not four: they go by the keys present.
+    return (showPins ? all : { department: all.department, email: all.email, warning: all.warning }) as typeof all;
+  }, [watchedDepartments, showPins]);
   const controls = useListControls({
     rows: items,
     searchText,
@@ -186,7 +192,7 @@ export function StaffSection({
     <ImportMenu
       tenantId={tenant.id}
       list="staff"
-      canChange={can(me, "settings.departments")}
+      canChange={can(me, "settings.staff")}
       disabledReason={dirty ? UNSAVED : undefined}
       onApplied={onImported}
       shown={controls.visible.map(({ row }) => ({
@@ -314,6 +320,7 @@ export function StaffSection({
                     departments={departments}
                     onRemove={() => removeRow(index)}
                     pin={pinState(rows[index], savedNames, withPin)}
+                    showPin={showPins}
                     warning={(warningsByRow.get(index) ?? []).join(" ")}
                     tenantId={tenant.id}
                   />
@@ -370,6 +377,7 @@ function StaffItem({
   departments,
   onRemove,
   pin,
+  showPin,
   warning,
   tenantId,
 }: {
@@ -381,6 +389,7 @@ function StaffItem({
   departments: string[];
   onRemove: () => void;
   pin: PinState;
+  showPin: boolean;
   /** What's wrong with their extension, in words; "" when nothing is. */
   warning: string;
   tenantId: number;
@@ -514,7 +523,7 @@ function StaffItem({
               </Tooltip>
             )}
           </span>
-          <StaffPinButton tenantId={tenantId} pin={pin} id={id} />
+          {showPin && <StaffPinButton tenantId={tenantId} pin={pin} id={id} />}
           <Button
             type="button"
             variant="ghost"

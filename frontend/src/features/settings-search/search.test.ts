@@ -1,3 +1,4 @@
+import { withCaps } from "@/test/caps";
 import { makeMe } from "@/test/render";
 import {
   MAX_RESULTS,
@@ -8,6 +9,7 @@ import {
   whereItLives,
   type Setting,
 } from "./search";
+import { SETTINGS } from "./index";
 
 const RECEPTION = { page: "Reception settings", path: "/settings/reception", who: ["settings.view", "settings.reception"] as const, scoped: true };
 
@@ -120,5 +122,17 @@ describe("where a setting lives and its address", () => {
     expect(tenantInView("/organisations/4/calls", "")).toBe(4);
     expect(tenantInView("/settings/reception", "?tenant_id=abc")).toBeNull();
     expect(tenantInView("/", "")).toBeNull();
+  });
+});
+
+describe("settings.staff", () => {
+  it("finds the staff list for someone with it, and keeps the PIN and matching options to settings.departments", () => {
+    const clerk = withCaps(makeMe("receptionist"), { add: ["settings.staff"] });
+    const found = searchSettings(SETTINGS, "staff", clerk).filter((s) => s.path === "/settings/staff");
+    expect(found.map((s) => s.label)).toContain("Staff");
+    expect(found.map((s) => s.label)).not.toContain("Dial-out PIN");
+    expect(found.map((s) => s.label)).not.toContain("Staff recognition");
+    expect(searchSettings(SETTINGS, "staff", makeMe("receptionist")).filter((s) => s.path === "/settings/staff")).toEqual([]);
+    expect(searchSettings(SETTINGS, "pin", makeMe("manager")).map((s) => s.label)).toContain("Dial-out PIN");
   });
 });

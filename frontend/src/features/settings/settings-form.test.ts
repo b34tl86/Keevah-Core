@@ -1,5 +1,6 @@
 import { withCaps } from "@/test/caps";
 import { makeMe, makeTenant } from "@/test/render";
+import { canOpenFormPage } from "./pages";
 import {
   buildPayload,
   canEditField,
@@ -120,7 +121,7 @@ describe("buildPayload", () => {
   });
 
   it("sends neither departments nor hours for a manager who sees only some departments", () => {
-    const me = withCaps(makeMe("manager"), { remove: ["settings.departments", "settings.hours"] });
+    const me = withCaps(makeMe("manager"), { remove: ["settings.departments", "settings.hours", "settings.staff"] });
     expect(buildPayload(values(), me, makeTenant())).toEqual({});
   });
 
@@ -694,5 +695,31 @@ describe("return-call settings", () => {
     expect(canEditField(makeMe("admin"), "return_calls_window_hours")).toBe(true);
     expect(canEditField(withoutReception, "return_calls_enabled")).toBe(false);
     expect(canEditField(withoutReception, "return_calls_window_hours")).toBe(false);
+  });
+});
+
+describe("settings.staff", () => {
+  const clerk = withCaps(makeMe("receptionist"), { add: ["settings.staff"] });
+
+  it("opens and edits only the staff list, without settings.view", () => {
+    expect(canUseSection(clerk, "staff")).toBe(true);
+    expect(canUseSection(clerk, "staff-recognition")).toBe(false);
+    expect(canUseSection(clerk, "departments")).toBe(false);
+    expect(canEditField(clerk, "staff_directory")).toBe(true);
+    for (const field of ["department_extensions", "staff_extension_length", "staff_strip_prefixes", "ring_seconds"]) {
+      expect(canEditField(clerk, field)).toBe(false);
+    }
+    expect(canOpenFormPage(clerk, "staff")).toBe(true);
+    expect(canOpenFormPage(clerk, "departments")).toBe(false);
+  });
+
+  it("is not there without it, and Managers keep everything", () => {
+    expect(canUseSection(makeMe("receptionist"), "staff")).toBe(false);
+    expect(canEditField(makeMe("receptionist"), "staff_directory")).toBe(false);
+    for (const role of ["manager", "admin", "owner"] as const) {
+      expect(canUseSection(makeMe(role), "staff")).toBe(true);
+      expect(canEditField(makeMe(role), "staff_directory")).toBe(true);
+      expect(canUseSection(makeMe(role), "staff-recognition")).toBe(true);
+    }
   });
 });
