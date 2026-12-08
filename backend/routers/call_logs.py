@@ -2,7 +2,7 @@ import dataclasses
 from datetime import date
 from typing import Annotated
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
@@ -30,6 +30,7 @@ from backend.services.call_service import (
     scoped_query,
 )
 from backend.services.csv_export import csv_lines, csv_safe
+from backend.services.imports import validators
 from backend.services.scope import OrgScope
 
 router = APIRouter(prefix="/api/call-logs", tags=["call-logs"])
@@ -38,6 +39,8 @@ EXPORT_ROW_LIMIT = 50_000
 RESEND_LIMIT = "10/minute"
 SHARE_LIMIT = "10/minute"
 NOT_A_MEMBER = "Someone you picked isn't a member of this organisation. Only its members can receive a call."
+NOT_ON_STAFF_LIST = "Someone you picked isn't in this organisation's staff list."
+SHARE_MAX = 10  # people per email, members and staff-directory people together
 CALL_NOT_FOUND = "Call not found"
 CSV_COLUMNS = [
     "started_at", "caller_id", "caller_name", "caller_company", "reference_number", "intent_detected",
@@ -197,14 +200,76 @@ def _reads_transcripts(db: Session, membership: Membership) -> bool:
     return Cap.CALLS_TRANSCRIPTS in roles.member_caps(db, membership)
 
 
+def staff_key(name: str) -> str:
+    """A staff-list person's key: their name as the staff list compares names (spaces collapsed, any case), which is
+    unique within an organisation."""
+    return " ".join(name.split()).casefold()
+
+
+def _domain(email: str) -> str:
+    return email.rpartition("@")[2].casefold()
+
+
+def _staff_by_key(tenant: Tenant) -> dict[str, dict]:
+    """The organisation's staff list by key; the first entry wins if an old list has the same name twice."""
+    found: dict[str, dict] = {}
+    for person in tenant.staff_directory or []:
+        if isinstance(person, dict) and isinstance(person.get("name"), str) and person["name"].strip():
+            found.setdefault(staff_key(person["name"]), person)
+    return found
+
+
+class _StaffGate:
+    """Who on the staff list a call may be emailed to. Only an address at a domain one of the organisation's own
+    members who can sign in uses, so nobody who edits the staff list can point a call at an outside address; and not
+    a member's address, who is picked as a member instead."""
+
+    def __init__(self, members: list[tuple[Membership, User]]):
+        self.domains = {_domain(u.email) for _, u in members}
+        self.member_emails = {u.email.casefold() for _, u in members}
+
+    @staticmethod
+    def address(person: dict) -> str | None:
+        """Their one address, checked as the staff list checks it when saved: an old or hand-edited list could hold
+        something else, such as two addresses, which would all go in the To line."""
+        email = person.get("email")
+        return validators.email(email) if isinstance(email, str) else None
+
+    def problem(self, person: dict) -> str | None:
+        """Why this person can't be sent a call, in plain words; None when they can."""
+        name, email = person["name"], self.address(person)
+        if email is None:
+            return f"{name} has no email address in the staff list."
+        if _domain(email) not in self.domains:
+            return f"{name}'s email address isn't at one of this organisation's domains, so the call can't go there."
+        if email.casefold() in self.member_emails:
+            return f"{name} is a member now: pick them from the members instead."
+        return None
+
+
+def _no_transcript_for(names: list[str]) -> str:
+    if len(names) == 1:
+        return f"{names[0]} isn't a Keevah member, so they can't be sent a transcript."
+    return f"{', '.join(names)} aren't Keevah members, so they can't be sent a transcript."
+
+
+StaffKey = Annotated[str, StringConstraints(min_length=1, max_length=200)]
+
+
 class ShareCall(BaseModel):
-    user_ids: list[int] = Field(min_length=1, max_length=10)
+    """Who to send the call to and which parts. Members by account, staff-directory people by key: never an address."""
+    user_ids: list[int] = Field(default_factory=list, max_length=SHARE_MAX)
+    staff_keys: list[StaffKey] = Field(default_factory=list, max_length=SHARE_MAX)
     details: bool = True
     summary: bool = True
     transcript: bool = False
 
     @model_validator(mode="after")
     def _something_to_send(self):
+        if not (self.user_ids or self.staff_keys):
+            raise ValueError("Choose at least one person")
+        if len(self.user_ids) + len(self.staff_keys) > SHARE_MAX:
+            raise ValueError(f"Choose up to {SHARE_MAX} people")
         if not (self.details or self.summary or self.transcript):
             raise ValueError("Choose at least one part of the call to send")
         return self
@@ -221,27 +286,61 @@ def share_recipients(
             for m, u in _members(db, call.tenant_id)]
 
 
+@router.get("/{call_id}/staff-recipients")
+def share_staff_recipients(
+    call_id: int, db: Session = Depends(get_db),
+    scope: OrgScope = Depends(org_scope(Cap.CALLS_RESEND_EMAIL, allow_platform=True)),
+):
+    """The people on the call's own organisation's staff list a call can be emailed to (see _StaffGate). They have
+    no Keevah account, so they get no transcript and no link."""
+    call = _call_in_scope(db, scope, call_id)
+    gate = _StaffGate(_members(db, call.tenant_id))
+    people = [{"key": key, "name": p["name"], "email": gate.address(p)}
+              for key, p in _staff_by_key(db.get(Tenant, call.tenant_id)).items() if gate.problem(p) is None]
+    return sorted(people, key=lambda p: (p["name"].casefold(), p["key"]))
+
+
+def _picked_staff(tenant: Tenant, keys: list[str], gate: _StaffGate) -> list[tuple[str, dict]]:
+    """The staff-list people these keys name, checked again now: the list or the members may have changed since the
+    dialog opened. 422 for a key that isn't on this organisation's list, or a person who can't be sent the call."""
+    staff = _staff_by_key(tenant)
+    picked = list(dict.fromkeys(staff_key(k) for k in keys))
+    if any(key not in staff for key in picked):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, NOT_ON_STAFF_LIST)
+    for key in picked:
+        if problem := gate.problem(staff[key]):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, problem)
+    return [(key, staff[key]) for key in picked]
+
+
 @router.post("/{call_id}/share")
 @limiter.limit(SHARE_LIMIT)
 def share_call(
     call_id: int, body: ShareCall, request: Request, db: Session = Depends(get_db),
     scope: OrgScope = Depends(org_scope(Cap.CALLS_RESEND_EMAIL, allow_platform=True)),
 ):
-    """Emails the chosen parts of a call to members of its organisation. The addresses come from their accounts,
-    never from the request, so nothing can go to an outside address; and only over an encrypted connection."""
+    """Emails the chosen parts of a call to members of its organisation and people on its staff list. The addresses
+    come from their accounts and the staff list, never from the request, so nothing can go to an outside address;
+    and only over an encrypted connection."""
     call = _call_in_scope(db, scope, call_id)
-    members = {u.id: (m, u) for m, u in _members(db, call.tenant_id)}
+    tenant = db.get(Tenant, call.tenant_id)
+    member_rows = _members(db, call.tenant_id)
+    members = {u.id: (m, u) for m, u in member_rows}
     picked = list(dict.fromkeys(body.user_ids))
     if any(uid not in members for uid in picked):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, NOT_A_MEMBER)
+    staff = _picked_staff(tenant, body.staff_keys, _StaffGate(member_rows))
     if body.transcript:
         if not scope.can(Cap.CALLS_TRANSCRIPTS):
             raise HTTPException(status.HTTP_403_FORBIDDEN, "You can't read transcripts, so you can't send one")
+        if staff:
+            outsiders = _no_transcript_for([p["name"] for _, p in staff])
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
+                                f"{outsiders} Untick Transcript, or leave them out.")
         blocked = [members[uid][1] for uid in picked if not _reads_transcripts(db, members[uid][0])]
         if blocked:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
                                 f"{blocked[0].full_name} can't read transcripts. Untick Transcript, or leave them out.")
-    tenant = db.get(Tenant, call.tenant_id)
     config = email_service.resolve_smtp_config(db, tenant)
     if not config:
         raise HTTPException(status.HTTP_409_CONFLICT, f"The call wasn't sent. {email_service.NO_SERVER}")
@@ -249,21 +348,33 @@ def share_call(
         raise HTTPException(status.HTTP_409_CONFLICT, email_service.NO_TLS)
 
     sender = scope.user.full_name or scope.user.email
+    # (address, staff key or None for a member): a member gets the link to the call, a staff-list person doesn't.
+    recipients = [(members[uid][1].email, None) for uid in picked] + [(_StaffGate.address(p), key) for key, p in staff]
     sent: list[str] = []
+    staff_sent: list[str] = []
     failed: list[dict[str, str]] = []
-    for uid in picked:  # one email each: nobody sees who else got it
-        to = members[uid][1].email
+    done: set[str] = set()
+    for to, key in recipients:  # one email each: nobody sees who else got it
+        if to.casefold() in done:  # an old staff list may give two people one address
+            continue
+        done.add(to.casefold())
         ok, why = email_service.send_call_to_member(db, tenant, call, config, to, sender, details=body.details,
-                                                    summary=body.summary, transcript=body.transcript)
+                                                    summary=body.summary, transcript=body.transcript and key is None,
+                                                    link=key is None)
         if ok:
             sent.append(to)
+            if key is not None:
+                staff_sent.append(key)
         else:
             failed.append({"email": to, "reason": why})
     if not sent:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"The call wasn't sent. {failed[0]['reason']}")
     parts = [p for p in ("details", "summary", "transcript") if getattr(body, p)]
+    details: dict = {"to": sent, "parts": parts}
+    if staff_sent:
+        details["staff"] = staff_sent
     audit_service.record(db, "call_logs.shared", tenant_id=call.tenant_id, actor=scope.user,
                          actor_role=scope.actor_role, request=request,
-                         target_type="call_log", target_id=call.id, details={"to": sent, "parts": parts})
+                         target_type="call_log", target_id=call.id, details=details)
     db.commit()
     return {"sent": sent, "failed": failed}

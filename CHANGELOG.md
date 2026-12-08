@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Email a call to people on the staff directory too.** "Email this call to a member" now lists, after the members, the staff-directory people whose email address is at one of the organisation's own domains (a domain one of its active members uses). They get the caller details and summary, never the transcript or a "View in Keevah" link, and Keevah takes their address from the staff directory itself.
+
 ### Fixed
 - **Reloading a page no longer signs you out later.** A reload could leave your sign-in out of step, and about 30 seconds later the next page you opened sent you to the sign-in page.
 
