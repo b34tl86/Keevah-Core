@@ -181,18 +181,20 @@ def _check_fields(scope: OrgScope, tenant: Tenant, changes: dict) -> None:
             if not scope.is_operator:
                 raise HTTPException(status.HTTP_403_FORBIDDEN, OPERATOR_ONLY_FIELDS)
         else:
-            scope.require(cap)
+            allowed = cap if isinstance(cap, tuple) else (cap,)  # a tuple: any one of them
+            if not any(scope.can(c) for c in allowed):
+                scope.require(allowed[0])
         if field == "report_attachment_domains" and not (scope.is_operator or scope.role.full_access):
             raise HTTPException(status.HTTP_403_FORBIDDEN, ONLY_FULL_ACCESS_DOMAINS)
 
 
-def tenant_out(db: Session, tenant: Tenant, owned: set[int] | None = None) -> TenantOut:
+def tenant_out(db: Session, tenant: Tenant, owned: set[int] | None = None, pins: bool = True) -> TenantOut:
     """The organisation as the API shows it, with needs_owner: no active Owner. `owned`: the organisations that
-    have one, when the caller already looked them up."""
+    have one, when the caller already looked them up. pins: show who has a dial-out PIN (settings.departments)."""
     has_owner = tenant.id in owned if owned is not None else memberships.active_owner_count(db, tenant.id) > 0
     return TenantOut.model_validate(tenant).model_copy(
         update={"needs_owner": not has_owner, "has_sip_password": bool(tenant.sip_password_enc),
-                "staff_with_pin": staff_pins.names_with_pin(db, tenant.id)})
+                "staff_with_pin": staff_pins.names_with_pin(db, tenant.id) if pins else []})
 
 
 @router.get("", response_model=list[TenantOut])
@@ -236,8 +238,8 @@ def create_tenant(
 
 
 @router.get("/{tenant_id}", response_model=TenantOut)
-def get_tenant(db: Session = Depends(get_db), scope: OrgScope = Depends(org_scope(Cap.SETTINGS_VIEW))):
-    return tenant_out(db, scope.tenant)
+def get_tenant(db: Session = Depends(get_db), scope: OrgScope = Depends(org_scope(any_of=(Cap.SETTINGS_VIEW, Cap.SETTINGS_STAFF)))):
+    return tenant_out(db, scope.tenant, pins=scope.can(Cap.SETTINGS_DEPARTMENTS))
 
 
 NULLABLE_FIELDS = {"notification_email", "receptionist_name", "opening_hours", "retention_days", "ai_notice_template",
@@ -277,7 +279,7 @@ def _wiring_clash(db: Session, tenant_id: int, changes: dict) -> str | None:
 @router.put("/{tenant_id}", response_model=TenantOut)
 def update_tenant(
     body: TenantUpdate, request: Request, background: BackgroundTasks,
-    db: Session = Depends(get_db), scope: OrgScope = Depends(org_scope(Cap.SETTINGS_VIEW)),
+    db: Session = Depends(get_db), scope: OrgScope = Depends(org_scope(any_of=(Cap.SETTINGS_VIEW, Cap.SETTINGS_STAFF))),
 ):
     """Saves what changed. Each changed field needs its capability (a Manager may save the whole form with only
     departments or hours changed); values sent as they already are change nothing and need none."""
@@ -425,7 +427,7 @@ def update_tenant(
     _record_notice(db, tenant, background)
     _record_waiting_messages(db, tenant, background)
     asterisk_config.sync(db)  # its trunk and route follow the PBX address, wiring, fallback and on/off
-    return tenant_out(db, tenant)
+    return tenant_out(db, tenant, pins=scope.can(Cap.SETTINGS_DEPARTMENTS))
 
 
 @router.get("/{tenant_id}/ai-notice", response_model=AiNoticeOut)

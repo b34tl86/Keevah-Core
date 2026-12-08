@@ -18,6 +18,8 @@ const DEPARTMENT_WAITING = org("Departments", "/settings/departments", "settings
 const HOURS = org("Opening hours", "/settings/hours", "settings.hours");
 const TIMING = org("Call timing", "/settings/call-timing", "settings.reception");
 const DEPARTMENTS = org("Departments", "/settings/departments", "settings.departments");
+// The list is settings.staff alone; the PIN and the matching options are settings.departments, with settings.view.
+const STAFF_LIST: Page = { page: "Staff directory", path: "/settings/staff", who: "settings.staff", scoped: true };
 const STAFF = org("Staff directory", "/settings/staff", "settings.departments");
 const DIAL_OUT = org("Dialling out", "/settings/dial-out", "dial_out.manage");
 const EMAIL_SUMMARIES = org("Email summaries", "/settings/email-summaries", "settings.reception");
@@ -66,7 +68,7 @@ export const SETTINGS: readonly Setting[] = [
   whole(HOURS, ["opening hours", "time zone", "schedule"]),
   whole(TIMING, ["call handling", "timings", "timeouts", "ring time"]),
   whole(DEPARTMENTS, ["routing", "transfer", "fallback"]),
-  whole(STAFF, ["people", "names", "extensions"]),
+  whole(STAFF_LIST, ["people", "names", "extensions"]),
   whole(DIAL_OUT, ["outside line", "call out", "pin"]),
   whole(EMAIL_SUMMARIES, ["email notifications", "summaries", "alerts"]),
   whole(RETENTION, ["privacy", "history", "delete"]),
@@ -318,7 +320,7 @@ export const SETTINGS: readonly Setting[] = [
     words: ["notes email", "handover", "transfer notes"],
   },
   {
-    ...STAFF,
+    ...STAFF_LIST,
     label: "Staff",
     id: "staff",
     words: ["people", "person", "employees", "colleagues", "directory", "names", "transfer"],

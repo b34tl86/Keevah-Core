@@ -29,6 +29,7 @@ export interface NavItem {
 /** Settings opens for anyone who can use one of its organisation pages. */
 export const SETTINGS_CAPS: readonly Capability[] = [
   "settings.view",
+  "settings.staff", // the staff list, without the rest of settings
   "knowledge.view",
   "members.view",
   "usage.view",

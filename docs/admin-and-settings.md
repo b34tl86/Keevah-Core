@@ -259,7 +259,7 @@ Settings → Access → Roles & permissions (needs "Manage roles and permissions
 - **A role in use can't be deleted:** "Move its 3 people to another role first".
 - **Changes apply at once** to everyone with the role, without signing out: every request reads the role from the
   database.
-- **Extra access for one person (#60, #61):** Settings → Members → Edit (or Invite) has an **Extra access** box under Departments, for roles without full access. It holds the five permissions that can be given to a person alone: `contacts.view`, `contacts.edit`, `contacts.delete`, `appointments.view` and `branding.manage` ("Manage branding") (anything else is refused with 422). Ticking Add and edit, or Merge and delete, also ticks View. Only permissions the person making the change holds themselves are listed and accepted (the same rule as roles; operators may give all five), and only people with `members.change_role` can give them, inviting included: an invite with extras from anyone else is refused with 403. Owner and Admin keep none. They're stored in `memberships.extra_caps`, join the role's permissions at once (no sign-out), and are cleared when the person becomes an Owner or Admin. The members list shows "Contacts: view / edit / delete" and "Appointments" in the access column, "What they can do" counts them, and the change is on the `user.access_changed` audit line as `extra_caps`, before and after.
+- **Extra access for one person (#60, #61):** Settings → Members → Edit (or Invite) has an **Extra access** box under Departments, for roles without full access. It holds the six permissions that can be given to a person alone: `contacts.view`, `contacts.edit`, `contacts.delete`, `appointments.view`, `branding.manage` ("Manage branding") and `settings.staff` ("Manage staff directory": the staff list without PINs, for example a receptionist who keeps the extension list and email addresses) (anything else is refused with 422). Ticking Add and edit, or Merge and delete, also ticks View. Only permissions the person making the change holds themselves are listed and accepted (the same rule as roles; operators may give all six), and only people with `members.change_role` can give them, inviting included: an invite with extras from anyone else is refused with 403. Owner and Admin keep none. They're stored in `memberships.extra_caps`, join the role's permissions at once (no sign-out), and are cleared when the person becomes an Owner or Admin. The members list shows "Contacts: view / edit / delete", "Appointments", "Branding" and "Staff directory" in the access column, "What they can do" counts them, and the change is on the `user.access_changed` audit line as `extra_caps`, before and after.
 - **Assigning:** pick the role when inviting someone, or on their Members entry, which shows "What they can do",
   group by group.
 - **Audit:** `role.created`, `role.updated` and `role.deleted` with the permissions before and after;
@@ -273,6 +273,8 @@ Settings → Access → Roles & permissions (needs "Manage roles and permissions
 ### Staff
 
 Settings → Staff directory. The people callers can ask for by name.
+
+**Who:** `settings.staff` (Owners, Admins and Managers, or anyone given **Manage staff directory** as a role permission or as extra access under Settings → Members) opens the page and edits the list, and uploads it (`/api/tenants/{id}/imports/staff/...` take `settings.departments` or `settings.staff`). It never gives dial-out PINs: the key buttons, the PIN filter and `staff_with_pin` in the organisation (empty without `settings.departments`) belong to `settings.departments`, as do Staff recognition, the Departments page and the PIN routes (`dial_out.manage`). `GET` and `PUT /api/tenants/{id}` accept `settings.view` or `settings.staff`; `staff_directory` takes `settings.departments` or `settings.staff`, every other field keeps its own permission. Renaming someone still removes their PIN. Upgrade: custom roles that held `settings.departments` were given `settings.staff` once (audited as `role.updated`, noted "upgrade").
 
 | Field | Rule |
 |---|---|
@@ -301,7 +303,7 @@ Members, the Staff directory and Departments each have a find box, a **Filter** 
 - **Find** narrows the list as you type, with no button. It ignores capitals and accents and works in Arabic. It looks at name, extension, department and email (Members also match the role; Departments match name, extension and notes email).
 - **Filter** menu, one group per question. Choices within a group match either (Warm or Cold); different groups must all match.
   - **Members:** role; access (can read transcripts, can export, all departments, some departments); status (Active, Switched off, Invited). A failed invite counts as Invited.
-  - **Staff directory:** department; PIN set or not set; has an email or none; extension warnings.
+  - **Staff directory:** department; PIN set or not set (only with `settings.departments`); has an email or none; extension warnings.
   - **Departments:** Transfer (Cold, Warm); Notes email (has one, none); Waiting audio (has its own, or uses the organisation's).
 - **Count line:** while the find box or a filter is in use, "Showing {visible} of {total}" with a **Clear** button.
 - **Sort:** click a heading to sort by it (names A first); click again to reverse. The heading says which way it sorts (`aria-sort`, and an arrow), and a screen reader hears "Sorted by {column}, A to Z".
@@ -311,7 +313,7 @@ Members, the Staff directory and Departments each have a find box, a **Filter** 
 
 ### Uploading lists (#51)
 
-Departments, the Staff directory and Members can each be filled from a CSV or Excel file. Upload list and Download sit next to the find box (on Members, beside **Invite someone**). Only people who can change that list see Upload list and the template and current-list downloads: `settings.departments` for Departments and Staff, `members.invite` together with `members.view` for Members. Everyone who can see a list can download **Shown rows (CSV)**: the rows the find box and filters leave, made in your browser.
+Departments, the Staff directory and Members can each be filled from a CSV or Excel file. Upload list and Download sit next to the find box (on Members, beside **Invite someone**). Only people who can change that list see Upload list and the template and current-list downloads: `settings.departments` for Departments, `settings.staff` for Staff, `members.invite` together with `members.view` for Members. Everyone who can see a list can download **Shown rows (CSV)**: the rows the find box and filters leave, made in your browser.
 
 - **How it works:** choose the file and Keevah shows every row first, as New, Update, No change or Error, with the reason for each error. Nothing is saved until you press **Apply**. Use **Errors only** under Filter to see just the problems, and **Download rows with errors** to get them as a CSV with a Problem column, fix them and upload again. Choosing the same file again reads it again.
 - **Two modes:** **Add new only** is the default and leaves everyone already in the list alone. **Add and update** also changes the rows that match someone already there.
@@ -342,7 +344,7 @@ Settings → Staff directory → **Staff recognition**. Someone on the staff lis
 - **Test recognition:** enter a caller ID as the phone system shows it (and, optionally, its caller ID name) and press **Test**: "Recognised as John Smith (their extension, after a prefix).", "Shared by John Smith and Sam Lee: …" or "Not recognised: the receptionist answers as for an outside caller.", with the digits it read. It uses the list and settings on the page, saved or not, by the same rules as a call (`POST /api/tenants/{id}/staff-recognition/test`, for people who can edit the staff list). It saves nothing.
 - **Every call records it:** Call logs show **Caller ID received** (exactly as the phone system sent it, with its caller ID name) and **Staff**: "Recognised as John Smith (by their extension after a prefix)", "Shared extension: John Smith or Sam Lee", "Not recognised", or "Not recognised: the staff list wasn't loaded". A live call's card says "Recognised as John Smith" for a colleague, and its details show both lines. Calls from before this version show neither. The telephony log has the raw caller ID, the name and the result for each call at debug level, and a warning when a call's settings came without a staff list.
 - **A broken entry doesn't stop calls:** a staff list entry saved before a rule tightened, that the telephony service can't read, is left out of the call's settings (with a warning in the backend log) instead of failing them, which used to send every call to the fallback extension.
-- **Who can change it:** the same people as the staff list (`settings.departments`). The audit log records the changes like other settings.
+- **Who can change it:** `settings.departments` (the staff list itself also opens to `settings.staff`, but not these options). The audit log records the changes like other settings.
 
 ### Dial-out PIN
 
@@ -647,7 +649,8 @@ answers 404 "Organisation not found"; a missing capability answers 403.
 | `calls.block`: block and unblock callers (Blocked numbers, Block this number), the allow list, and the block list in the Spam and blocked report | ✓ | ✓ | ✓ | ✓ | |
 | `settings.view`: read reception settings and the AI notice | ✓ | ✓ | ✓ | | |
 | `settings.reception`: PBX, persona, voice and samples, receptionist name, call handling, notifications, retention, time zone, PBX and email tests | ✓ | ✓ | | | |
-| `settings.departments`: departments, their options, the fallback extension, the staff list, live transfer | ✓ | ✓ | ✓ unless department-limited | | |
+| `settings.departments`: departments, their options, the fallback extension, the staff matching options (extension length, prefixes, caller ID name), live transfer, and the staff list with its dial-out PINs | ✓ | ✓ | ✓ unless department-limited | | |
+| `settings.staff`: Settings → Staff directory: see and edit the staff list (names, extensions, departments, email addresses) and upload it; never dial-out PINs, staff matching or Departments. Needs no `settings.view`. A role's copy goes with a department limit, like `settings.departments`; one given to a person alone does not | ✓ | ✓ | ✓ unless department-limited | extra | extra |
 | `settings.hours`: opening hours | ✓ | ✓ | ✓ unless department-limited | | |
 | `settings.ai_notice`: notice wording, on/off, Listen | ✓ | ✓ | | | |
 | `dial_out.manage`: dialling out, the outside-line prefix, staff PINs, the returning caller settings | ✓ | ✓ | | | |
