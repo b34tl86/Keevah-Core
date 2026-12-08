@@ -1,0 +1,45 @@
+import type { ReactNode } from "react";
+import { Link } from "react-router";
+import { cn } from "cn";
+
+const BODY = "flex min-h-16 items-center gap-3 ps-4 pe-1 py-2";
+
+/** The inside of a phone list row: up to three lines of text and, at the inline end, a badge or two. */
+export function RowBody({
+  primary,
+  secondary,
+  tertiary,
+  end,
+  to,
+  current,
+}: {
+  primary: ReactNode;
+  secondary?: ReactNode;
+  tertiary?: ReactNode;
+  end?: ReactNode;
+  to?: string;
+  current?: boolean;
+}) {
+  const content = (
+    <>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-medium">{primary}</span>
+        {secondary != null && <span className="block truncate text-sm text-muted-foreground">{secondary}</span>}
+        {tertiary != null && <span className="block truncate text-sm text-muted-foreground">{tertiary}</span>}
+      </span>
+      {end != null && <span className="flex max-w-[45%] shrink-0 flex-col items-end gap-1">{end}</span>}
+    </>
+  );
+  if (to) {
+    return (
+      <Link
+        to={to}
+        aria-current={current ? "true" : undefined}
+        className={cn(BODY, "outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset", current && "bg-muted/50")}
+      >
+        {content}
+      </Link>
+    );
+  }
+  return <div className={cn(BODY, current && "bg-muted/50")}>{content}</div>;
+}
