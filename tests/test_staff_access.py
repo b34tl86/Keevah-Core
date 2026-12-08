@@ -4,9 +4,9 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from backend.models import AuditEvent, Role, StaffPin, SystemSetting
+from backend.models import AuditEvent, Role, StaffPin
 from backend.permissions import BUILTIN_ROLES, CAP_INFO, PERSON_GRANTABLE, ROLE_CAPS, Access, Cap, RoleSpec, effective_caps
-from backend.services import staff_caps_backfill, staff_pins
+from backend.services import staff_pins
 from tests.conftest import authenticate, make_member
 
 H = {"X-CSRF-Token": "test-csrf-token"}
@@ -116,32 +116,82 @@ def test_staff_uploads_for_the_extra_but_not_departments(clerk, plain, tenant):
     assert plain.get(url(tenant, "/imports/staff/template")).status_code == 403
 
 
-def role_caps(db, name):
-    db.expire_all()
-    return set(db.scalars(select(Role).where(Role.name == name)).one().caps)
-
-
-def test_the_upgrade_gives_custom_roles_that_edit_departments_the_staff_cap_once(db, tenant):
-    for name, caps in (("Dept editors", [Cap.SETTINGS_VIEW, Cap.SETTINGS_DEPARTMENTS]),
-                       ("Viewers", [Cap.SETTINGS_VIEW]), ("Has it", [Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_STAFF])):
-        db.add(Role(tenant_id=tenant.id, name=name, description="", caps=sorted(c.value for c in caps),
-                    is_builtin=False))
-    db.commit()
-    staff_caps_backfill.backfill(db)
-    assert "settings.staff" in role_caps(db, "Dept editors")
-    assert "settings.staff" not in role_caps(db, "Viewers")
-    audit = db.scalars(select(AuditEvent).where(AuditEvent.action == "role.updated")).all()
-    assert len(audit) == 1 and audit[0].details["name"] == "Dept editors"
-    assert db.get(SystemSetting, staff_caps_backfill.FLAG) is not None
-    db.scalars(select(Role).where(Role.name == "Dept editors")).one().caps = ["settings.departments"]
-    db.commit()
-    staff_caps_backfill.backfill(db)  # once only: a role edited afterwards stays as edited
-    assert "settings.staff" not in role_caps(db, "Dept editors")
-
-
 def test_the_role_editor_can_tick_it(app, db, tenant):
     owner = client_for(app, db, tenant, "o2@test.com", "owner")
     made = owner.post("/api/roles", params={"tenant_id": tenant.id}, headers=H,
                       json={"name": "Front desk", "caps": ["settings.view", "settings.staff"]})
     assert made.status_code == 201, made.text
     assert "settings.staff" in made.json()["caps"]
+
+
+SECRETS = ("pbx_host", "ami_username", "asterisk_trunk", "asterisk_context", "sip_extension", "ai_persona_prompt",
+           "notification_email")
+
+
+def test_a_staff_only_person_gets_the_staff_list_and_nothing_else(clerk, db, tenant):
+    tenant.staff_directory = [JOHN]
+    tenant.asterisk_trunk, tenant.asterisk_context, tenant.sip_extension = "trunk-a", "from-a", "8000"
+    tenant.notification_email = "boss@example.com"
+    tenant.department_extensions = {"sales": "1001"}
+    tenant.department_options = {"sales": {"send_notes": True}}
+    db.commit()
+    got = clerk.get(url(tenant)).json()
+    put = clerk.put(url(tenant), json={"staff_directory": [{**JOHN, "email": "j@example.com"}]}, headers=H)
+    assert put.status_code == 200
+    for body in (got, put.json()):
+        for field in SECRETS:
+            assert body[field] in ("", None), field
+        assert body["department_options"] == {} and body["staff_with_pin"] == []
+        assert body["department_extensions"] == {"sales": "1001"}
+        assert body["id"] == tenant.id and body["staff_directory"][0]["name"] == "John Smith"
+        assert body["ai_fallback_extension"] == "" and body["has_sip_password"] is False
+    assert put.json()["staff_directory"][0]["email"] == "j@example.com"
+
+
+def test_someone_with_settings_view_still_gets_everything(plain, app, db, tenant):
+    manager = client_for(app, db, tenant, "m2@test.com", "manager")
+    body = manager.get(url(tenant)).json()
+    assert body["pbx_host"] == tenant.pbx_host and body["ai_persona_prompt"] == tenant.ai_persona_prompt
+
+
+def test_a_staff_list_save_does_not_rewrite_asterisk(clerk, app, db, tenant, monkeypatch):
+    calls = []
+    monkeypatch.setattr("backend.routers.tenants.asterisk_config.sync", lambda *_a, **_k: calls.append(1))
+    assert clerk.put(url(tenant), json={"staff_directory": [{**JOHN, "email": "a@example.com"}]}, headers=H).status_code == 200
+    assert clerk.put(url(tenant), json={}, headers=H).status_code == 200
+    assert calls == []
+    owner = client_for(app, db, tenant, "o3@test.com", "owner")
+    assert owner.put(url(tenant), json={"ring_seconds": 41}, headers=H).status_code == 200
+    assert calls == [1]  # a real change still syncs
+
+
+def test_pins_show_to_whoever_can_manage_them(app, db, tenant):
+    tenant.staff_directory = [JOHN]
+    db.commit()
+    staff_pins.set_pin(db, tenant, "John Smith", "2580")
+    db.commit()
+    role = Role(tenant_id=tenant.id, name="Dialler", description="", is_builtin=False,
+                caps=["settings.view", "dial_out.manage"])
+    db.add(role)
+    db.commit()
+    c = client_for(app, db, tenant, "dialler@test.com", role)
+    assert c.get(url(tenant)).json()["staff_with_pin"] == ["John Smith"]
+
+
+def test_editing_departments_always_brings_the_staff_list(app, db, tenant):
+    from backend.services import roles
+
+    role = Role(tenant_id=tenant.id, name="Routing", description="", is_builtin=False,
+                caps=["settings.view", "settings.departments"])  # stored before settings.staff existed
+    db.add(role)
+    db.commit()
+    assert Cap.SETTINGS_STAFF in roles.spec(role).caps
+    owner = client_for(app, db, tenant, "o4@test.com", "owner")
+    made = owner.post("/api/roles", params={"tenant_id": tenant.id}, headers=H,
+                      json={"name": "Routing 2", "caps": ["settings.view", "settings.departments"]})
+    assert "settings.staff" in made.json()["caps"]
+    c = client_for(app, db, tenant, "routing@test.com", role)
+    assert c.put(url(tenant), json={"staff_directory": [{**JOHN, "email": "y@example.com"}]}, headers=H).status_code == 200
+    other = [{**JOHN, "email": "x@example.com"}]
+    limited = client_for(app, db, tenant, "routing2@test.com", role, departments=["support"])
+    assert limited.put(url(tenant), json={"staff_directory": other}, headers=H).status_code == 403  # still narrowed

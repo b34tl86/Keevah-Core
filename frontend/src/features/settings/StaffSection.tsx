@@ -151,7 +151,8 @@ export function StaffSection({
   onImported?: () => void;
 }) {
   const me = useUser();
-  const showPins = can(me, "settings.departments");
+  // Who can see and manage dial-out PINs, as the API tells staff_with_pin (settings.departments or dial_out.manage).
+  const showPins = can(me, "settings.departments") || can(me, "dial_out.manage");
   const { control } = form;
   // A PIN belongs to a name on the saved list, so only a saved person can have one set.
   const savedNames = useMemo(() => new Set((tenant.staff_directory ?? []).map((p) => p.name)), [tenant.staff_directory]);
@@ -404,6 +405,9 @@ function StaffItem({
   const nameField = register(`${path}.name`);
   const label = row?.name?.trim() || `person ${index + 1}`;
   const emailField = register(`${path}.email`);
+  // Without sight of PINs the person can't tell who has one, so a rename gets a heads-up.
+  const was = form.formState.defaultValues?.staff?.[index]?.name;
+  const renamed = pin.kind === "unsaved" && !!was && tidyName(was) !== tidyName(row?.name ?? "");
 
   return (
     <li data-staff-index={index} className="space-y-1 py-3 first:pt-0 last:pb-0">
@@ -538,6 +542,9 @@ function StaffItem({
         </div>
       </div>
       <FieldError id={`${id}-name-error`}>{nameError}</FieldError>
+      {!showPin && renamed && (
+        <p className="text-xs text-muted-foreground">Renaming may remove this person's dial-out PIN, if they have one.</p>
+      )}
       <FieldError id={`${id}-extension-error`}>{extensionError}</FieldError>
       <FieldError id={`${id}-department-error`}>{departmentError}</FieldError>
       <FieldError id={`${id}-email-error`}>{emailError}</FieldError>

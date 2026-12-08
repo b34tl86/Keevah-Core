@@ -3251,3 +3251,50 @@ describe("SettingsPage: the staff directory without PINs (settings.staff)", () =
     expect(await screen.findByText("You don't have permission to view this page")).toBeInTheDocument();
   });
 });
+
+describe("SettingsPage: staff list for someone who sees nothing else of the organisation", () => {
+  const JOHN = { name: "John Smith", extension: "1023", department: null };
+  const clerk = () => withCaps(makeMe("receptionist"), { add: ["settings.staff"] });
+  // What the API sends them: the staff list and the department names, the rest blank.
+  const blankTenant = () =>
+    makeTenant({
+      staff_directory: [JOHN],
+      pbx_host: "",
+      pbx_port: 0,
+      ami_username: "",
+      ai_persona_prompt: "",
+      ai_fallback_extension: "",
+      subdomain: "",
+      department_extensions: {},
+    });
+
+  it("saves an email, sending only the staff list, though the other cards are blank", async () => {
+    const { puts } = mockTenantApi({ tenant: blankTenant() });
+    const { user } = renderSettings({ me: clerk(), page: "staff" });
+    const staff = await screen.findByRole("region", { name: "Staff directory" });
+    await user.type(await within(staff).findByRole("textbox", { name: "Email" }), "john@example.com");
+    await user.click(saveButton());
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]).toEqual({ staff_directory: [{ ...JOHN, email: "john@example.com" }] });
+  });
+
+  it("warns that renaming may remove a PIN they can't see", async () => {
+    mockTenantApi({ tenant: blankTenant() });
+    const { user } = renderSettings({ me: clerk(), page: "staff" });
+    const staff = await screen.findByRole("region", { name: "Staff directory" });
+    const name = await within(staff).findByDisplayValue("John Smith");
+    expect(screen.queryByText(/Renaming may remove this person's dial-out PIN/)).not.toBeInTheDocument();
+    await user.clear(name);
+    await user.type(name, "John Smyth");
+    expect(await screen.findByText("Renaming may remove this person's dial-out PIN, if they have one.")).toBeInTheDocument();
+  });
+
+  it("does not say it to someone who sees PINs", async () => {
+    mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN] }) });
+    const { user } = renderSettings({ me: makeMe("manager"), page: "staff" });
+    const name = await screen.findByDisplayValue("John Smith");
+    await user.clear(name);
+    await user.type(name, "John Smyth");
+    expect(screen.queryByText(/Renaming may remove this person's dial-out PIN/)).not.toBeInTheDocument();
+  });
+});
