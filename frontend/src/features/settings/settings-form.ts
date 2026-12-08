@@ -48,7 +48,7 @@ export const SECTIONS = [
   { id: "fallback", label: "Fallback extension", page: "departments", cap: "settings.departments" },
   // What each department's callers hear while they wait: the waiting audio's capability, not the departments'.
   { id: "department-waiting", label: "Waiting audio by department", page: "departments", cap: "settings.reception" },
-  { id: "staff", label: "Staff directory", page: "staff", cap: "settings.departments" },
+  { id: "staff", label: "Staff directory", page: "staff", cap: "settings.staff" },
   { id: "staff-recognition", label: "Staff recognition", page: "staff", cap: "settings.departments" },
   { id: "dial-out", label: "Dialling out", page: "dial-out", cap: "dial_out.manage" },
   { id: "notifications", label: "Email summaries", page: "email", cap: "settings.reception" },
@@ -58,6 +58,9 @@ export const SECTIONS = [
   { id: "pbx", label: "PBX connection", page: "phone-system", cap: "settings.reception" },
 ] as const satisfies readonly { id: string; label: string; page: string; cap: Capability }[];
 
+/** The staff list has its own permission, which opens it without settings.view (the API reads the organisation for it too). */
+const STAFF_CAP: Capability = "settings.staff";
+
 /** An Owner or Admin of the organisation (the server's full_access); operators are checked before this. */
 const fullAccess = (me: Me) => me.active?.role === "owner" || me.active?.role === "admin";
 
@@ -66,7 +69,7 @@ export function canUseSection(me: Me, id: SectionId): boolean {
   if (me.is_super_admin) return true;
   const cap = SECTIONS.find((s) => s.id === id)?.cap;
   if (id === "report-attachments" && !fullAccess(me)) return false; // as the server: Owner or Admin only
-  return !!cap && can(me, "settings.view") && can(me, cap);
+  return !!cap && (can(me, "settings.view") || cap === STAFF_CAP) && can(me, cap);
 }
 
 /** The cards this person can use, in page order. */
@@ -939,7 +942,7 @@ const FIELD_CAPS: Record<string, Capability> = {
   allow_live_transfer: "settings.departments",
   department_extensions: "settings.departments",
   department_options: "settings.departments",
-  staff_directory: "settings.departments",
+  staff_directory: "settings.staff",
   staff_extension_length: "settings.departments",
   staff_strip_prefixes: "settings.departments",
   staff_match_caller_name: "settings.departments",
@@ -955,7 +958,7 @@ export function canEditField(me: Me, field: string): boolean {
   if (me.is_super_admin) return true;
   const cap = FIELD_CAPS[field];
   if (field === "report_attachment_domains" && !fullAccess(me)) return false;
-  return cap !== undefined && can(me, "settings.view") && can(me, cap);
+  return cap !== undefined && (can(me, "settings.view") || cap === STAFF_CAP) && can(me, cap);
 }
 
 // Fields a 422 can point at directly, in page order (used to focus the first one).

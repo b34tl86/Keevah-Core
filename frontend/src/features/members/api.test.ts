@@ -97,3 +97,13 @@ describe("members api", () => {
     ]);
   });
 });
+
+describe("effectiveCaps: the staff list", () => {
+  const all = { can_read_transcripts: true, can_export: true, departments: null };
+  it("comes with editing departments, and goes with a department limit unless given to the person", () => {
+    expect(effectiveCaps(["settings.departments"], false, all).has("settings.staff")).toBe(true);
+    expect(effectiveCaps(["settings.departments"], false, { ...all, departments: ["sales"] }).has("settings.staff")).toBe(false);
+    const own = { ...all, departments: ["sales"], extra_caps: ["settings.staff" as const] };
+    expect(effectiveCaps(["calls.view"], false, own).has("settings.staff")).toBe(true);
+  });
+});

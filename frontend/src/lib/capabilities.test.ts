@@ -37,7 +37,7 @@ describe("capabilities", () => {
 describe("makeMe", () => {
   it("gives Staff the role's capabilities with export switched off", () => {
     expect(makeMe("staff").active?.capabilities).toEqual(ROLE_CAPS.staff.filter((c) => c !== "calls.export"));
-    expect(makeMe("owner").active?.capabilities).toHaveLength(37);
+    expect(makeMe("owner").active?.capabilities).toHaveLength(38);
     expect(makeMe("manager").active?.capabilities).toEqual(capsFor("manager"));
   });
 

@@ -80,7 +80,7 @@ def backfill(db: Session) -> None:
 
 def spec(role: Role) -> RoleSpec:
     builtin_role = BUILTIN_ROLES.get(role.key or "") if role.is_builtin else None
-    caps = builtin_role.caps if builtin_role else parse_caps(role.caps)
+    caps = builtin_role.caps if builtin_role else with_implied(parse_caps(role.caps))
     return RoleSpec(id=role.id, key=role.key if role.is_builtin else None, name=role.name, caps=caps)
 
 

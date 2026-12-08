@@ -248,7 +248,7 @@ describe("MembersPage: extra access", () => {
       .getAllByRole("checkbox")
       .map((b) => b.id)
       .filter((id) => id.includes("-extra-"));
-    expect(boxes.map((id) => id.split("-extra-")[1])).toEqual(["contacts.view", "contacts.edit", "branding.manage"]);
+    expect(boxes.map((id) => id.split("-extra-")[1])).toEqual(["contacts.view", "contacts.edit", "branding.manage", "settings.staff"]);
   });
 
   it("ticks View when Add and edit is ticked, and keeps it while it's needed", async () => {

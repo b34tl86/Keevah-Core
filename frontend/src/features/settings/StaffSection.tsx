@@ -151,6 +151,8 @@ export function StaffSection({
   onImported?: () => void;
 }) {
   const me = useUser();
+  // Who can see and manage dial-out PINs, as the API tells staff_with_pin (settings.departments or dial_out.manage).
+  const showPins = can(me, "settings.departments") || can(me, "dial_out.manage");
   const { control } = form;
   // A PIN belongs to a name on the saved list, so only a saved person can have one set.
   const savedNames = useMemo(() => new Set((tenant.staff_directory ?? []).map((p) => p.name)), [tenant.staff_directory]);
@@ -172,7 +174,12 @@ export function StaffSection({
     pinSet: (() => { const p = pinState(row, savedNames, withPin); return p.kind === "saved" && p.hasPin; })(),
     warned: warningsByRow.has(index),
   }));
-  const filters = useMemo(() => staffFilters(departmentChoices(watchedDepartments ?? [])), [watchedDepartments]);
+  // PINs are settings.departments only: without it the PIN filter is not offered.
+  const filters = useMemo(() => {
+    const all = staffFilters(departmentChoices(watchedDepartments ?? []));
+    // Without the PIN filter the list controls just have three filters, not four: they go by the keys present.
+    return (showPins ? all : { department: all.department, email: all.email, warning: all.warning }) as typeof all;
+  }, [watchedDepartments, showPins]);
   const controls = useListControls({
     rows: items,
     searchText,
@@ -186,7 +193,7 @@ export function StaffSection({
     <ImportMenu
       tenantId={tenant.id}
       list="staff"
-      canChange={can(me, "settings.departments")}
+      canChange={can(me, "settings.staff")}
       disabledReason={dirty ? UNSAVED : undefined}
       onApplied={onImported}
       shown={controls.visible.map(({ row }) => ({
@@ -314,6 +321,7 @@ export function StaffSection({
                     departments={departments}
                     onRemove={() => removeRow(index)}
                     pin={pinState(rows[index], savedNames, withPin)}
+                    showPin={showPins}
                     warning={(warningsByRow.get(index) ?? []).join(" ")}
                     tenantId={tenant.id}
                   />
@@ -370,6 +378,7 @@ function StaffItem({
   departments,
   onRemove,
   pin,
+  showPin,
   warning,
   tenantId,
 }: {
@@ -381,6 +390,7 @@ function StaffItem({
   departments: string[];
   onRemove: () => void;
   pin: PinState;
+  showPin: boolean;
   /** What's wrong with their extension, in words; "" when nothing is. */
   warning: string;
   tenantId: number;
@@ -395,6 +405,9 @@ function StaffItem({
   const nameField = register(`${path}.name`);
   const label = row?.name?.trim() || `person ${index + 1}`;
   const emailField = register(`${path}.email`);
+  // Without sight of PINs the person can't tell who has one, so a rename gets a heads-up.
+  const was = form.formState.defaultValues?.staff?.[index]?.name;
+  const renamed = pin.kind === "unsaved" && !!was && tidyName(was) !== tidyName(row?.name ?? "");
 
   return (
     <li data-staff-index={index} className="space-y-1 py-3 first:pt-0 last:pb-0">
@@ -514,7 +527,7 @@ function StaffItem({
               </Tooltip>
             )}
           </span>
-          <StaffPinButton tenantId={tenantId} pin={pin} id={id} />
+          {showPin && <StaffPinButton tenantId={tenantId} pin={pin} id={id} />}
           <Button
             type="button"
             variant="ghost"
@@ -529,6 +542,9 @@ function StaffItem({
         </div>
       </div>
       <FieldError id={`${id}-name-error`}>{nameError}</FieldError>
+      {!showPin && renamed && (
+        <p className="text-xs text-muted-foreground">Renaming may remove this person's dial-out PIN, if they have one.</p>
+      )}
       <FieldError id={`${id}-extension-error`}>{extensionError}</FieldError>
       <FieldError id={`${id}-department-error`}>{departmentError}</FieldError>
       <FieldError id={`${id}-email-error`}>{emailError}</FieldError>
