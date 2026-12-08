@@ -1,3 +1,4 @@
+import { setWidth, resetWidth } from "@/test/width";
 import { screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import type { RouteObject } from "react-router";
@@ -448,5 +449,103 @@ describe("MembersPage: uploading members (#51)", () => {
     await user.upload(await screen.findByLabelText(/choose a file/i), testFile(["Name,Email\nNew Person,n@x.test\n"], "m.csv", "text/csv"));
     await user.click(await screen.findByRole("button", { name: "Apply" }));
     await waitFor(() => expect(asked.length).toBeGreaterThan(before));
+  });
+});
+
+describe("MembersPage: on phones (#56)", () => {
+  beforeEach(() => setWidth(375));
+  afterEach(() => resetWidth());
+
+  it("lists members as rows, not a table", async () => {
+    mockApi();
+    render();
+    const row = within((await screen.findByText("Ana Kaya")).closest("li")!);
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(row.getByText("ana.kaya@harbourline.test")).toBeInTheDocument();
+    expect(row.getByText("Staff")).toBeInTheDocument();
+    expect(row.getByText("Active")).toBeInTheDocument();
+    expect(row.getByText("Transcripts · Sales, Support")).toBeInTheDocument();
+  });
+
+  it("an owner's menu for an active member lists Edit, Switch off and Remove", async () => {
+    mockApi();
+    const { user } = render();
+    await user.click(await screen.findByRole("button", { name: "Actions for Ana Kaya" }));
+    expect(await screen.findByRole("menuitem", { name: "Edit" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Switch off" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Remove" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Resend invite" })).toBeNull();
+  });
+
+  it("an invited member's menu has Resend invite", async () => {
+    mockApi([owner, member({ ...invited, can_resend: true })]);
+    const { user } = render();
+    await user.click(await screen.findByRole("button", { name: "Actions for Ben Okafor" }));
+    expect(await screen.findByRole("menuitem", { name: "Resend invite" })).toBeInTheDocument();
+  });
+
+  it("a switched-off member's menu has Switch on", async () => {
+    mockApi();
+    const { user } = render();
+    await user.click(await screen.findByRole("button", { name: "Actions for Dev Shah" }));
+    expect(await screen.findByRole("menuitem", { name: "Switch on" })).toBeInTheDocument();
+  });
+
+  it("a row with nothing to do has no menu button", async () => {
+    mockApi([member({ user_id: 1, full_name: "Me Myself", can_manage: false, can_resend: false }), ana]);
+    render();
+    await screen.findByText("Me Myself");
+    expect(screen.getByText("(you)")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Actions for Me Myself" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Actions for Ana Kaya" })).toBeInTheDocument();
+  });
+
+  it("Edit opens the member dialog, and Escape returns focus to the row's menu button", async () => {
+    mockApi();
+    const { user } = render();
+    const button = await screen.findByRole("button", { name: "Actions for Ana Kaya" });
+    await user.click(button);
+    await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(button).toHaveFocus());
+  });
+
+  it("Remove asks, and confirming sends the DELETE", async () => {
+    mockApi();
+    const deleted: string[] = [];
+    server.use(
+      http.delete("/api/tenants/:id/members/:userId", ({ params }) => {
+        deleted.push(String(params.userId));
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { user } = render();
+    await user.click(await screen.findByRole("button", { name: "Actions for Ana Kaya" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Remove" }));
+    expect(deleted).toEqual([]);
+    await user.click(await screen.findByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(deleted).toEqual(["5"]));
+  });
+
+  it("Sort by Name sorts A to Z", async () => {
+    mockApi();
+    const { user } = render();
+    await screen.findByText("Ana Kaya");
+    expect(screen.getByText("Sort by")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^Name/ }));
+    const names = screen.getAllByRole("listitem").map((li) => li.textContent ?? "");
+    const order = ["Ana Kaya", "Ben Okafor", "Cara Lim", "Dev Shah", "Owner Person"].map((n) => names.findIndex((t) => t.includes(n)));
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(order[0]).toBeGreaterThanOrEqual(0);
+  });
+
+  it("keeps the table from 768 px up", async () => {
+    resetWidth();
+    setWidth(1024);
+    mockApi();
+    render();
+    expect(await screen.findByRole("table", { name: "Members" })).toBeInTheDocument();
   });
 });
