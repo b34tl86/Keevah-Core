@@ -12,6 +12,7 @@ export function RowBody({
   end,
   to,
   current,
+  label,
   dir = "auto",
 }: {
   primary: ReactNode;
@@ -20,6 +21,8 @@ export function RowBody({
   end?: ReactNode;
   to?: string;
   current?: boolean;
+  /** The link's accessible name, when its text alone doesn't say where it goes. */
+  label?: string;
   /** Direction of the primary line; auto so a name in another script lines up its own way. */
   dir?: "auto" | "ltr" | "rtl";
 }) {
@@ -37,6 +40,7 @@ export function RowBody({
     return (
       <Link
         to={to}
+        aria-label={label}
         aria-current={current ? "true" : undefined}
         className={cn(BODY, "outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset", current && "bg-muted/50")}
       >
