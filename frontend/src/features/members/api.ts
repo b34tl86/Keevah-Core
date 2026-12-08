@@ -1,6 +1,7 @@
 // The people in one organisation (backend/routers/members.py), its roles (backend/routers/roles.py), and the words
 // the pages use about them. Which roles someone may give, and a role's defaults, come from the API.
 import { queryOptions } from "@tanstack/react-query";
+import type { StateTone } from "@/components/common/badges";
 import { api } from "@/lib/api";
 import type { Capability } from "@/lib/capabilities";
 import { humanize } from "@/lib/format";
@@ -117,6 +118,13 @@ export function memberStatus(m: Member): "Active" | "Invited" | "Invite failed" 
   if (m.invite_status === "pending") return "Invited";
   return "Active";
 }
+
+export const STATUS_TONE: Record<ReturnType<typeof memberStatus>, StateTone> = {
+  Active: "success",
+  Invited: "progress",
+  "Invite failed": "danger",
+  "Switched off": "neutral",
+};
 
 /** The backend's words for why a shared account's sign-in details are locked (memberships.STEWARDS_ONLY). */
 export const STEWARDS_ONLY = "This person also uses Keevah elsewhere, so only they can change their sign-in details.";
