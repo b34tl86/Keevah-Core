@@ -3,11 +3,13 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import type { RouteObject } from "react-router";
+import { withCaps } from "@/test/caps";
 import { server } from "@/test/msw";
 import { makeMe, makeTenant, renderRoutes } from "@/test/render";
 import type { Setup, Tenant, TenantUpdate } from "@/types/api";
+import { resetWidth, setWidth } from "@/test/width";
 import { formPageRoutes } from "./page-routes";
-import { SettingsLayout } from "./SettingsLayout";
+import { SettingsHome, SettingsLayout, settingsPages } from "./SettingsLayout";
 
 const routes: RouteObject[] = [
   {
@@ -159,5 +161,99 @@ describe("Settings: a page per job", () => {
 
     // It's fixed there; the edit here is still waiting.
     await waitFor(() => expect(screen.getByLabelText("Ring a person for")).toHaveValue("30"));
+  });
+});
+
+describe("on phones", () => {
+  const homeRoutes: RouteObject[] = [
+    {
+      path: "/settings",
+      element: <SettingsLayout />,
+      children: [{ index: true, element: <SettingsHome /> }, ...formPageRoutes(), { path: "setup", element: <p>Setup page</p> }],
+    },
+  ];
+  beforeEach(() => setWidth(375));
+  afterEach(() => resetWidth());
+
+  it("lists the pages by group, with the search and no menu", async () => {
+    mockApi();
+    renderRoutes(homeRoutes, { me: makeMe("owner"), path: "/settings" });
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Settings" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Search settings" })).toBeInTheDocument();
+    for (const name of ["Receptionist", "Routing", "Access"]) {
+      expect(screen.getByRole("heading", { level: 2, name })).toBeInTheDocument();
+    }
+    expect(screen.getByRole("link", { name: "Opening hours" })).toHaveAttribute("href", "/settings/hours");
+    expect(screen.getByRole("link", { name: "Members" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Settings page")).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Settings" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "My account" })).toBeNull();
+  });
+
+  it("goes straight to the one page someone can open", async () => {
+    mockApi();
+    const me = withCaps(makeMe("viewer"), { add: ["settings.staff"] });
+    expect(settingsPages(me).map((p) => p.path)).toEqual(["/settings/staff"]);
+    renderRoutes(homeRoutes, { me, path: "/settings" });
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Staff directory" })).toBeInTheDocument();
+  });
+
+  it("keeps a super admin's organisation on the list and on the way back", async () => {
+    mockApi();
+    const { user } = renderRoutes(homeRoutes, { me: makeMe("super_admin"), path: "/settings?tenant_id=7" });
+
+    expect(await screen.findByRole("link", { name: "Opening hours" })).toHaveAttribute("href", "/settings/hours?tenant_id=7");
+    await user.click(screen.getByRole("link", { name: "Opening hours" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Opening hours" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/settings?tenant_id=7");
+  });
+
+  it("asks before the back link drops unsaved changes", async () => {
+    mockApi();
+    const { user } = renderRoutes(homeRoutes, { me: makeMe("owner"), path: "/settings/departments" });
+
+    const fallback = await screen.findByRole("textbox", { name: "Fallback extension" });
+    await user.type(fallback, "9");
+    await user.click(screen.getByRole("link", { name: "Settings" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Discard unsaved changes?" });
+    await user.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+    expect(screen.getByRole("textbox", { name: "Fallback extension" })).toHaveValue(fallback.getAttribute("value") ?? (fallback as HTMLInputElement).value);
+    expect(screen.queryByRole("heading", { level: 2, name: "Receptionist" })).toBeNull();
+  });
+
+  it("keeps the list when a super admin switches organisation on it", async () => {
+    mockApi();
+    server.use(http.get("/api/tenants", () => HttpResponse.json([makeTenant({ id: 7, name: "Acme" }), makeTenant({ id: 8, name: "Globex" })])));
+    const { user, router } = renderRoutes(homeRoutes, { me: makeMe("super_admin"), path: "/settings?tenant_id=7" });
+
+    const picker = await screen.findByRole("combobox", { name: /organisation/i });
+    await user.selectOptions(picker, await screen.findByRole("option", { name: "Globex" }));
+    expect(router.state.location.pathname).toBe("/settings");
+    expect(router.state.location.search).toBe("?tenant_id=8");
+  });
+
+  it("has no back link on the only page someone can open, and one when there are two", async () => {
+    mockApi();
+    const one = withCaps(makeMe("viewer"), { add: ["settings.staff"] });
+    const first = renderRoutes(homeRoutes, { me: one, path: "/settings/staff" });
+    await screen.findByRole("heading", { level: 1, name: "Staff directory" });
+    expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
+    first.unmount();
+
+    renderRoutes(homeRoutes, { me: makeMe("owner"), path: "/settings/hours" });
+    await screen.findByRole("heading", { level: 1, name: "Opening hours" });
+    expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/settings");
+  });
+
+  it("still redirects at 1024 px, with the menu", async () => {
+    resetWidth();
+    setWidth(1024);
+    mockApi();
+    renderRoutes(homeRoutes, { me: makeMe("owner"), path: "/settings" });
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Voice and greeting" })).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Settings" })).toBeInTheDocument();
   });
 });
