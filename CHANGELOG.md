@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.22.1] - 2026-12-08
+
+The Staff directory keeps each person on one line, with the dial-out PIN behind the key button.
+
 ### Changed
 - **The Staff directory keeps each person on one line.** The dial-out PIN is set, changed or removed from the key button at the end of the line, which opens the same small dialog. The key is strong when a PIN is set and faint when not.
 
