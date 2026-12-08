@@ -169,10 +169,10 @@ class Colours:
 def colours(tenant: Tenant) -> Colours:
     """The organisation's colours adjusted for its theme. A stored value that isn't a colour counts as none.
     The sidebar follows the Sidebar colour, else the Brand colour."""
-    theme = getattr(tenant, "theme", None) or "keevah"
+    theme = tenant.theme or "keevah"
     brand = safe_hex(tenant.brand_color)
-    sidebar = safe_hex(getattr(tenant, "sidebar_color", None)) or brand
-    accent = safe_hex(getattr(tenant, "accent_color", None))
+    sidebar = safe_hex(tenant.sidebar_color) or brand
+    accent = safe_hex(tenant.accent_color)
     return Colours(
         color_light=for_white_text(brand, theme) if brand else None,
         color_dark=for_dark_text(brand, theme) if brand else None,

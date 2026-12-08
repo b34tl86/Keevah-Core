@@ -19,6 +19,14 @@ const settings = (overrides: Partial<BrandingSettings> = {}): BrandingSettings =
   email_footer: null,
   logo_light_url: null,
   logo_dark_url: null,
+  theme: "keevah",
+  accent_color: null,
+  sidebar_color: null,
+  accent_light: null,
+  accent_dark: null,
+  font: "fira_sans",
+  fonts: [],
+  fonts_total_bytes: 0,
   ...overrides,
 });
 

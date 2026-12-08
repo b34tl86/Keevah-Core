@@ -14,10 +14,14 @@ from backend.schemas.common import Blankable
 from backend.schemas.branding import BrandingIn, BrandingSettingsOut
 from backend.services import audit_service, brand_logos, branding
 from backend.services.scope import OrgScope, me_scope, resolve_scope
+from backend.services.themes import FONT_KEYS, THEME_KEYS
 
 MANAGE = org_scope(Cap.BRANDING_MANAGE)
 NOT_ALLOWED = "A super admin needs to allow branding for this organisation."
+NO_FONT_YET = "Upload a font file first."
 Variant = Literal["light", "dark"]
+BRAND_FIELDS = ("brand_color", "email_footer")  # part 1's rule: a missing one clears it
+THEME_FIELDS = ("theme", "accent_color", "sidebar_color", "font")  # changed only when sent
 
 router = APIRouter(prefix="/api", tags=["branding"])
 
@@ -28,7 +32,17 @@ def _settings(db: Session, tenant: Tenant) -> BrandingSettingsOut:
     return BrandingSettingsOut(
         allowed=tenant.branding_allowed, brand_color=branding.safe_hex(tenant.brand_color),
         color_light=c.color_light, color_dark=c.color_dark, color_sidebar=c.color_sidebar,
-        email_footer=tenant.email_footer, logo_light_url=logos["light"], logo_dark_url=logos["dark"])
+        email_footer=tenant.email_footer, logo_light_url=logos["light"], logo_dark_url=logos["dark"],
+        theme=tenant.theme if tenant.theme in THEME_KEYS else "keevah",
+        accent_color=branding.safe_hex(tenant.accent_color), sidebar_color=branding.safe_hex(tenant.sidebar_color),
+        accent_light=c.accent_light, accent_dark=c.accent_dark,
+        font=tenant.font if tenant.font in FONT_KEYS else "fira_sans",
+        fonts=[], fonts_total_bytes=0)  # task 4 lists the uploaded font files
+
+
+def _has_uploaded_font(db: Session, tenant: Tenant) -> bool:
+    """Whether the organisation has an uploaded font file. Font files arrive in task 4, so none yet."""
+    return False
 
 
 def _allowed(scope: OrgScope) -> Tenant:
@@ -45,12 +59,21 @@ def get_branding(db: Session = Depends(get_db), scope: OrgScope = Depends(MANAGE
 @router.put("/tenants/{tenant_id}/branding", response_model=BrandingSettingsOut)
 def put_branding(body: BrandingIn, request: Request, db: Session = Depends(get_db), scope: OrgScope = Depends(MANAGE)):
     tenant = _allowed(scope)
-    changes = {f: [getattr(tenant, f), new] for f, new in body.model_dump().items() if getattr(tenant, f) != new}
-    if changes:
-        for field, (_old, new) in changes.items():
-            setattr(tenant, field, new)
+    if body.font == "uploaded" and not _has_uploaded_font(db, tenant):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, NO_FONT_YET)
+    new = {f: getattr(body, f) for f in BRAND_FIELDS}  # a missing one clears it
+    new.update({f: getattr(body, f) for f in THEME_FIELDS if f in body.model_fields_set})  # only those sent
+    brand = {f: [getattr(tenant, f), v] for f, v in new.items() if f in BRAND_FIELDS and getattr(tenant, f) != v}
+    theme = {f: [getattr(tenant, f), v] for f, v in new.items() if f in THEME_FIELDS and getattr(tenant, f) != v}
+    for field, (_old, value) in (brand | theme).items():
+        setattr(tenant, field, value)
+    if brand:
         audit_service.record_in(db, scope, "tenant.branding_updated", request=request, target_type="tenant",
-                                target_id=tenant.id, details={"changes": changes})
+                                target_id=tenant.id, details={"changes": brand})
+    if theme:
+        audit_service.record_in(db, scope, "branding.theme_changed", request=request, target_type="tenant",
+                                target_id=tenant.id, details={"changes": theme})
+    if brand or theme:
         db.commit()
     return _settings(db, tenant)
 

@@ -4,6 +4,11 @@ const brand = {
   color_light: "#1a5fb4",
   color_dark: "#78aeed",
   color_sidebar: "#164c90",
+  theme: "keevah",
+  accent_light: null,
+  accent_dark: null,
+  font: "fira_sans",
+  font_faces: [],
   logo_light_url: null,
   logo_dark_url: null,
 };

@@ -37,6 +37,21 @@ export interface Branding {
   color_sidebar: string | null;
   logo_light_url: string | null;
   logo_dark_url: string | null;
+  /** A key of THEME_KEYS (src/theme/themes.ts); "keevah" for an organisation that hasn't chosen one. */
+  theme: string;
+  /** The accent as each mode uses it, readable under the theme's accent text; null: none set. */
+  accent_light: string | null;
+  accent_dark: string | null;
+  /** fira_sans, inter, ibm_plex_sans, noto_sans, ibm_plex_sans_arabic or uploaded. */
+  font: string;
+  /** The uploaded font's @font-face files, when font is "uploaded". */
+  font_faces: FontFace[];
+}
+
+/** One @font-face of the uploaded font: weight is "400", or "300 700" for a variable font. */
+export interface FontFace {
+  url: string;
+  weight: string;
 }
 
 /** The organisation this tab is using, and what the person may do there. */
