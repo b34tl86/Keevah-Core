@@ -1,4 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { useIsMobile } from "@/hooks/use-mobile";
 import {
   ActivityIcon,
   BotIcon,
@@ -31,6 +32,7 @@ interface OrganisationInspectorProps {
 }
 
 export function OrganisationInspector({ tenantId, initialTenant }: OrganisationInspectorProps) {
+  const isMobile = useIsMobile();
   const { data: tenant, isPending, isError } = useQuery({
     ...tenantQuery(tenantId),
     initialData: initialTenant,
@@ -85,7 +87,10 @@ export function OrganisationInspector({ tenantId, initialTenant }: OrganisationI
             </div>
             <div className="min-w-0 space-y-0.5">
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 tabIndex={-1} data-inspector-heading="" className="outline-none text-xl font-bold tracking-tight truncate text-foreground">{tenant.name}</h2>
+                <h2
+                  {...(isMobile ? { tabIndex: -1, "data-inspector-heading": "" } : {})}
+                  className={isMobile ? "outline-none text-xl font-bold tracking-tight truncate text-foreground" : "text-xl font-bold tracking-tight truncate text-foreground"}
+                >{tenant.name}</h2>
                 <ActiveBadge active={tenant.is_active} />
               </div>
               <p className="text-xs font-mono text-muted-foreground truncate">

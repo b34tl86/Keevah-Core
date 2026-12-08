@@ -54,5 +54,7 @@ describe("viewport-fit=cover", () => {
   it("keeps the page out from under a notch held sideways", () => {
     const css = readFileSync(resolve(root, "src/index.css"), "utf8");
     expect(css).toContain("padding-inline: env(safe-area-inset-left) env(safe-area-inset-right)");
+    expect(css).toContain('[data-slot="sidebar-container"]');
+    expect(css).toContain("margin-inline-start: env(safe-area-inset-left)");
   });
 });
