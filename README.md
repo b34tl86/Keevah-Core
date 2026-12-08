@@ -467,6 +467,10 @@ The super admin's first screen is the **group dashboard**: every organisation fo
 
 The page description ends with how long ago the numbers were updated.
 
+### On a phone
+
+Below 768 px (a phone held upright) the dashboard changes shape; from 768 px up nothing does. A tab bar along the bottom holds Dashboard, Calls, Messages (with a count) and More, and while anyone is on the line a strip above it says so and opens the live calls. Calls, Messages, Members, Contacts, Appointments, the Audit log and Organisations are lists of rows with a find box and a Filter button; open a call and it fills the screen. Settings is a list of pages, each with a Settings link back. To add Keevah to the home screen: on iPhone, open it in Safari, tap Share, then Add to Home Screen; on Android, open it in Chrome, tap the menu, then Install app or Add to Home screen. To check a build at 360 px wide, run `python -m scripts.phone_check` (the steps are at the top of that file).
+
 ### Reports
 
 **Reports** (in the sidebar, for Owners, Admins and Managers) has ten ready-made reports for one organisation and a range of dates:
