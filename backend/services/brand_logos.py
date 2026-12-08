@@ -86,8 +86,8 @@ def public(db: Session, tenant: Tenant) -> BrandingOut | None:
     if not tenant.branding_allowed:
         return None
     logos = urls(db, tenant.id)
-    light, dark, sidebar = branding.theme_colours(tenant.brand_color)
-    if light is None and not any(logos.values()):
+    c = branding.colours(tenant)
+    if c.color_light is None and c.color_sidebar is None and not any(logos.values()):
         return None
-    return BrandingOut(color_light=light, color_dark=dark, color_sidebar=sidebar,
+    return BrandingOut(color_light=c.color_light, color_dark=c.color_dark, color_sidebar=c.color_sidebar,
                        logo_light_url=logos["light"], logo_dark_url=logos["dark"])

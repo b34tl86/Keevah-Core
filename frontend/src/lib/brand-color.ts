@@ -1,13 +1,10 @@
 // Brand colours kept readable, worked out in OKLCH.
 // A copy of backend/services/branding.py; keep the two in step (same test vectors).
+import { themeOf } from "@/theme/themes";
 
 const MIN_CONTRAST = 4.5;
 /** White text on the sidebar: 7:1, so its quieter text reaches 4.5:1 and the yellow marker 3:1 on it. */
 const SIDEBAR_CONTRAST = 7;
-/** The light theme's page ground (--background), which buttons and links also sit on. */
-export const PAGE_GROUND = "#f3f4f1";
-/** The dark theme's page ground, card and popover (--background, --card, --popover), which buttons and links sit on. */
-export const DARK_SURFACES = ["#14181d", "#1c2127", "#20262d"];
 const STEP = 0.01;
 type Rgb = [number, number, number];
 
@@ -100,11 +97,30 @@ function adjust(hex: string, against: string[], direction: 1 | -1, ratio = MIN_C
   return direction < 0 ? "#000000" : "#ffffff";
 }
 
-/** Light theme buttons and links: darken until white text on it, and it on the page ground, reach 4.5:1. */
-export const forWhiteText = (hex: string): string => adjust(hex, ["#ffffff", PAGE_GROUND], -1);
+/** Light buttons and links: darken until the theme's primary-foreground on it, and it on the theme's background and card, reach the theme's ratio. */
+export const forWhiteText = (hex: string, theme = "keevah"): string => {
+  const t = themeOf(theme);
+  return adjust(hex, [t.light["primary-foreground"]!, t.light.background!, t.light.card!], -1, t.ratio);
+};
 
-/** Light theme sidebar: darken until white text reaches 7:1. */
-export const forSidebar = (hex: string): string => adjust(hex, ["#ffffff"], -1, SIDEBAR_CONTRAST);
+/** Light sidebar: darken until white text reaches 7:1 (or the theme's ratio, if higher). */
+export const forSidebar = (hex: string, theme = "keevah"): string =>
+  adjust(hex, ["#ffffff"], -1, Math.max(SIDEBAR_CONTRAST, themeOf(theme).ratio));
 
-/** Dark theme: lighten until `text` on it, and it on every dark surface, reach 4.5:1. */
-export const forDarkText = (hex: string, text = "#14181d"): string => adjust(hex, [normalise(text), ...DARK_SURFACES], 1);
+/** Dark mode: lighten until the theme's dark primary-foreground on it, and it on the dark background, card and popover, reach the theme's ratio. */
+export const forDarkText = (hex: string, theme = "keevah"): string => {
+  const t = themeOf(theme);
+  return adjust(hex, [t.dark["primary-foreground"]!, t.dark.background!, t.dark.card!, t.dark.popover!], 1, t.ratio);
+};
+
+/** Light accent: lighten until the theme's accent-foreground on it reaches the theme's ratio. */
+export const accentLight = (hex: string, theme = "keevah"): string => {
+  const t = themeOf(theme);
+  return adjust(hex, [t.light["accent-foreground"]!], 1, t.ratio);
+};
+
+/** Dark accent: darken until the theme's dark accent-foreground on it reaches the theme's ratio. */
+export const accentDark = (hex: string, theme = "keevah"): string => {
+  const t = themeOf(theme);
+  return adjust(hex, [t.dark["accent-foreground"]!], -1, t.ratio);
+};
