@@ -12,6 +12,7 @@ export function RowBody({
   end,
   to,
   current,
+  dir = "auto",
 }: {
   primary: ReactNode;
   secondary?: ReactNode;
@@ -19,11 +20,13 @@ export function RowBody({
   end?: ReactNode;
   to?: string;
   current?: boolean;
+  /** Direction of the primary line; auto so a name in another script lines up its own way. */
+  dir?: "auto" | "ltr" | "rtl";
 }) {
   const content = (
     <>
       <span className="min-w-0 flex-1">
-        <span className="block truncate font-medium">{primary}</span>
+        <span dir={dir} className="block truncate font-medium">{primary}</span>
         {secondary != null && <span className="block truncate text-sm text-muted-foreground">{secondary}</span>}
         {tertiary != null && <span className="block truncate text-sm text-muted-foreground">{tertiary}</span>}
       </span>

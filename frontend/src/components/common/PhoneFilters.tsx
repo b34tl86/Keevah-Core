@@ -64,15 +64,17 @@ export function PhoneListBar({
   onClearAll: () => void;
   title: string;
   doneLabel: string;
-  /** The sheet's state, when the page controls it; otherwise the bar keeps its own. */
-  open?: boolean;
-  onOpenChange?: (open: boolean) => void;
   children: ReactNode;
-}) {
+} & (
+  | { /** The sheet's state, when the page controls it: given together with onOpenChange. */ open: boolean; onOpenChange: (open: boolean) => void }
+  | { open?: undefined; onOpenChange?: undefined }
+)) {
   const button = useRef<HTMLButtonElement>(null);
   const [own, setOwn] = useState(false);
-  const isOpen = open ?? own;
-  const setOpen = onOpenChange ?? setOwn;
+  // One without the other would be a sheet that can't close or can't open: keep the bar's own state then.
+  const controlled = open !== undefined && onOpenChange !== undefined;
+  const isOpen = controlled ? open : own;
+  const setOpen = controlled ? onOpenChange : setOwn;
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center gap-2">

@@ -267,7 +267,7 @@ function Members({ tenantId }: { tenantId: number }) {
         ) : (
           <>
             <div className="p-(--card-spacing) pb-2">
-              <ListToolbar controls={controls} searchLabel="Find a member" />
+              <ListToolbar controls={controls} searchLabel="Find a member" noun="members" />
             </div>
           <Table aria-label="Members">
             <TableHeader>
