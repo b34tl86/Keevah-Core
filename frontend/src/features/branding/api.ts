@@ -14,12 +14,34 @@ export interface BrandingSettings {
   email_footer: string | null;
   logo_light_url: string | null;
   logo_dark_url: string | null;
+  theme: string;
+  accent_color: string | null;
+  sidebar_color: string | null;
+  /** The accent as each mode uses it (readable under the theme's accent text). */
+  accent_light: string | null;
+  accent_dark: string | null;
+  font: string;
+  fonts: FontFile[];
+  fonts_total_bytes: number;
 }
 
-/** Both fields are always sent: blank or null clears one. */
+/** An uploaded font file (slot: regular, medium, semibold, bold or variable). */
+export interface FontFile {
+  slot: string;
+  bytes: number;
+  weight: string;
+  url: string;
+}
+
+/** brand_color and email_footer are always sent: blank or null clears one. The rest change only when sent, so an
+ *  older tab's save leaves them alone. */
 export interface BrandingInput {
   brand_color: string | null;
   email_footer: string | null;
+  theme?: string;
+  accent_color?: string | null;
+  sidebar_color?: string | null;
+  font?: string;
 }
 
 export const brandingKeys = {

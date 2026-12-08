@@ -2,22 +2,31 @@
 from pydantic import BaseModel, ConfigDict, field_validator
 
 from backend.services import branding
+from backend.services.themes import FONT_KEYS, THEME_KEYS
 
 FOOTER_MAX = 200
 BAD_COLOUR = "Use a colour like #1a73e8."
+BAD_THEME = "Choose one of the listed themes."
+BAD_FONT = "Choose one of the listed typefaces."
 BAD_FOOTER = f"The footer is one line of plain text, up to {FOOTER_MAX} characters."
 # Bidirectional embeddings, overrides and isolates: they can reorder how the line reads in an email.
 BIDI_CONTROLS = frozenset("‪‫‬‭‮⁦⁧⁨⁩")
 
 
 class BrandingIn(BaseModel):
-    """Both fields are always sent: a blank or missing one clears it."""
+    """`brand_color` and `email_footer` are always sent: a blank or missing one clears it (part 1's rule). The theme,
+    accent, sidebar and font change only when present in the body (`model_fields_set`), so a dashboard tab still
+    running the older code doesn't reset them on its next save."""
     model_config = ConfigDict(extra="forbid")
 
     brand_color: str | None = None
     email_footer: str | None = None
+    theme: str | None = None  # a key of THEME_KEYS; null is refused
+    accent_color: str | None = None  # blank clears
+    sidebar_color: str | None = None  # blank clears
+    font: str | None = None  # a key of FONT_KEYS; null is refused
 
-    @field_validator("brand_color")
+    @field_validator("brand_color", "accent_color", "sidebar_color")
     @classmethod
     def _colour(cls, value: str | None) -> str | None:
         if value is None or not value.strip():
@@ -26,6 +35,20 @@ class BrandingIn(BaseModel):
             return branding.normalise(value)
         except ValueError:
             raise ValueError(BAD_COLOUR) from None
+
+    @field_validator("theme")
+    @classmethod
+    def _theme(cls, value: str | None) -> str:
+        if value not in THEME_KEYS:  # also refuses an explicit null
+            raise ValueError(BAD_THEME)
+        return value
+
+    @field_validator("font")
+    @classmethod
+    def _font(cls, value: str | None) -> str:
+        if value not in FONT_KEYS:
+            raise ValueError(BAD_FONT)
+        return value
 
     @field_validator("email_footer")
     @classmethod
@@ -40,6 +63,20 @@ class BrandingIn(BaseModel):
         return value or None
 
 
+class FontFileOut(BaseModel):
+    """An uploaded font file (task 4 fills the list)."""
+    slot: str
+    bytes: int
+    weight: str
+    url: str
+
+
+class FontFaceOut(BaseModel):
+    """One @font-face the dashboard loads: the file's URL and its weight ("400", or "300 700" for a variable font)."""
+    url: str
+    weight: str
+
+
 class BrandingSettingsOut(BaseModel):
     allowed: bool
     brand_color: str | None
@@ -49,6 +86,14 @@ class BrandingSettingsOut(BaseModel):
     email_footer: str | None
     logo_light_url: str | None
     logo_dark_url: str | None
+    theme: str
+    accent_color: str | None
+    sidebar_color: str | None
+    accent_light: str | None  # the accent as the light theme uses it (readable under the theme's accent text)
+    accent_dark: str | None
+    font: str
+    fonts: list[FontFileOut]
+    fonts_total_bytes: int
 
 
 class BrandingOut(BaseModel):
@@ -58,3 +103,8 @@ class BrandingOut(BaseModel):
     color_sidebar: str | None
     logo_light_url: str | None
     logo_dark_url: str | None
+    theme: str
+    accent_light: str | None
+    accent_dark: str | None
+    font: str
+    font_faces: list[FontFaceOut]

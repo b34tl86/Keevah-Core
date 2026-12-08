@@ -102,6 +102,11 @@ class Tenant(Base):
     branding_allowed: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     brand_color: Mapped[str | None] = mapped_column(String(7), nullable=True, default=None)  # "#rrggbb", lower case
     email_footer: Mapped[str | None] = mapped_column(String(200), nullable=True, default=None)  # one line, plain text
+    theme: Mapped[str] = mapped_column(String(20), default="keevah", server_default="keevah")  # a key of services.themes
+    accent_color: Mapped[str | None] = mapped_column(String(7), nullable=True, default=None)  # "#rrggbb", lower case
+    sidebar_color: Mapped[str | None] = mapped_column(String(7), nullable=True, default=None)  # "#rrggbb", lower case
+    font: Mapped[str] = mapped_column(String(24), default="fira_sans", server_default="fira_sans")  # themes.FONT_KEYS
+    signin_welcome: Mapped[str | None] = mapped_column(String(120), nullable=True, default=None)  # set from PR 2
 
     # Who gets this organisation's call summaries.
     notification_email: Mapped[str | None] = mapped_column(String(254), nullable=True)

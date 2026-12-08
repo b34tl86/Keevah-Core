@@ -12,6 +12,7 @@ from backend.database import utcnow
 from backend.models import BrandLogo, Tenant
 from backend.schemas.branding import BrandingOut
 from backend.services import branding
+from backend.services.themes import FONT_KEYS, THEME_KEYS
 
 VARIANTS = ("light", "dark")
 MAX_BYTES = 256 * 1024
@@ -87,7 +88,13 @@ def public(db: Session, tenant: Tenant) -> BrandingOut | None:
         return None
     logos = urls(db, tenant.id)
     c = branding.colours(tenant)
-    if c.color_light is None and c.color_sidebar is None and not any(logos.values()):
+    theme = tenant.theme if tenant.theme in THEME_KEYS else "keevah"
+    # "uploaded" with no stored font file shows as Fira Sans (task 4 reads the stored files here).
+    font = tenant.font if tenant.font in FONT_KEYS and tenant.font != "uploaded" else "fira_sans"
+    plain = (c.color_light is None and c.color_sidebar is None and not any(logos.values())
+             and theme == "keevah" and c.accent_light is None and font == "fira_sans")
+    if plain:
         return None
     return BrandingOut(color_light=c.color_light, color_dark=c.color_dark, color_sidebar=c.color_sidebar,
-                       logo_light_url=logos["light"], logo_dark_url=logos["dark"])
+                       logo_light_url=logos["light"], logo_dark_url=logos["dark"], theme=theme,
+                       accent_light=c.accent_light, accent_dark=c.accent_dark, font=font, font_faces=[])
