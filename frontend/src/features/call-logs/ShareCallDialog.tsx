@@ -16,9 +16,10 @@ import {
 import { Field, FieldDescription, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { errorMessage } from "@/lib/errors";
+import { ApiError, errorMessage } from "@/lib/errors";
 import {
   SHARE_MAX,
+  STAFF_EMAIL_CHANGED,
   shareCall,
   shareRecipientsQuery,
   shareStaffRecipientsQuery,
@@ -35,6 +36,9 @@ const PARTS: { key: SharePart; label: string; hint: string }[] = [
 ];
 
 const sentLine = (sent: string[]) => (sent.length === 1 ? `Sent to ${sent[0]}` : `Sent to ${sent.length} people`);
+
+const PERSONAL_ADDRESSES =
+  "Staff with a personal address (Gmail, Outlook…) aren't listed. Invite them as a member to send them calls.";
 
 /** Picker ids: one list holds both kinds of people. */
 const memberPick = (p: ShareRecipient) => `member:${p.user_id}`;
@@ -87,7 +91,8 @@ function ShareCallForm({ callId, onSent }: { callId: number; onSent: (line: stri
   const [problem, setProblem] = useState<string | null>(null);
 
   const people = useMemo(() => recipients.data ?? [], [recipients.data]);
-  const staff = useMemo(() => staffRecipients.data ?? [], [staffRecipients.data]);
+  const staff = useMemo(() => staffRecipients.data?.people ?? [], [staffRecipients.data]);
+  const hiddenPublic = staffRecipients.data?.hidden_public ?? 0;
   const groups = useMemo(
     () => [
       { label: "Members", people: people.map((p) => ({ id: memberPick(p), name: p.name, email: p.email })) },
@@ -107,7 +112,8 @@ function ShareCallForm({ callId, onSent }: { callId: number; onSent: (line: stri
     mutationFn: () =>
       shareCall(callId, {
         user_ids: chosen.map((p) => p.user_id),
-        staff_keys: chosenStaff.map((p) => p.key),
+        // The address shown is a check only: the server sends to its own staff list's address, or says it changed.
+        staff: chosenStaff.map((p) => ({ key: p.key, email: p.email })),
         ...parts,
         transcript,
       }),
@@ -120,7 +126,11 @@ function ShareCallForm({ callId, onSent }: { callId: number; onSent: (line: stri
       else toast.success(line);
       onSent(line);
     },
-    onError: (error) => setProblem(errorMessage(error)),
+    onError: (error) => {
+      setProblem(errorMessage(error));
+      // Show the address as it is now, so the next Send uses it.
+      if (error instanceof ApiError && error.code === STAFF_EMAIL_CHANGED) void staffRecipients.refetch();
+    },
   });
 
   return (
@@ -156,7 +166,13 @@ function ShareCallForm({ callId, onSent }: { callId: number; onSent: (line: stri
         ) : people.length === 0 ? ( // no members, so no domain a staff address could be at either
           <p className="text-sm text-muted-foreground">This organisation has no members who can sign in yet.</p>
         ) : (
-          <MemberPicker groups={groups} picked={picked} onChange={setPicked} labelId={`${id}-send-to`} />
+          <MemberPicker
+            groups={groups}
+            picked={picked}
+            onChange={setPicked}
+            labelId={`${id}-send-to`}
+            note={hiddenPublic > 0 ? PERSONAL_ADDRESSES : undefined}
+          />
         )}
         {!loading && staffRecipients.isError && (
           <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
