@@ -131,6 +131,7 @@ export function effectiveCaps(
   access: { can_read_transcripts: boolean; can_export: boolean; departments: string[] | null; extra_caps?: readonly Capability[] },
 ): Set<Capability> {
   const out = new Set(caps);
+  if (out.has("settings.departments")) out.add("settings.staff"); // editing departments always brings the staff list
   if (fullAccess) return out;
   for (const cap of withImpliedView(access.extra_caps ?? [])) if (EXTRA_CAPS.has(cap)) out.add(cap);
   if (!access.can_read_transcripts) out.delete("calls.transcripts");

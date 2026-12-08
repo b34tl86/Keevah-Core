@@ -22,6 +22,7 @@ from backend.models import Tenant, User
 from backend.permissions import TENANT_FIELD_CAPS, Cap
 from backend.schemas.member import MemberInvite
 from backend.schemas.tenant import (
+    StaffEntry,
 
     AiNoticeOut,
     AiNoticePreview,
@@ -190,11 +191,27 @@ def _check_fields(scope: OrgScope, tenant: Tenant, changes: dict) -> None:
 
 def tenant_out(db: Session, tenant: Tenant, owned: set[int] | None = None, pins: bool = True) -> TenantOut:
     """The organisation as the API shows it, with needs_owner: no active Owner. `owned`: the organisations that
-    have one, when the caller already looked them up. pins: show who has a dial-out PIN (settings.departments)."""
+    have one, when the caller already looked them up. pins: show who has a dial-out PIN."""
     has_owner = tenant.id in owned if owned is not None else memberships.active_owner_count(db, tenant.id) > 0
     return TenantOut.model_validate(tenant).model_copy(
         update={"needs_owner": not has_owner, "has_sip_password": bool(tenant.sip_password_enc),
                 "staff_with_pin": staff_pins.names_with_pin(db, tenant.id) if pins else []})
+
+
+def tenant_view(db: Session, scope: OrgScope) -> TenantOut:
+    """The organisation for this caller. Someone with settings.view sees all of it. Someone with only settings.staff
+    sees the staff list and the department names it needs, and nothing else: an allowlist, so a field added to
+    TenantOut later stays hidden from them until it is added here. Every other field is blank or its default (the
+    dashboard only sends back the fields a person may change, so blanks are never written)."""
+    tenant = scope.tenant
+    pins = scope.can(Cap.DIAL_OUT_MANAGE) or scope.can(Cap.SETTINGS_DEPARTMENTS)
+    if scope.can(Cap.SETTINGS_VIEW):
+        return tenant_out(db, tenant, pins=pins)
+    return TenantOut(
+        id=tenant.id, name=tenant.name, is_active=tenant.is_active, created_at=tenant.created_at,
+        subdomain="", pbx_host="", pbx_port=0, ami_username="", ai_persona_prompt="", ai_fallback_extension="",
+        department_extensions=dict(tenant.department_extensions or {}),
+        staff_directory=[StaffEntry(**person) for person in tenant.staff_directory or []])
 
 
 @router.get("", response_model=list[TenantOut])
@@ -238,8 +255,11 @@ def create_tenant(
 
 
 @router.get("/{tenant_id}", response_model=TenantOut)
-def get_tenant(db: Session = Depends(get_db), scope: OrgScope = Depends(org_scope(any_of=(Cap.SETTINGS_VIEW, Cap.SETTINGS_STAFF)))):
-    return tenant_out(db, scope.tenant, pins=scope.can(Cap.SETTINGS_DEPARTMENTS))
+def get_tenant(
+    db: Session = Depends(get_db),
+    scope: OrgScope = Depends(org_scope(any_of=(Cap.SETTINGS_VIEW, Cap.SETTINGS_STAFF))),
+):
+    return tenant_view(db, scope)
 
 
 NULLABLE_FIELDS = {"notification_email", "receptionist_name", "opening_hours", "retention_days", "ai_notice_template",
@@ -292,6 +312,8 @@ def update_tenant(
     _check_fields(scope, tenant, changes)
     changed_now = changed_fields(tenant, changes)
     changes = {f: v for f, v in changes.items() if f in changed_now}  # the rest is already saved as sent
+    # A staff list on its own touches no call, notice or phone wiring: no recordings, no Asterisk rewrite.
+    side_effects = bool(set(changes) - {"staff_directory"})
     if clash := _wiring_clash(db, tenant.id, changes):
         raise HTTPException(status.HTTP_409_CONFLICT, clash)
     if changes.get("department_options") is not None:
@@ -424,10 +446,11 @@ def update_tenant(
         raise HTTPException(status.HTTP_409_CONFLICT,
                             _wiring_clash(db, tenant.id, changes) or "Subdomain already in use") from None
     db.refresh(tenant)
-    _record_notice(db, tenant, background)
-    _record_waiting_messages(db, tenant, background)
-    asterisk_config.sync(db)  # its trunk and route follow the PBX address, wiring, fallback and on/off
-    return tenant_out(db, tenant, pins=scope.can(Cap.SETTINGS_DEPARTMENTS))
+    if side_effects:
+        _record_notice(db, tenant, background)
+        _record_waiting_messages(db, tenant, background)
+        asterisk_config.sync(db)  # its trunk and route follow the PBX address, wiring, fallback and on/off
+    return tenant_view(db, scope)
 
 
 @router.get("/{tenant_id}/ai-notice", response_model=AiNoticeOut)

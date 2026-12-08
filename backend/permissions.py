@@ -153,10 +153,13 @@ PERSON_GRANTABLE: tuple[Cap, ...] = (Cap.CONTACTS_VIEW, Cap.CONTACTS_EDIT, Cap.C
 
 
 def with_implied(caps: Iterable[Cap]) -> frozenset[Cap]:
-    """`caps` plus what they need to be any use: adding or deleting contacts always comes with seeing them."""
+    """`caps` plus what they need to be any use: adding or deleting contacts always comes with seeing them, and anyone
+    who edits departments can always open the staff list (the staff directory is part of that page's work)."""
     caps = frozenset(caps)
     if caps & {Cap.CONTACTS_EDIT, Cap.CONTACTS_DELETE}:
         caps |= {Cap.CONTACTS_VIEW}
+    if Cap.SETTINGS_DEPARTMENTS in caps:
+        caps |= {Cap.SETTINGS_STAFF}
     return caps
 
 
@@ -281,7 +284,7 @@ def effective_caps(role: RoleSpec, access: Access) -> frozenset[Cap]:
     the extras: none of PERSON_GRANTABLE is one they narrow. Only PERSON_GRANTABLE ever joins, whatever is stored."""
     if role.full_access:
         return role.caps
-    caps = role.caps | (access.extra_caps & frozenset(PERSON_GRANTABLE))
+    caps = with_implied(role.caps | (access.extra_caps & frozenset(PERSON_GRANTABLE)))
     if not access.can_read_transcripts:
         caps = caps - {Cap.CALLS_TRANSCRIPTS}
     if not access.can_export:

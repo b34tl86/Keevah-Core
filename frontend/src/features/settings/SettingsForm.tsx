@@ -1,10 +1,11 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useEffect, useMemo, useRef, useState, type Ref } from "react";
-import { useForm, type FieldErrors } from "react-hook-form";
+import { useForm, type FieldErrors, type Resolver, type ResolverResult } from "react-hook-form";
 import { Link } from "react-router";
 import { toast } from "sonner";
 import { ME_KEY, useUser } from "@/auth/auth";
+import { can } from "@/lib/capabilities";
 import { PageHeader } from "@/components/common/PageHeader";
 import { PAGE_COLUMN } from "@/components/common/layout";
 import { FormError } from "@/components/common/states";
@@ -54,13 +55,26 @@ import {
 
 const SAVED_MESSAGE = "Settings saved. New calls use them immediately.";
 
+/** The schema, but only what is wrong on the staff list counts: the other cards are blank for this person. */
+function staffOnlyResolver(schema: Parameters<typeof zodResolver>[0]): Resolver<SettingsValues> {
+  const full = zodResolver(schema) as unknown as Resolver<SettingsValues>;
+  return async (values, context, options) => {
+    const result = await full(values, context, options);
+    const staff = result.errors?.staff;
+    return (staff ? { values: {}, errors: { staff } } : { values, errors: {} }) as ResolverResult<SettingsValues>;
+  };
+}
+
 export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage }) {
   const me = useUser();
   const isSuper = me.is_super_admin;
   const queryClient = useQueryClient();
   const schema = useMemo(() => makeSchema(isSuper), [isSuper]);
+  // Only the staff list (settings.staff, no settings.view): the rest of the organisation comes back blank, so only
+  // the staff list is checked here. The API checks the rest.
+  const staffOnly = !isSuper && !can(me, "settings.view");
   const form = useForm<SettingsValues>({
-    resolver: zodResolver(schema),
+    resolver: staffOnly ? staffOnlyResolver(schema) : zodResolver(schema),
     defaultValues: valuesFrom(tenant),
     mode: "onTouched",
   });
