@@ -29,7 +29,8 @@ MAX_BODY = MAX_BYTES + 64 * 1024  # the whole request, checked by BodyLimit befo
 MEDIA = {"csv": "text/csv; charset=utf-8",
          "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
 
-DEPARTMENTS = org_scope(Cap.SETTINGS_DEPARTMENTS)  # the staff directory is gated by the same right
+DEPARTMENTS = org_scope(Cap.SETTINGS_DEPARTMENTS)
+STAFF = org_scope(any_of=(Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_STAFF))  # the staff list: either right, never PINs
 # The current list and the preview show members and roles, so view is needed too. Updating an existing member also
 # needs members.change_role, per row.
 INVITE = org_scope(Cap.MEMBERS_INVITE, Cap.MEMBERS_VIEW)
@@ -93,7 +94,7 @@ def departments_current(format: Literal["csv", "xlsx"] = "csv", scope: OrgScope 
 
 @router.post("/{tenant_id}/imports/staff/preview")
 @limiter.limit(UPLOAD_LIMIT, key_func=_per_person)
-async def preview_staff(request: Request, file: UploadFile, scope: OrgScope = Depends(DEPARTMENTS)):
+async def preview_staff(request: Request, file: UploadFile, scope: OrgScope = Depends(STAFF)):
     _, rows = await _table(file, staff_import.COLUMNS, {"Name", "Extension"})
     return await asyncio.to_thread(staff_import.preview, scope.tenant, rows)
 
@@ -102,19 +103,19 @@ async def preview_staff(request: Request, file: UploadFile, scope: OrgScope = De
 @limiter.limit(UPLOAD_LIMIT, key_func=_per_person)
 async def apply_staff(
     request: Request, file: UploadFile, mode: Annotated[Literal["add", "add_update"], Form()],
-    db: Session = Depends(get_db), scope: OrgScope = Depends(DEPARTMENTS),
+    db: Session = Depends(get_db), scope: OrgScope = Depends(STAFF),
 ):
     name, rows = await _table(file, staff_import.COLUMNS, {"Name", "Extension"})
     return await asyncio.to_thread(staff_import.apply, db, scope, rows, mode, name, request)
 
 
 @router.get("/{tenant_id}/imports/staff/template")
-def staff_template(format: Literal["csv", "xlsx"] = "csv", scope: OrgScope = Depends(DEPARTMENTS)):
+def staff_template(format: Literal["csv", "xlsx"] = "csv", scope: OrgScope = Depends(STAFF)):
     return _download(staff_import.COLUMNS, [], format, "staff")
 
 
 @router.get("/{tenant_id}/imports/staff/current")
-def staff_current(format: Literal["csv", "xlsx"] = "csv", scope: OrgScope = Depends(DEPARTMENTS)):
+def staff_current(format: Literal["csv", "xlsx"] = "csv", scope: OrgScope = Depends(STAFF)):
     return _download(staff_import.COLUMNS, staff_import.current_rows(scope.tenant), format, "staff")
 
 
