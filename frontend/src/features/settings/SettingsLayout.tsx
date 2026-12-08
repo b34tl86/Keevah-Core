@@ -2,17 +2,19 @@
 // (Receptionist), where they go (Routing), what's sent and kept (Alerts and records), who and what connects (Access), the
 // platform's (super admins) and your own account.
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from "react-router";
 import { cn } from "cn";
 import { useUser } from "@/auth/auth";
+import { useDocumentTitle } from "@/components/common/PageHeader";
 import { NativeSelect } from "@/components/ui/native-select";
 import { boardQuery } from "@/features/board/api";
 import { IdentityPlate } from "@/features/board/parts";
 import { SettingsSearchBox } from "@/features/settings-search/SettingsSearch";
 import { setupQuery } from "@/features/setup/api";
 import { tenantsQuery } from "@/features/tenants/api";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { useScrollToHash } from "@/hooks/use-scroll-to-hash";
 import { parseTenantId } from "@/lib/params";
 import { can, type Capability } from "@/lib/capabilities";
@@ -99,7 +101,7 @@ const ORGANISATION_GROUPS: Array<{ label: string; items: Item[] }> = [
 /** The pages that are about one organisation, so switching organisation keeps you on them. */
 const SCOPED_PATHS = ORGANISATION_GROUPS.flatMap((g) => g.items.map((i) => i.path));
 
-function useGroups(me: Me): Array<{ label: string; items: Item[] }> {
+function groupsFor(me: Me): Array<{ label: string; items: Item[] }> {
   const isSuper = me.is_super_admin;
   const groups = [
     ...ORGANISATION_GROUPS,
@@ -129,6 +131,15 @@ function useGroups(me: Me): Array<{ label: string; items: Item[] }> {
     .filter((g) => g.items.length > 0 || g.label === "Organisation");
 }
 
+/** Every settings page this person can open (not their own account), in menu order. */
+// eslint-disable-next-line react-refresh/only-export-components -- a plain helper the tests and phone list share
+export function settingsPages(me: Me): Array<{ path: string; label: string }> {
+  return groupsFor(me)
+    .flatMap((g) => g.items)
+    .filter((item) => item.path !== "/account")
+    .map(({ path, label }) => ({ path, label }));
+}
+
 export function SettingsLayout() {
   const user = useUser();
   const isSuper = user.is_super_admin;
@@ -136,7 +147,8 @@ export function SettingsLayout() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const tenantId = isSuper ? parseTenantId(params.get("tenant_id")) : (user.active?.tenant_id ?? null);
-  const groups = useGroups(user);
+  const groups = groupsFor(user);
+  const isMobile = useIsMobile();
   const navId = useId();
   // One group open at a time, so the menu fits the screen: the one you opened on this page, otherwise the current
   // page's group. Going to another page opens that page's group.
@@ -147,6 +159,26 @@ export function SettingsLayout() {
   // A link to a section or a field ("#pbx" from the setup checklist, "#call-ring_seconds" from the search) opens there,
   // on whichever settings page it is.
   useScrollToHash();
+
+  // Phones: no menu here (the list at /settings is it); each page has a way back to the list.
+  if (isMobile) {
+    return (
+      <div>
+        {pathname !== "/settings" && (
+          <Link
+            to={isSuper && tenantId ? `/settings?tenant_id=${tenantId}` : "/settings"}
+            className="mb-3 -ms-2 inline-flex min-h-11 items-center gap-1 px-2 text-sm font-medium text-muted-foreground no-underline hover:text-foreground"
+          >
+            <ChevronLeftIcon className="size-4 rtl:rotate-180" aria-hidden="true" />
+            Settings
+          </Link>
+        )}
+        <div className="min-w-0">
+          <Outlet />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="lg:grid lg:grid-cols-[13.5rem_minmax(0,1fr)] lg:gap-10">
@@ -353,8 +385,11 @@ function OrganisationPicker({ tenantId, className }: { tenantId: number | null; 
 /** /settings: straight to the right page: the first one the person can use. Old ?tenant_id= links keep working. */
 export function SettingsHome() {
   const user = useUser();
+  const isMobile = useIsMobile();
   const [params] = useSearchParams();
   const tenantId = params.get("tenant_id");
+  // Phones: the list of pages is the home, unless there's only one page to go to.
+  if (isMobile && settingsPages(user).length > 1) return <SettingsPhoneList />;
   if (tenantId) return <Navigate to={`${FIRST_ORGANISATION_PAGE}?tenant_id=${tenantId}`} replace />;
   if (user.is_super_admin) return <Navigate to="/settings/organisations" replace />;
   // Setup is a checklist, not a page of settings, and Branding is a finishing touch: start at the first other page of
@@ -362,4 +397,43 @@ export function SettingsHome() {
   const pages = ORGANISATION_GROUPS.flatMap((g) => g.items).filter((item) => item.path !== "/settings/setup" && itemVisible(item, user));
   const first = pages.find((item) => item.path !== "/settings/branding") ?? pages[0];
   return <Navigate to={first?.path ?? "/account"} replace />;
+}
+
+/** Phones: /settings is the list of pages, grouped as the menu is, with the search at the top. Names only. */
+export function SettingsPhoneList() {
+  useDocumentTitle("Settings");
+  const user = useUser();
+  const isSuper = user.is_super_admin;
+  const [params] = useSearchParams();
+  const tenantId = isSuper ? parseTenantId(params.get("tenant_id")) : (user.active?.tenant_id ?? null);
+  const href = (item: Item) => (item.scoped && isSuper && tenantId ? `${item.path}?tenant_id=${tenantId}` : item.path);
+  const groups = groupsFor(user)
+    .map((g) => ({ ...g, items: g.items.filter((i) => i.path !== "/account") }))
+    .filter((g) => g.items.length > 0);
+  return (
+    <div className="space-y-5">
+      <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
+      <SettingsSearchBox />
+      {isSuper && <OrganisationPicker tenantId={tenantId} />}
+      <div className="divide-y rounded-md border bg-card">
+        {groups.map((group, index) => (
+          <section key={group.label} aria-labelledby={`settings-list-${index}`} className="py-2">
+            <h2 id={`settings-list-${index}`} className="px-4 py-2 text-xs font-semibold tracking-[0.08em] uppercase">
+              {group.label}
+            </h2>
+            <ul>
+              {group.items.map((item) => (
+                <li key={item.path}>
+                  <Link to={href(item)} className="flex h-[52px] items-center gap-3 px-4 text-sm text-muted-foreground no-underline active:bg-muted">
+                    <span className="flex-1">{item.label}</span>
+                    <ChevronRightIcon className="size-4 rtl:rotate-180" aria-hidden="true" />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
+    </div>
+  );
 }

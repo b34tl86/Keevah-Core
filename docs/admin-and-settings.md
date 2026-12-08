@@ -144,7 +144,11 @@ the whole organisation, so a problem on another page stops it, and the message l
 `/settings/reception#…` open the page that has that setting.
 - **You:** My account.
 
-**Search settings** sits at the top of the Settings menu (above the page menu on phones), and **Ctrl+K** (**⌘K** on a
+On phones, Settings is a list of pages, grouped as the menu is, with Search settings at the top (and, for a super
+admin, the organisation picker); each page has a back link, "Settings", to the list, keeping the organisation a super
+admin picked. Someone with a single page goes straight to it.
+
+**Search settings** sits at the top of the Settings menu, and **Ctrl+K** (**⌘K** on a
 Mac) opens it from any page. It finds any setting, section or page by its name or by other words for it
 ("timezone", "business hours", "smtp password"), best matches first, at most 12. Picking one opens that page,
 keeping the organisation a super admin has picked, and focuses the field with a two-second highlight (none with
