@@ -27,12 +27,15 @@ export function MemberPicker({
   picked,
   onChange,
   labelId,
+  note,
 }: {
   groups: PickerGroup[];
   picked: string[];
   onChange: (picked: string[]) => void;
   /** The "Send to" label, so the button is named by it. */
   labelId: string;
+  /** One line under the list, such as who was left out and why. */
+  note?: string;
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
@@ -139,6 +142,7 @@ export function MemberPicker({
               </div>
             ))}
           </div>
+          {note && <p className="border-t px-3 py-2 text-xs text-muted-foreground">{note}</p>}
           {chosen.length > 0 && (
             <div className="flex items-center justify-between gap-2 border-t p-2 text-sm">
               <span className="text-muted-foreground">{chosen.length} chosen</span>

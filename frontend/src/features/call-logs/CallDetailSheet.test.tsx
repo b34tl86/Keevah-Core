@@ -511,12 +511,12 @@ describe("CallDetailRoute", () => {
     { key: "cy ray", name: "Cy Ray", email: "cy@acme.example.com" },
   ];
   /** Who a call can be emailed to: the organisation's members and, by default, nobody from its staff directory. */
-  const shareRecipientHandlers = (members: ShareRecipient[] = MEMBERS, staff: ShareStaffRecipient[] = []) => [
+  const shareRecipientHandlers = (members: ShareRecipient[] = MEMBERS, staff: ShareStaffRecipient[] = [], hidden_public = 0) => [
     http.get("/api/call-logs/:id/recipients", () => HttpResponse.json(members)),
-    http.get("/api/call-logs/:id/staff-recipients", () => HttpResponse.json(staff)),
+    http.get("/api/call-logs/:id/staff-recipients", () => HttpResponse.json({ people: staff, hidden_public })),
   ];
-  const mockShareRecipients = (members?: ShareRecipient[], staff?: ShareStaffRecipient[]) =>
-    server.use(...shareRecipientHandlers(members, staff));
+  const mockShareRecipients = (members?: ShareRecipient[], staff?: ShareStaffRecipient[], hidden_public?: number) =>
+    server.use(...shareRecipientHandlers(members, staff, hidden_public));
   const openShareDialog = async (user: ReturnType<typeof userEvent.setup>) => {
     const sheet = await screen.findByRole("dialog", { name: "Alice Wong" });
     await user.click(within(sheet).getByRole("button", { name: "Email to a member" }));
@@ -547,7 +547,7 @@ describe("CallDetailRoute", () => {
     await waitFor(() =>
       expect(document.querySelector("[data-sonner-toast]")).toHaveTextContent("Sent to ann@acme.example.com"),
     );
-    expect(bodies).toEqual([{ user_ids: [1], staff_keys: [], details: false, summary: true, transcript: true }]);
+    expect(bodies).toEqual([{ user_ids: [1], staff: [], details: false, summary: true, transcript: true }]);
     expect(screen.queryByRole("dialog", { name: "Email this call to a member" })).not.toBeInTheDocument();
     expect(within(sheet).getAllByRole("status").map((s) => s.textContent)).toContain("Sent to ann@acme.example.com");
   });
@@ -651,7 +651,7 @@ describe("CallDetailRoute", () => {
     expect(screen.getByText("No one matches.")).toBeInTheDocument();
   });
 
-  it("emails staff-directory people by key, never with the transcript", async () => {
+  it("emails staff-directory people by key with the address shown, never with the transcript", async () => {
     mockCallLogList();
     mockCallLogDetail();
     const bodies: unknown[] = [];
@@ -681,7 +681,9 @@ describe("CallDetailRoute", () => {
 
     await user.click(within(dialog).getByRole("button", { name: "Send email" }));
     await waitFor(() => expect(document.querySelector("[data-sonner-toast]")).toHaveTextContent("Sent to 2 people"));
-    expect(bodies).toEqual([{ user_ids: [1], staff_keys: ["bob lee"], details: true, summary: true, transcript: false }]);
+    expect(bodies).toEqual([
+      { user_ids: [1], staff: [{ key: "bob lee", email: "bob@acme.example.com" }], details: true, summary: true, transcript: false },
+    ]);
   });
 
   it("names every staff-directory person who rules out the transcript, and lets it back once they're removed", async () => {
@@ -712,7 +714,7 @@ describe("CallDetailRoute", () => {
     server.use(
       http.get("/api/call-logs/:id/recipients", () => HttpResponse.json(MEMBERS)),
       http.get("/api/call-logs/:id/staff-recipients", () =>
-        fail ? HttpResponse.json({ detail: "Server error" }, { status: 500 }) : HttpResponse.json(STAFF),
+        fail ? HttpResponse.json({ detail: "Server error" }, { status: 500 }) : HttpResponse.json({ people: STAFF, hidden_public: 0 }),
       ),
     );
     const { user } = renderCallLogs("/call-logs/101");
@@ -749,6 +751,68 @@ describe("CallDetailRoute", () => {
     await user.click(within(dialog).getByRole("button", { name: "Send email" }));
     expect(within(dialog).getByRole("alert")).toHaveTextContent("Choose up to 10 people.");
     expect(bodies).toEqual([]);
+  });
+
+  const PERSONAL = "Staff with a personal address (Gmail, Outlook…) aren't listed. Invite them as a member to send them calls.";
+
+  it("says when staff with a personal address were left out", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    mockShareRecipients(MEMBERS, STAFF, 2);
+    const { user } = renderCallLogs("/call-logs/101");
+    const dialog = await openShareDialog(user);
+    await user.click(await within(dialog).findByRole("combobox", { name: /Send to/ }));
+    expect(await screen.findByText(PERSONAL)).toBeInTheDocument();
+  });
+
+  it("doesn't mention personal addresses when none were left out", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    mockShareRecipients(MEMBERS, STAFF, 0);
+    const { user } = renderCallLogs("/call-logs/101");
+    const dialog = await openShareDialog(user);
+    await user.click(await within(dialog).findByRole("combobox", { name: /Send to/ }));
+    await screen.findByRole("list", { name: "Staff directory" });
+    expect(screen.queryByText(PERSONAL)).not.toBeInTheDocument();
+  });
+
+  it("when a staff address changed since the dialog opened, says so, shows the new one, and sends that", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    let staff = STAFF;
+    const bodies: unknown[] = [];
+    server.use(
+      http.get("/api/call-logs/:id/recipients", () => HttpResponse.json(MEMBERS)),
+      http.get("/api/call-logs/:id/staff-recipients", () => HttpResponse.json({ people: staff, hidden_public: 0 })),
+      http.post("/api/call-logs/:id/share", async ({ request }) => {
+        const body = (await request.json()) as { staff: { key: string; email: string }[] };
+        bodies.push(body);
+        const now = staff.find((p) => p.key === body.staff[0]!.key)!;
+        return body.staff[0]!.email === now.email
+          ? HttpResponse.json({ sent: [now.email], failed: [] })
+          : HttpResponse.json(
+              { detail: { code: "staff_email_changed", message: "Bob Lee's email address changed: check and send again." } },
+              { status: 409 },
+            );
+      }),
+    );
+    const { user } = renderCallLogs("/call-logs/101");
+    const dialog = await openShareDialog(user);
+    await user.click(await within(dialog).findByRole("combobox", { name: /Send to/ }));
+    await user.click(await screen.findByRole("checkbox", { name: /Bob Lee/ }));
+    await user.keyboard("{Escape}");
+    // Someone edits the staff directory while the dialog is open.
+    staff = [{ key: "bob lee", name: "Bob Lee", email: "robert@acme.example.com" }, STAFF[1]!];
+    await user.click(within(dialog).getByRole("button", { name: "Send email" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Bob Lee's email address changed: check and send again.");
+    const tags = within(dialog).getByRole("list", { name: "Chosen members" });
+    await waitFor(() => expect(within(tags).getByText("Bob Lee").closest("li")).toHaveAttribute("title", "robert@acme.example.com"));
+    await user.click(within(dialog).getByRole("button", { name: "Send email" }));
+    await waitFor(() => expect(document.querySelector("[data-sonner-toast]")).toHaveTextContent("Sent to robert@acme.example.com"));
+    expect(bodies).toEqual([
+      expect.objectContaining({ staff: [{ key: "bob lee", email: "bob@acme.example.com" }] }),
+      expect.objectContaining({ staff: [{ key: "bob lee", email: "robert@acme.example.com" }] }),
+    ]);
   });
 
   it("viewers can't email a call to anyone", async () => {
