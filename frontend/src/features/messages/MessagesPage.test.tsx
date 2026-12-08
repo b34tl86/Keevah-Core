@@ -2,6 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { server } from "@/test/msw";
 import { makeMe, renderPage } from "@/test/render";
+import { resetWidth, setWidth } from "@/test/width";
 import type { Message } from "@/features/dashboard/api";
 import { MessagesPage } from "./MessagesPage";
 import { badgeText } from "./use-messages-total";
@@ -160,5 +161,20 @@ describe("MessagesPage on a phone", () => {
     await user.click(screen.getByRole("button", { name: "Actions for Caller 1" }));
     expect(await screen.findByRole("menuitem", { name: "Call back" })).toHaveAttribute("href", "tel:+971501234567");
     expect(screen.getByRole("menuitem", { name: "Mark returned" })).toBeInTheDocument();
+  });
+});
+
+describe("Mark as returned tap target", () => {
+  afterEach(resetWidth);
+
+  it.each([
+    [375, true],
+    [1024, false],
+  ])("at %i px, min-h-11 is %s", async (width, expected) => {
+    setWidth(width);
+    serve(make(2));
+    renderPage(<MessagesPage />, { me: makeMe("admin") });
+    const buttons = await screen.findAllByRole("button", { name: "Mark as returned" });
+    expect(buttons[0]!.classList.contains("min-h-11")).toBe(expected);
   });
 });

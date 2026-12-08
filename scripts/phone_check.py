@@ -7,9 +7,9 @@ appointment with a long type), serves the built dashboard, signs in as a member 
 document.documentElement.scrollWidth is over 360 is TOO WIDE, and the script exits 1.
 
 Usage:  python -m scripts.phone_check [--base URL] [--out DIR]
-  --base  check a server that is already running (you sign in as the two personas with --member and --operator
-          credentials via PHONE_CHECK_MEMBER / PHONE_CHECK_OPERATOR as "email:password"); with none, a server is
-          started on port 8765 over the seeded database.
+  --base  check a server that is already running. Set PHONE_CHECK_MEMBER and PHONE_CHECK_OPERATOR to "email:password"
+          (a persona with none set is skipped) and PHONE_CHECK_MESSAGE_ID to the id of a message to open as a call.
+          With no --base, a server is started on port 8765 over the seeded database.
   --out   where screenshots go (default logs/phone-check; logs/ is gitignored).
 
 To run it (this PC has no local Python, so it runs in the keevah-py container):
@@ -44,10 +44,9 @@ JS_OFFENDERS = """() => Array.from(document.querySelectorAll('body *'))
   .slice(0, 5)
   .map(e => `<${e.tagName.toLowerCase()}> class="${String(e.getAttribute('class') || '').slice(0, 80)}" ${(e.textContent || '').trim().slice(0, 40)}`)"""
 
-JS_SMALL = """() => Array.from(document.querySelectorAll('main a, main button, main [role=button], nav a, nav button'))
-  .filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.height < 43.5; })
-  .slice(0, 5)
-  .map(e => `<${e.tagName.toLowerCase()}> ${Math.round(e.getBoundingClientRect().height)}px ${(e.textContent || e.getAttribute('aria-label') || '').trim().slice(0, 30)}`)"""
+JS_SMALL = """() => { const all = Array.from(document.querySelectorAll('main a, main button, main [role=button], nav a, nav button'))
+  .filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.height < 43.5; });
+  return { n: all.length, items: all.slice(0, 10).map(e => `<${e.tagName.toLowerCase()}> ${Math.round(e.getBoundingClientRect().height)}px ${(e.textContent || e.getAttribute('aria-label') || '').trim().slice(0, 30)}`) }; }"""
 
 
 def seed() -> int:
@@ -106,12 +105,18 @@ def seed() -> int:
 
 
 def start_server():
+    base = f"http://127.0.0.1:{PORT}"
+    try:
+        urllib.request.urlopen(base + "/login", timeout=1)
+    except Exception:
+        pass
+    else:
+        raise SystemExit(f"Port {PORT} already answers; stop that server first, so a stale one is not checked.")
     log = open("/tmp/phone-check-server.log", "w")
     proc = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "backend.main:app", "--port", str(PORT), "--log-level", "warning"],
         env=os.environ.copy(), stdout=log, stderr=subprocess.STDOUT,
     )
-    base = f"http://127.0.0.1:{PORT}"
     for _ in range(60):
         try:
             urllib.request.urlopen(base + "/login", timeout=1)
@@ -135,6 +140,9 @@ def settle(page):
 
 def slug(route: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", route.lower()).strip("-") or "home"
+
+
+RESIGNED = []
 
 
 def sign_in(page, base, persona, email, password, out_dir):
@@ -177,6 +185,8 @@ def check_persona(playwright, base, persona, email, password, routes, out_dir):
             page.goto(base + route)
             settle(page)
             if "/login" in page.url:  # the session ended part-way (its refresh was refused): sign in again
+                print(f"re-signed in at {route}")
+                RESIGNED.append((persona, route))
                 sign_in(page, base, persona, email, password, out_dir)
                 page.goto(base + route)
                 settle(page)
@@ -186,7 +196,7 @@ def check_persona(playwright, base, persona, email, password, routes, out_dir):
             page.screenshot(path=str(shots / f"{slug(route)}.png"), full_page=True)
             rows.append((persona, route, width, offenders, small))
         except Exception as exc:  # a page that fails to load is a finding too
-            rows.append((persona, route, -1, [f"error: {exc}"], []))
+            rows.append((persona, route, -1, [f"error: {exc}"], {"n": 0, "items": []}))
     browser.close()
     return rows
 
@@ -223,21 +233,26 @@ def main() -> int:
 
     print(f"{'persona':<9} {'route':<42} {'width':>6}  result")
     for persona, route, width, _, _ in rows:
-        print(f"{persona:<9} {route:<42} {width:>6}  {'OK' if 0 < width <= WIDTH else 'TOO WIDE'}")
-    wide = [r for r in rows if not 0 < r[2] <= WIDTH]
+        result = "ERROR" if width < 0 else "OK" if width <= WIDTH else "TOO WIDE"
+        print(f"{persona:<9} {route:<42} {width:>6}  {result}")
+    wide = [r for r in rows if r[2] > WIDTH]
+    errors = [r for r in rows if r[2] < 0]
     for persona, route, width, offenders, _ in wide:
         print(f"\n{persona} {route} (scrollWidth {width}):")
         for line in offenders:
             print("   ", line)
-    small = [r for r in rows if r[4]]
+    for persona, route, _, offenders, _ in errors:
+        print(f"\n{persona} {route} ERROR: {offenders[0]}")
+    small = [r for r in rows if r[4]["n"]]
     if small:
         print("\nControls under 44 px high (for information):")
         for persona, route, _, _, items in small:
-            print(f"  {persona} {route}")
-            for line in items:
+            print(f"  {persona} {route} ({items['n']} controls, first {len(items['items'])})")
+            for line in items["items"]:
                 print("     ", line)
-    print(f"\n{len(rows)} routes, {len(wide)} too wide. Screenshots in {out_dir}/")
-    return 1 if wide else 0
+    print(f"\n{len(rows)} routes, {len(wide)} too wide, {len(errors)} errors, {len(RESIGNED)} re-sign-ins. "
+          f"Screenshots in {out_dir}/")
+    return 1 if wide or errors else 0
 
 
 if __name__ == "__main__":
