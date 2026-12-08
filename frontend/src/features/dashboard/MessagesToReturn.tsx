@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { useUser } from "@/auth/auth";
 import { ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { Skeleton } from "@/components/ui/skeleton";
 import { callLogKeys, markReturned } from "@/features/call-logs/api";
 import { useNow } from "@/hooks/use-now";
@@ -44,6 +45,7 @@ export function MessageRow({ message: m, zone, canMark, onMarked, leaving = fals
   bare?: boolean;
 }) {
   const id = useId();
+  const phoneButton = useIsMobile() ? "min-h-11" : undefined;
   const user = useUser();
   const now = useNow();
   const mark = useMutation({
@@ -93,6 +95,7 @@ export function MessageRow({ message: m, zone, canMark, onMarked, leaving = fals
               type="button"
               variant="outline"
               data-mark=""
+              className={phoneButton}
               aria-describedby={id}
               // Only the row being marked: the one that takes its place can take focus.
               disabled={mark.isPending}
