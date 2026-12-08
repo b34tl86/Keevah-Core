@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { withCaps } from "@/test/caps";
 import { server, testFile } from "@/test/msw";
 import { makeMe, makeTenant, renderRoutes } from "@/test/render";
+import { resetWidth, setWidth } from "@/test/width";
 import type { BoardRow } from "@/features/board/api";
 import type { AiNotice, DepartmentOptions, Me, PbxTestResult, SmtpTestResult, Tenant, TenantUpdate } from "@/types/api";
 import { SettingsHome, SettingsLayout } from "./SettingsLayout";
@@ -3296,5 +3297,44 @@ describe("SettingsPage: staff list for someone who sees nothing else of the orga
     await user.clear(name);
     await user.type(name, "John Smyth");
     expect(screen.queryByText(/Renaming may remove this person's dial-out PIN/)).not.toBeInTheDocument();
+  });
+});
+
+describe("on phones: keyboards and the save bar", () => {
+  beforeEach(() => setWidth(375));
+  afterEach(() => resetWidth());
+
+  it("asks for the number or email keyboard on the department fields", async () => {
+    mockTenantApi();
+    renderSettings({ page: "departments" });
+    expect(await screen.findByRole("textbox", { name: "Fallback extension" })).toHaveAttribute("inputmode", "numeric");
+    for (const box of screen.getAllByRole("textbox", { name: "Extension" })) expect(box).toHaveAttribute("inputmode", "numeric");
+    for (const box of screen.getAllByRole("textbox", { name: /^Notes email/ })) expect(box).toHaveAttribute("inputmode", "email");
+  });
+
+  it("asks for them on the staff fields too", async () => {
+    mockTenantApi({ tenant: makeTenant({ staff_directory: [{ name: "John Smith", extension: "1023", department: null, email: null }, { name: "Sam Lee", extension: "1024", department: null, email: null }] }) });
+    renderSettings({ page: "staff" });
+    await screen.findByRole("region", { name: "Staff directory" });
+    for (const box of screen.getAllByRole("textbox", { name: "Extension" })) expect(box).toHaveAttribute("inputmode", "numeric");
+    for (const box of screen.getAllByRole("textbox", { name: "Email" })) expect(box).toHaveAttribute("inputmode", "email");
+  });
+
+  it("makes the save bar's buttons 44 px tall, and only on phones", async () => {
+    mockTenantApi();
+    const { user } = renderSettings({ page: "departments" });
+    await user.type(await screen.findByRole("textbox", { name: "Fallback extension" }), "9");
+    expect(saveButton()).toHaveClass("min-h-11");
+    expect(screen.getByRole("button", { name: "Discard" })).toHaveClass("min-h-11");
+  });
+
+  it("leaves them alone from 768 px", async () => {
+    resetWidth();
+    setWidth(1024);
+    mockTenantApi();
+    const { user } = renderSettings({ page: "departments" });
+    await user.type(await screen.findByRole("textbox", { name: "Fallback extension" }), "9");
+    expect(saveButton()).not.toHaveClass("min-h-11");
+    expect(screen.getByRole("button", { name: "Discard" })).not.toHaveClass("min-h-11");
   });
 });

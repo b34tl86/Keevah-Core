@@ -6,6 +6,7 @@ import { server } from "@/test/msw";
 import type { BoardRow } from "@/features/board/api";
 import { withCaps } from "@/test/caps";
 import { makeCallLog, makeMe, renderRoutes } from "@/test/render";
+import { resetWidth, setWidth } from "@/test/width";
 import type { CallLog, Setup } from "@/types/api";
 import { dashboardKeys, type DashboardData, type Message, type StatusPanel, type Totals } from "./api";
 import { LiveCallsProvider } from "@/features/live/LiveCallsProvider";
@@ -1048,5 +1049,21 @@ describe("DashboardPage: on phones", () => {
     const list = await screen.findByRole("list", { name: "By organisation" });
     expect(within(list).getByRole("link", { name: /Wayne Trading/ })).toHaveAttribute("href", "/organisations/8");
     expect(screen.queryByRole("region", { name: "Messages to return" })).not.toBeInTheDocument();
+  });
+});
+
+describe("Hide for now tap target", () => {
+  afterEach(resetWidth);
+
+  it.each([
+    [375, true],
+    [1024, false],
+  ])("at %i px, min-h-11 is %s", async (width, expected) => {
+    setWidth(width);
+    withApi();
+    withSetup(setupHalfway);
+    renderRoutes(routes, { path: "/", me: makeMe("admin") });
+    const button = await screen.findByRole("button", { name: "Hide for now" });
+    expect(button.classList.contains("min-h-11")).toBe(expected);
   });
 });

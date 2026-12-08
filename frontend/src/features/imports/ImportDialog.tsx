@@ -210,7 +210,7 @@ function ImportBody({
             <p role="status" className="text-sm font-medium">
               {summary(result)}
             </p>
-            <ListToolbar controls={controls} searchLabel="Find a row" />
+            <ListToolbar controls={controls} searchLabel="Find a row" noun="rows" />
             <div className="max-h-80 overflow-auto rounded-lg border">
               <Table>
                 <TableHeader>

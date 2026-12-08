@@ -9,6 +9,7 @@ import { RoleBadge } from "@/components/common/badges";
 import { Section } from "@/components/common/Section";
 import { FormError } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
@@ -36,6 +37,7 @@ const formValues = (me: Me): ProfileInput => ({ full_name: me.full_name, phone: 
 
 export function ProfileSection() {
   const me = useUser();
+  const phoneButton = useIsMobile() ? "min-h-11" : undefined;
   // Fixed ids so the settings search can open a field.
   const ids = { name: "profile-name", phone: "profile-phone" };
   const queryClient = useQueryClient();
@@ -113,7 +115,7 @@ export function ProfileSection() {
           </div>
         </FieldGroup>
         <div>
-          <Button type="submit" disabled={!isDirty || mutation.isPending}>
+          <Button type="submit" className={phoneButton} disabled={!isDirty || mutation.isPending}>
             {mutation.isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
             {mutation.isPending ? "Saving…" : "Save"}
           </Button>

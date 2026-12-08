@@ -79,3 +79,10 @@ def test_missing_build_returns_a_clear_503(client, monkeypatch, tmp_path):
     assert resp.status_code == 503
     assert "npm run build" in resp.json()["detail"]
     assert client.get("/assets/index-abc123.js").status_code == 404
+
+
+def test_web_app_manifest_is_served_as_a_manifest(client):
+    resp = client.get("/manifest.webmanifest")
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith("application/manifest+json")
+    assert resp.headers["cache-control"] == "no-cache"
