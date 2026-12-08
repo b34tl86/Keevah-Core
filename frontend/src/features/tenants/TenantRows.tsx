@@ -13,7 +13,7 @@ export function TenantRows({ rows, activeId, onShow }: { rows: Tenant[]; activeI
           key={tenant.id}
           name={tenant.name}
           swipe={false}
-          actions={[{ label: "Show details", icon: InfoIcon, onSelect: () => onShow(tenant.id) }]}
+          actions={[{ label: "Show details", icon: InfoIcon, dialog: true, onSelect: () => onShow(tenant.id) }]}
         >
           <RowBody
             to={`/settings/receptionist?tenant_id=${tenant.id}`}

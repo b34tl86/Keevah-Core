@@ -178,3 +178,18 @@ describe("Mark as returned tap target", () => {
     expect(buttons[0]!.classList.contains("min-h-11")).toBe(expected);
   });
 });
+
+describe("Call button tap target", () => {
+  afterEach(resetWidth);
+
+  it.each([
+    [375, true],
+    [1024, false],
+  ])("at %i px, min-h-11 is %s", async (width, expected) => {
+    setWidth(width);
+    serve(make(1));
+    renderPage(<MessagesPage />, { me: makeMe("admin") });
+    const call = await screen.findByRole("link", { name: /^Call \+971/ });
+    expect(call.classList.contains("min-h-11")).toBe(expected);
+  });
+});

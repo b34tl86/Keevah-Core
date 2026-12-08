@@ -549,3 +549,18 @@ describe("MembersPage: on phones (#56)", () => {
     expect(await screen.findByRole("table", { name: "Members" })).toBeInTheDocument();
   });
 });
+
+describe("MembersPage: Invite someone tap target", () => {
+  afterEach(() => resetWidth());
+
+  it.each([
+    [375, true],
+    [1024, false],
+  ])("at %i px, min-h-11 is %s", async (width, expected) => {
+    setWidth(width);
+    mockApi();
+    render();
+    const button = await screen.findByRole("button", { name: "Invite someone" });
+    expect(button.classList.contains("min-h-11")).toBe(expected);
+  });
+});

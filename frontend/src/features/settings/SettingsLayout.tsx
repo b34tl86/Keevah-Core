@@ -164,7 +164,7 @@ export function SettingsLayout() {
   if (isMobile) {
     return (
       <div>
-        {pathname !== "/settings" && (
+        {pathname !== "/settings" && settingsPages(user).length > 1 && (
           <Link
             to={isSuper && tenantId ? `/settings?tenant_id=${tenantId}` : "/settings"}
             className="mb-3 -ms-2 inline-flex min-h-11 items-center gap-1 px-2 text-sm font-medium text-muted-foreground no-underline hover:text-foreground"
@@ -337,8 +337,8 @@ function OrganisationPicker({ tenantId, className }: { tenantId: number | null; 
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const list = tenants.data ?? [];
-  // Switching organisation keeps you on the page you're on when it is one organisation's.
-  const scopedPath = SCOPED_PATHS.includes(pathname) ? pathname : FIRST_ORGANISATION_PAGE;
+  // Switching organisation keeps you on the page you are on when it is one organisation's, or the phone list at /settings.
+  const scopedPath = pathname === "/settings" || SCOPED_PATHS.includes(pathname) ? pathname : FIRST_ORGANISATION_PAGE;
   // Once the plate names the organisation, the menu only offers the others, so the name isn't said twice.
   const options = chosen ? list.filter((t) => t.id !== chosen.id) : list;
   return (

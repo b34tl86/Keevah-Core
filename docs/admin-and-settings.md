@@ -158,7 +158,7 @@ department's name. The list ships with the dashboard (`frontend/src/features/set
 checks that every entry's field or section is on its page.
 
 Old addresses redirect: `/tenants` → Settings → Organisations, `/users` and `/settings/users` → Settings → Members,
-`/settings?tenant_id=` → that organisation's reception settings.
+`/settings?tenant_id=` → that organisation's reception settings (on a computer; on a phone `/settings` is the list of pages, and `?tenant_id=` picks the organisation on that list).
 
 ### Departments and transfers
 

@@ -85,7 +85,7 @@ export function OrganisationInspector({ tenantId, initialTenant }: OrganisationI
             </div>
             <div className="min-w-0 space-y-0.5">
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-xl font-bold tracking-tight truncate text-foreground">{tenant.name}</h2>
+                <h2 tabIndex={-1} data-inspector-heading="" className="outline-none text-xl font-bold tracking-tight truncate text-foreground">{tenant.name}</h2>
                 <ActiveBadge active={tenant.is_active} />
               </div>
               <p className="text-xs font-mono text-muted-foreground truncate">

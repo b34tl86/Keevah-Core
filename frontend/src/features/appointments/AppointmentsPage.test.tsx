@@ -123,7 +123,7 @@ describe("AppointmentsPage: on phones (#56)", () => {
     await screen.findByText("Site visit");
     expect(screen.queryByRole("table")).toBeNull();
     const first = screen.getByText("Consultation").closest("li")!;
-    expect(within(first).getByRole("link", { name: /^View call, / })).toHaveAttribute("href", "/call-logs/101");
+    expect(within(first).getByRole("link", { name: /Consultation.*Booked/ })).toHaveAttribute("href", "/call-logs/101");
     expect(within(first).getByText("Booked")).toBeInTheDocument();
     const second = screen.getByText("Site visit").closest("li")!;
     expect(within(second).queryByRole("link")).toBeNull();
