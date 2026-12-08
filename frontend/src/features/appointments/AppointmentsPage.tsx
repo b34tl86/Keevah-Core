@@ -239,7 +239,6 @@ function Rows({ items, busy }: { items: Appointment[]; busy: boolean }) {
               <li key={a.id}>
                 <RowBody
                   to={a.call_id === null ? undefined : `/call-logs/${a.call_id}`}
-                  label={a.call_id === null ? undefined : `View call, ${when}`}
                   primary={<span className="tabular-nums">{when}</span>}
                   secondary={a.type_name}
                   tertiary={

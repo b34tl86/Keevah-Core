@@ -222,7 +222,7 @@ function Members({ tenantId }: { tenantId: number }) {
   };
 
   const inviteButtonEl = canInvite && (
-    <Button ref={inviteButton} onClick={(e) => open(null, e.currentTarget)}>
+    <Button ref={inviteButton} className={isMobile ? "min-h-11" : undefined} onClick={(e) => open(null, e.currentTarget)}>
       <PlusIcon data-icon="inline-start" aria-hidden="true" />
       Invite someone
     </Button>

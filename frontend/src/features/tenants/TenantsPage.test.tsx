@@ -309,6 +309,7 @@ describe("TenantsPage: on phones (#56)", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Show details" }));
     expect(router.state.location.search).toBe("?tenant_id=8");
     expect(await screen.findByRole("heading", { level: 2, name: "Globex" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Globex" })).toHaveFocus());
   });
 
   it("the status chip filters the rows", async () => {
@@ -333,5 +334,23 @@ describe("TenantsPage: at 1024 px", () => {
     mockList();
     renderTenants();
     expect(await screen.findByRole("table", { name: "Organisations" })).toBeInTheDocument();
+  });
+});
+
+describe("TenantsPage: tap targets", () => {
+  afterEach(() => resetWidth());
+
+  it.each([
+    [375, true],
+    [1024, false],
+  ])("at %i px, New organisation and the find box have min-h-11: %s", async (width, expected) => {
+    setWidth(width);
+    mockList();
+    renderTenants();
+    await screen.findByText("Acme Corp");
+    const search = screen.getAllByRole("searchbox")[0]!;
+    for (const el of [screen.getAllByRole("button", { name: "New organisation" })[0]!, search]) {
+      expect(el.classList.contains("min-h-11")).toBe(expected);
+    }
   });
 });

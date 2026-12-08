@@ -234,7 +234,7 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
         }
         actions={
           canEdit ? (
-            <Button ref={addButton} onClick={(event) => openDialog(null, event.currentTarget)}>
+            <Button ref={addButton} className={isMobile ? "min-h-11" : undefined} onClick={(event) => openDialog(null, event.currentTarget)}>
               {addLabel}
             </Button>
           ) : undefined
@@ -259,7 +259,7 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
                 ? "Callers who give their name and numbers staff dial through Keevah are saved here. You can add them yourself too."
                 : "Callers who give their name and numbers staff dial through Keevah are saved here."
             }
-            action={canEdit ? <Button onClick={(event) => openDialog(null, event.currentTarget)}>{addLabel}</Button> : undefined}
+            action={canEdit ? <Button className={isMobile ? "min-h-11" : undefined} onClick={(event) => openDialog(null, event.currentTarget)}>{addLabel}</Button> : undefined}
           />
         ) : (
           <>

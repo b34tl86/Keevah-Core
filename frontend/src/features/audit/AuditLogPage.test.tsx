@@ -127,3 +127,18 @@ describe("AuditLogPage: at 1024 px", () => {
     expect(await screen.findByRole("table", { name: "Audit log" })).toBeInTheDocument();
   });
 });
+
+describe("AuditLogPage: find box tap target", () => {
+  afterEach(() => resetWidth());
+
+  it.each([
+    [375, true],
+    [1024, false],
+  ])("at %i px, min-h-11 is %s", async (width, expected) => {
+    setWidth(width);
+    mockEvents();
+    renderPage(<AuditLogPage />, { path: "/audit", me: makeMe("admin") });
+    await screen.findByText("Sign-in failed");
+    expect(screen.getByRole("searchbox", { name: "Search by email" }).classList.contains("min-h-11")).toBe(expected);
+  });
+});

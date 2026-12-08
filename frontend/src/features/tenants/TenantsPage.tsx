@@ -78,6 +78,8 @@ export function TenantsPage() {
   const showDetails = (id: number) => {
     selectTenant(id);
     inspector.current?.scrollIntoView?.({ block: "start" });
+    // The menu hands focus over (dialog: true), so it is not pulled back to the row: the heading takes it.
+    setTimeout(() => inspector.current?.querySelector<HTMLElement>("[data-inspector-heading]")?.focus({ preventScroll: true }), 0);
   };
 
   const [open, setOpen] = useState(false);
@@ -112,7 +114,7 @@ export function TenantsPage() {
         title="Organisations"
         description="Each organisation is one customer PBX with its own receptionist and email notification settings."
         actions={
-          <Button ref={newButton} onClick={openCreate}>
+          <Button ref={newButton} className={isMobile ? "min-h-11" : undefined} onClick={openCreate}>
             <PlusIcon data-icon="inline-start" aria-hidden="true" />
             New organisation
           </Button>
@@ -301,7 +303,7 @@ export function TenantsPage() {
           </Card>
 
           {/* Inspector Column: Configuration Command Hub */}
-          <div ref={inspector} className="mt-6 xl:mt-0 sticky top-6">
+          <div ref={inspector} className={isMobile ? "mt-6 xl:mt-0 sticky top-6 scroll-mt-16" : "mt-6 xl:mt-0 sticky top-6"}>
             {activeTenantId ? (
               <OrganisationInspector
                 tenantId={activeTenantId}

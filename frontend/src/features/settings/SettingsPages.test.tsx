@@ -223,6 +223,30 @@ describe("on phones", () => {
     expect(screen.queryByRole("heading", { level: 2, name: "Receptionist" })).toBeNull();
   });
 
+  it("keeps the list when a super admin switches organisation on it", async () => {
+    mockApi();
+    server.use(http.get("/api/tenants", () => HttpResponse.json([makeTenant({ id: 7, name: "Acme" }), makeTenant({ id: 8, name: "Globex" })])));
+    const { user, router } = renderRoutes(homeRoutes, { me: makeMe("super_admin"), path: "/settings?tenant_id=7" });
+
+    const picker = await screen.findByRole("combobox", { name: /organisation/i });
+    await user.selectOptions(picker, await screen.findByRole("option", { name: "Globex" }));
+    expect(router.state.location.pathname).toBe("/settings");
+    expect(router.state.location.search).toBe("?tenant_id=8");
+  });
+
+  it("has no back link on the only page someone can open, and one when there are two", async () => {
+    mockApi();
+    const one = withCaps(makeMe("viewer"), { add: ["settings.staff"] });
+    const first = renderRoutes(homeRoutes, { me: one, path: "/settings/staff" });
+    await screen.findByRole("heading", { level: 1, name: "Staff directory" });
+    expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
+    first.unmount();
+
+    renderRoutes(homeRoutes, { me: makeMe("owner"), path: "/settings/hours" });
+    await screen.findByRole("heading", { level: 1, name: "Opening hours" });
+    expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/settings");
+  });
+
   it("still redirects at 1024 px, with the menu", async () => {
     resetWidth();
     setWidth(1024);

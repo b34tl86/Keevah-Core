@@ -80,7 +80,7 @@ export function MessageRow({ message: m, zone, canMark, onMarked, leaving = fals
       {(number || canMark) && (
         <div className="flex flex-wrap items-center gap-2">
           {tel ? (
-            <Button variant="outline" asChild>
+            <Button variant="outline" className={phoneButton} asChild>
               <a href={`tel:${tel}`} aria-label={`Call ${formatPhone(number)}`} className="tabular-nums">
                 <PhoneIcon data-icon="inline-start" aria-hidden="true" />
                 {formatPhone(number)}

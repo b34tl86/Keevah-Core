@@ -512,3 +512,20 @@ describe("ContactsPage: on phones (#56)", () => {
     expect(await screen.findByRole("table", { name: "Contacts" })).toBeInTheDocument();
   });
 });
+
+describe("ContactsPage: tap targets", () => {
+  afterEach(() => resetWidth());
+
+  it.each([
+    [375, true],
+    [1024, false],
+  ])("at %i px, Add contact and the find box have min-h-11: %s", async (width, expected) => {
+    setWidth(width);
+    mockContacts({ contacts: [...CONTACTS, SARA] });
+    renderPage(<ContactsPage />, { path: "/settings/contacts", me: makeMe("admin") });
+    await screen.findByText("Sara Khan");
+    for (const el of [screen.getAllByRole("button", { name: "Add contact" })[0]!, screen.getByRole("searchbox", { name: "Search contacts" })]) {
+      expect(el.classList.contains("min-h-11")).toBe(expected);
+    }
+  });
+});

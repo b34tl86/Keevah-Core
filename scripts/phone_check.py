@@ -44,9 +44,11 @@ JS_OFFENDERS = """() => Array.from(document.querySelectorAll('body *'))
   .slice(0, 5)
   .map(e => `<${e.tagName.toLowerCase()}> class="${String(e.getAttribute('class') || '').slice(0, 80)}" ${(e.textContent || '').trim().slice(0, 40)}`)"""
 
-JS_SMALL = """() => { const all = Array.from(document.querySelectorAll('main a, main button, main [role=button], nav a, nav button'))
+JS_SMALL = """() => { const all = Array.from(document.querySelectorAll('main a, main button, main [role=button], main input, main [role=combobox], nav a, nav button'))
   .filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.height < 43.5; });
   return { n: all.length, items: all.slice(0, 10).map(e => `<${e.tagName.toLowerCase()}> ${Math.round(e.getBoundingClientRect().height)}px ${(e.textContent || e.getAttribute('aria-label') || '').trim().slice(0, 30)}`) }; }"""
+
+JS_SMALL_DIALOG = JS_SMALL.replace("main a, main button, main [role=button], main input, main [role=combobox], nav a, nav button", "[role=dialog] a, [role=dialog] button, [role=dialog] input, [role=dialog] [role=combobox]")
 
 
 def seed() -> int:
@@ -159,6 +161,31 @@ def sign_in(page, base, persona, email, password, out_dir):
     settle(page)
 
 
+def measure_filter_sheet(page, small):
+    """On a list page with a Filter button: open the sheet and measure it, choose the first non-default option of its first
+    select, close it, and measure the page again so the chips show. Best effort: a page without one is left as it is."""
+    try:
+        button = page.get_by_role("button", name=re.compile(r"^Filter")).first
+        if not button.is_visible():
+            return small
+        button.click()
+        page.wait_for_timeout(400)
+        extra = page.evaluate(JS_SMALL_DIALOG)
+        combo = page.get_by_role("dialog").get_by_role("combobox").first
+        if combo.count():
+            combo.click()
+            page.get_by_role("option").nth(1).click()
+        page.get_by_role("dialog").get_by_role("button", name=re.compile(r"^Show ")).click()
+        page.wait_for_timeout(600)
+        after = page.evaluate(JS_SMALL)
+        merged = {"n": small["n"] + extra["n"] + after["n"], "items": (small["items"] + extra["items"] + after["items"])}
+        merged["items"] = merged["items"][:10]
+        return merged
+    except Exception:
+        page.keyboard.press("Escape")
+        return small
+
+
 def check_persona(playwright, base, persona, email, password, routes, out_dir):
     browser = playwright.chromium.launch()
     context = browser.new_context(viewport={"width": WIDTH, "height": HEIGHT}, is_mobile=True, has_touch=True,
@@ -193,6 +220,7 @@ def check_persona(playwright, base, persona, email, password, routes, out_dir):
             width = page.evaluate("document.documentElement.scrollWidth")
             offenders = page.evaluate(JS_OFFENDERS) if width > WIDTH else []
             small = page.evaluate(JS_SMALL)
+            small = measure_filter_sheet(page, small)
             page.screenshot(path=str(shots / f"{slug(route)}.png"), full_page=True)
             rows.append((persona, route, width, offenders, small))
         except Exception as exc:  # a page that fails to load is a finding too
