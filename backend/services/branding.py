@@ -11,13 +11,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.models import BrandLogo, Tenant
+from backend.services.themes import ratio as theme_ratio
+from backend.services.themes import theme_of
 
 _HEX = re.compile(r"^#([0-9a-f]{3}|[0-9a-f]{6})$")
 MIN_CONTRAST = 4.5
 SIDEBAR_CONTRAST = 7.0  # white text on the sidebar, so its quieter text reaches 4.5:1 and the yellow marker 3:1 on it
-PAGE_GROUND = "#f3f4f1"  # the light theme's page ground (--background), which buttons and links also sit on
-# The dark theme's page ground, card and popover (--background, --card, --popover), which buttons and links sit on.
-DARK_SURFACES = ("#14181d", "#1c2127", "#20262d")
 _STEP = 0.01
 
 
@@ -118,19 +117,33 @@ def _adjust(hex_: str, against: tuple[str, ...], direction: int, ratio: float = 
     return "#000000" if direction < 0 else "#ffffff"
 
 
-def for_white_text(hex: str) -> str:  # noqa: A002
-    """Light theme buttons and links: darken until white text on it, and it on the page ground, reach 4.5:1."""
-    return _adjust(hex, ("#ffffff", PAGE_GROUND), -1)
+def for_white_text(hex: str, theme: str = "keevah") -> str:  # noqa: A002
+    """Light buttons and links: darken until the theme's primary-foreground on it, and it on the theme's background
+    and card, reach the theme's ratio."""
+    t = theme_of(theme)["light"]
+    return _adjust(hex, (t["primary-foreground"], t["background"], t["card"]), -1, theme_ratio(theme))
 
 
-def for_sidebar(hex: str) -> str:  # noqa: A002
-    """Light theme sidebar: darken until white text reaches 7:1."""
-    return _adjust(hex, ("#ffffff",), -1, SIDEBAR_CONTRAST)
+def for_sidebar(hex: str, theme: str = "keevah") -> str:  # noqa: A002
+    """Light sidebar: darken until white text reaches 7:1 (or the theme's ratio, if higher)."""
+    return _adjust(hex, ("#ffffff",), -1, max(SIDEBAR_CONTRAST, theme_ratio(theme)))
 
 
-def for_dark_text(hex: str, text: str = "#14181d") -> str:  # noqa: A002
-    """Dark theme: lighten until `text` on it, and it on every dark surface, reach 4.5:1."""
-    return _adjust(hex, (normalise(text), *DARK_SURFACES), 1)
+def for_dark_text(hex: str, theme: str = "keevah") -> str:  # noqa: A002
+    """Dark mode: lighten until the theme's dark primary-foreground on it, and it on the dark background, card and
+    popover, reach the theme's ratio."""
+    t = theme_of(theme)["dark"]
+    return _adjust(hex, (t["primary-foreground"], t["background"], t["card"], t["popover"]), 1, theme_ratio(theme))
+
+
+def accent_light(hex: str, theme: str = "keevah") -> str:  # noqa: A002
+    """Light accent: lighten until the theme's accent-foreground on it reaches the theme's ratio."""
+    return _adjust(hex, (theme_of(theme)["light"]["accent-foreground"],), 1, theme_ratio(theme))
+
+
+def accent_dark(hex: str, theme: str = "keevah") -> str:  # noqa: A002
+    """Dark accent: darken until the theme's dark accent-foreground on it reaches the theme's ratio."""
+    return _adjust(hex, (theme_of(theme)["dark"]["accent-foreground"],), -1, theme_ratio(theme))
 
 
 def safe_hex(value: str | None) -> str | None:
@@ -144,12 +157,28 @@ def safe_hex(value: str | None) -> str | None:
         return None
 
 
-def theme_colours(stored: str | None) -> tuple[str | None, str | None, str | None]:
-    """(light, dark, sidebar) for a stored colour, or three Nones when there is none (or it isn't a colour)."""
-    colour = safe_hex(stored)
-    if colour is None:
-        return None, None, None
-    return for_white_text(colour), for_dark_text(colour), for_sidebar(colour)
+@dataclass(frozen=True)
+class Colours:
+    color_light: str | None
+    color_dark: str | None
+    color_sidebar: str | None
+    accent_light: str | None
+    accent_dark: str | None
+
+
+def colours(tenant: Tenant) -> Colours:
+    """The organisation's colours adjusted for its theme. A stored value that isn't a colour counts as none.
+    The sidebar follows the Sidebar colour, else the Brand colour."""
+    theme = getattr(tenant, "theme", None) or "keevah"
+    brand = safe_hex(tenant.brand_color)
+    sidebar = safe_hex(getattr(tenant, "sidebar_color", None)) or brand
+    accent = safe_hex(getattr(tenant, "accent_color", None))
+    return Colours(
+        color_light=for_white_text(brand, theme) if brand else None,
+        color_dark=for_dark_text(brand, theme) if brand else None,
+        color_sidebar=for_sidebar(sidebar, theme) if sidebar else None,
+        accent_light=accent_light(accent, theme) if accent else None,
+        accent_dark=accent_dark(accent, theme) if accent else None)
 
 
 LOGO_CID = "brand-logo"
