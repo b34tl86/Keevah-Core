@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
+import { resetWidth, setWidth } from "@/test/width";
 import { http, HttpResponse } from "msw";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { routes as appRoutes } from "@/router";
 import { withCaps } from "@/test/caps";
 import { server } from "@/test/msw";
@@ -106,5 +107,37 @@ describe("formatWhen", () => {
     closed.unmount();
     renderRoutes(appRoutes, { me: withCaps(makeMe("manager"), { add: ["appointments.view"] }), path: "/appointments" });
     expect(await screen.findByRole("table", { name: "Appointments" })).toBeInTheDocument();
+  });
+});
+
+describe("AppointmentsPage: on phones (#56)", () => {
+  beforeEach(() => setWidth(375));
+  afterEach(() => resetWidth());
+
+  it("lists rows, linking to the call only when there is one", async () => {
+    mockList([
+      makeAppointment(),
+      makeAppointment({ id: 12, status: "cancelled", caller_name: null, caller_number: null, call_id: null, type_name: "Site visit" }),
+    ]);
+    renderList();
+    await screen.findByText("Site visit");
+    expect(screen.queryByRole("table")).toBeNull();
+    const first = screen.getByText("Consultation").closest("li")!;
+    expect(within(first).getByRole("link", { name: /^View call, / })).toHaveAttribute("href", "/call-logs/101");
+    expect(within(first).getByText("Booked")).toBeInTheDocument();
+    const second = screen.getByText("Site visit").closest("li")!;
+    expect(within(second).queryByRole("link")).toBeNull();
+    expect(within(second).getByText(/Unknown caller/)).toBeInTheDocument();
+  });
+});
+
+describe("AppointmentsPage: at 1024 px", () => {
+  beforeEach(() => setWidth(1024));
+  afterEach(() => resetWidth());
+  it("has the table and no phone list", async () => {
+    mockList();
+    renderList();
+    await screen.findByRole("table", { name: "Appointments" });
+    expect(screen.queryAllByRole("list", { name: "Appointments" })).toHaveLength(0);
   });
 });

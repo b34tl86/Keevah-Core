@@ -1,7 +1,8 @@
 import { screen, waitFor, within } from "@testing-library/react";
+import { resetWidth, setWidth } from "@/test/width";
 import { http, HttpResponse } from "msw";
 import { useSearchParams } from "react-router";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { formatDate } from "@/lib/format";
 import { server } from "@/test/msw";
 import { makeMe, makeTenant, renderRoutes } from "@/test/render";
@@ -281,5 +282,56 @@ describe("slugify", () => {
     expect(slugify("---")).toBe("");
     expect(slugify("a".repeat(70))).toHaveLength(63);
     expect(slugify(`${"a".repeat(62)} b`)).toBe("a".repeat(62));
+  });
+});
+
+describe("TenantsPage: on phones (#56)", () => {
+  beforeEach(() => setWidth(375));
+  afterEach(() => resetWidth());
+
+  it("lists organisations as rows linking to their settings, with no table", async () => {
+    mockList();
+    renderTenants();
+    await screen.findByText("Acme Corp");
+    expect(screen.queryByRole("table")).toBeNull();
+    const row = screen.getByText("Acme Corp").closest("li")!;
+    expect(within(row).getByRole("link")).toHaveAttribute("href", "/settings/receptionist?tenant_id=7");
+    expect(within(row).getByText("acme")).toBeInTheDocument();
+    expect(screen.getByText("Sort by")).toBeInTheDocument();
+  });
+
+  it("Show details selects the organisation in the inspector", async () => {
+    mockList();
+    server.use(http.get("/api/tenants/:id", ({ params }) => HttpResponse.json(tenants.find((t) => t.id === Number(params.id)))));
+    const { user, router } = renderTenants();
+    await screen.findByText("Globex");
+    await user.click(screen.getByRole("button", { name: "Actions for Globex" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Show details" }));
+    expect(router.state.location.search).toBe("?tenant_id=8");
+    expect(await screen.findByRole("heading", { level: 2, name: "Globex" })).toBeInTheDocument();
+  });
+
+  it("the status chip filters the rows", async () => {
+    mockList();
+    const { user } = renderTenants();
+    await screen.findByText("Globex");
+    await user.click(screen.getByRole("button", { name: "Filter" }));
+    await user.click(await screen.findByRole("combobox", { name: "Filter by status" }));
+    await user.click(await screen.findByRole("option", { name: "Inactive" }));
+    await user.click(screen.getByRole("button", { name: "Show organisations" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByText("Deactivated", { selector: "span.font-medium" })).toBeInTheDocument();
+    expect(screen.queryByText("Acme Corp")).toBeNull();
+    expect(screen.getByText("Globex")).toBeInTheDocument();
+  });
+});
+
+describe("TenantsPage: at 1024 px", () => {
+  beforeEach(() => setWidth(1024));
+  afterEach(() => resetWidth());
+  it("still has the table", async () => {
+    mockList();
+    renderTenants();
+    expect(await screen.findByRole("table", { name: "Organisations" })).toBeInTheDocument();
   });
 });
