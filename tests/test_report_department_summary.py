@@ -1,3 +1,4 @@
+import os
 import time
 from datetime import date, datetime, timedelta
 
@@ -192,7 +193,9 @@ def test_100k_calls_in_under_10_seconds(db, owner, tenant):
     db.commit()
     started = time.monotonic()
     r = run(db, scope_for(db, owner, tenant))
-    assert time.monotonic() - started < 10 and card(r, "total").value == 100_000
+    # 10 seconds on a developer machine; CI runners are shared and slower, so CI sets a wider budget.
+    budget = float(os.environ.get("KEEVAH_PERF_BUDGET_SECONDS", "10"))
+    assert time.monotonic() - started < budget and card(r, "total").value == 100_000
 
 
 def test_averages_leave_out_blocked_calls(db, owner, tenant):

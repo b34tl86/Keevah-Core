@@ -521,7 +521,9 @@ describe("CallDetailRoute", () => {
     const sheet = await screen.findByRole("dialog", { name: "Alice Wong" });
     await user.click(within(sheet).getByRole("button", { name: "Email to a member" }));
     const dialog = await screen.findByRole("dialog", { name: "Email this call to a member" });
-    await user.click(await within(dialog).findByRole("checkbox", { name: /Ann Admin/ }));
+    await user.click(await within(dialog).findByRole("combobox", { name: /Send to/ }));
+    await user.click(await screen.findByRole("checkbox", { name: /Ann Admin/ }));
+    await user.keyboard("{Escape}");
     await user.click(within(dialog).getByRole("checkbox", { name: "Caller details" }));
     await user.click(within(dialog).getByRole("checkbox", { name: "Transcript" }));
     await user.click(within(dialog).getByRole("button", { name: "Send email" }));
@@ -542,7 +544,9 @@ describe("CallDetailRoute", () => {
     await user.click(within(sheet).getByRole("button", { name: "Email to a member" }));
     const dialog = await screen.findByRole("dialog", { name: "Email this call to a member" });
     await user.click(within(dialog).getByRole("checkbox", { name: "Transcript" }));
-    await user.click(await within(dialog).findByRole("checkbox", { name: /Zoe Staff/ }));
+    await user.click(await within(dialog).findByRole("combobox", { name: /Send to/ }));
+    await user.click(await screen.findByRole("checkbox", { name: /Zoe Staff/ }));
+    await user.keyboard("{Escape}");
     const transcript = within(dialog).getByRole("checkbox", { name: "Transcript" });
     expect(transcript).toBeDisabled();
     expect(transcript).not.toBeChecked();
@@ -564,9 +568,34 @@ describe("CallDetailRoute", () => {
     const dialog = await screen.findByRole("dialog", { name: "Email this call to a member" });
     await user.click(within(dialog).getByRole("button", { name: "Send email" }));
     expect(within(dialog).getByRole("alert")).toHaveTextContent("Choose at least one person.");
-    await user.click(await within(dialog).findByRole("checkbox", { name: /Ann Admin/ }));
+    await user.click(await within(dialog).findByRole("combobox", { name: /Send to/ }));
+    await user.click(await screen.findByRole("checkbox", { name: /Ann Admin/ }));
+    await user.keyboard("{Escape}");
     await user.click(within(dialog).getByRole("button", { name: "Send email" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent("isn't set to use encryption");
+  });
+
+  it("picks members from a dropdown with a find box, and shows them as tags you can remove", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    server.use(http.get("/api/call-logs/:id/recipients", () => HttpResponse.json(MEMBERS)));
+    const { user } = renderCallLogs("/call-logs/101");
+    const sheet = await screen.findByRole("dialog", { name: "Alice Wong" });
+    await user.click(within(sheet).getByRole("button", { name: "Email to a member" }));
+    const dialog = await screen.findByRole("dialog", { name: "Email this call to a member" });
+    const picker = await within(dialog).findByRole("combobox", { name: /Send to/ });
+    expect(picker).toHaveTextContent("Choose members");
+    await user.click(picker);
+    await user.type(screen.getByRole("searchbox", { name: "Find a member" }), "zoe");
+    expect(screen.queryByRole("checkbox", { name: /Ann Admin/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: /Zoe Staff/ }));
+    expect(screen.getByRole("checkbox", { name: /Zoe Staff/ })).toHaveAttribute("aria-checked", "true");
+    await user.keyboard("{Escape}");
+    expect(picker).toHaveTextContent("Zoe Staff");
+    const tags = within(dialog).getByRole("list", { name: "Chosen members" });
+    await user.click(within(tags).getByRole("button", { name: "Remove Zoe Staff" }));
+    expect(within(dialog).queryByRole("list", { name: "Chosen members" })).not.toBeInTheDocument();
+    expect(picker).toHaveTextContent("Choose members");
   });
 
   it("viewers can't email a call to anyone", async () => {
