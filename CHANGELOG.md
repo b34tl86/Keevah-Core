@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- **Emailing a call to members: pick people from a dropdown.** "Send to" is now one dropdown with a find box (by name or email) and a ticked list, so it stays short however many members there are. The people picked show as tags under it, each with a button to remove them.
+
 ## [1.22.1] - 2026-12-08
 
 The Staff directory keeps each person on one line, with the dial-out PIN behind the key button.
