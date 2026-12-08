@@ -14,7 +14,7 @@ Usage:  python -m scripts.phone_check [--base URL] [--out DIR]
 
 To run it (this PC has no local Python, so it runs in the keevah-py container):
   1. In frontend, with Node 24: npm run build
-  2. MSYS_NO_PATHCONV=1 docker exec keevah-py sh -c "rsync -a --delete --exclude .git --exclude frontend --exclude logs --exclude data --exclude .claude /src/.worktrees/phone3/ /pphone3/ && mkdir -p /pphone3/frontend/src/lib /pphone3/frontend/dist && rsync -a /src/.worktrees/phone3/frontend/src/lib/role-caps.json /pphone3/frontend/src/lib/ && rsync -a --delete /src/.worktrees/phone3/frontend/dist/ /pphone3/frontend/dist/ && cd /pphone3 && pip install -q playwright==1.49.1 && python -m playwright install --with-deps chromium && python -m scripts.phone_check"
+  2. MSYS_NO_PATHCONV=1 docker exec keevah-py sh -c "rsync -a --delete --exclude .git --exclude frontend --exclude logs --exclude data --exclude .claude /src/.worktrees/phone3/ /pphone3/ && mkdir -p /pphone3/frontend/src/lib /pphone3/frontend/dist && rsync -a /src/.worktrees/phone3/frontend/src/lib/role-caps.json /pphone3/frontend/src/lib/ && rsync -a --delete /src/.worktrees/phone3/frontend/dist/ /pphone3/frontend/dist/ && cd /pphone3 && pip install -q playwright==1.49.1 && python -m playwright install chromium && python -m scripts.phone_check"
   3. docker cp keevah-py:/pphone3/logs/phone-check G:/Projects/Keeva/.worktrees/phone3/logs/   (to look at the screenshots)
 """
 import argparse
