@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **The other lists are rows on a phone, settings is a list of pages, and Keevah can be added to the home screen.** Below 768 px, Members, Contacts, Appointments, the Audit log and Organisations are lists of one-line rows with a find box, a Filter sheet and an actions menu, and Settings is a list of pages with a back link on each. On iPhone or Android you can add Keevah to the home screen and open it like an app. A new check script confirmed no page scrolls sideways at 360 px wide, and nothing needed fixing. (#56)
 - **Give someone the staff list without the PINs.** A new permission, Manage staff directory, lets a person see and edit the staff list (names, extensions, departments and email addresses) and upload it, without dial-out PINs or the rest of Settings. Tick it for one person under Settings → Members → Extra access (for example a receptionist who keeps the extension list), or in a role. Owners, Admins and Managers have it already, and so does any role that can edit departments. A department limit does not narrow it when given to one person, who then edits the whole organisation's staff list.
 
 ## [1.22.1] - 2026-12-08
