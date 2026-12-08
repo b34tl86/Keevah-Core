@@ -44,3 +44,24 @@ describe("PhoneListBar", () => {
     expect(screen.getByRole("button", { name: "Filter" })).toHaveFocus();
   });
 });
+
+describe("PhoneListBar's open state", () => {
+  it("ignores open when onOpenChange isn't given", () => {
+    renderPage(
+      // @ts-expect-error open and onOpenChange come as a pair
+      <PhoneListBar search={<input aria-label="Search" />} chips={[]} onRemove={() => {}} onClearAll={() => {}} title="Filter x" doneLabel="Show x" open>
+        <p>Fields</p>
+      </PhoneListBar>,
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("is controlled when both are given", () => {
+    renderPage(
+      <PhoneListBar search={<input aria-label="Search" />} chips={[]} onRemove={() => {}} onClearAll={() => {}} title="Filter x" doneLabel="Show x" open onOpenChange={() => {}}>
+        <p>Fields</p>
+      </PhoneListBar>,
+    );
+    expect(screen.getByRole("dialog", { name: "Filter x" })).toBeInTheDocument();
+  });
+});

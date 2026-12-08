@@ -299,7 +299,7 @@ export function DepartmentsSection({
           </p>
         ) : (
           <div className="@container/depts space-y-2">
-            <ListToolbar controls={controls} searchLabel="Find a department" actions={importMenu} />
+            <ListToolbar controls={controls} searchLabel="Find a department" noun="departments" actions={importMenu} />
             <div className="flex items-center gap-x-2 pt-1 text-xs text-muted-foreground">
               Sort by
               <SortHeader inForm label="Saved order" sortKey="order" controls={controls} />
