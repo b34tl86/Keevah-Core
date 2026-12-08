@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.22.2] - 2026-12-08
+
+Give someone the staff list without PINs, and pick members from a dropdown when emailing a call.
+
 ### Added
 - **Give someone the staff list without the PINs.** A new permission, Manage staff directory, lets a person see and edit the staff list (names, extensions, departments and email addresses) and upload it, without dial-out PINs or the rest of Settings. Tick it for one person under Settings → Members → Extra access (for example a receptionist who keeps the extension list), or in a role. Owners, Admins and Managers have it already, and so does any role that can edit departments. A department limit does not narrow it when given to one person, who then edits the whole organisation's staff list.
 
