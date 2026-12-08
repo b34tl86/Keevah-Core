@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
-import { PhoneIcon, CheckIcon } from "lucide-react";
+import { PhoneIcon, CheckIcon, TrashIcon } from "lucide-react";
 import { describe, expect, it } from "vitest";
 import { renderPage } from "@/test/render";
 import { SwipeRow, type RowAction } from "./SwipeRow";
@@ -106,5 +106,61 @@ describe("SwipeRow", () => {
     } finally {
       document.documentElement.removeAttribute("dir");
     }
+  });
+
+  it("does nothing on a touch drag with swipe off, and the menu still lists every action", async () => {
+    const { user } = renderPage(
+      <ul>
+        <SwipeRow name="Ann" actions={actions} swipe={false}>
+          <a href="/somewhere">Ann row</a>
+        </SwipeRow>
+      </ul>,
+    );
+    drag(screen.getByRole("listitem"), -80, 0);
+    expect(screen.queryByRole("link", { name: "Call back" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Mark returned" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Actions for Ann" }));
+    expect(await screen.findByRole("menuitem", { name: "Call back" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Mark returned" })).toBeInTheDocument();
+  });
+
+  it("renders a to action as a router link", async () => {
+    const { user } = setup([{ label: "Show calls", icon: PhoneIcon, to: "/call-logs?caller_id=1" }]);
+    await user.click(screen.getByRole("button", { name: "Actions for Ann" }));
+    expect(await screen.findByRole("menuitem", { name: "Show calls" })).toHaveAttribute("href", "/call-logs?caller_id=1");
+  });
+
+  it("marks a destructive item", async () => {
+    const { user } = setup([{ label: "Remove", icon: TrashIcon, onSelect: () => undefined, destructive: true }]);
+    await user.click(screen.getByRole("button", { name: "Actions for Ann" }));
+    expect(await screen.findByRole("menuitem", { name: "Remove" })).toHaveAttribute("data-variant", "destructive");
+  });
+
+  it("passes the menu button of the row to onSelect", async () => {
+    const seen: Array<HTMLElement | null> = [];
+    const { user } = setup([{ label: "Edit", icon: CheckIcon, onSelect: (t) => seen.push(t) }]);
+    const button = screen.getByRole("button", { name: "Actions for Ann" });
+    await user.click(button);
+    await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
+    expect(seen).toEqual([button]);
+  });
+
+  it("leaves focus where a dialog action put it", async () => {
+    const focusOutside = () => void setTimeout(() => screen.getByText("Outside").focus(), 0);
+    const { user } = renderPage(
+      <>
+        <button type="button">Outside</button>
+        <ul>
+          <SwipeRow name="Ann" actions={[{ label: "Edit", icon: CheckIcon, dialog: true, onSelect: focusOutside }]}>
+            <a href="/somewhere">Ann row</a>
+          </SwipeRow>
+        </ul>
+      </>,
+    );
+    await user.click(screen.getByRole("button", { name: "Actions for Ann" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await new Promise((r) => setTimeout(r, 60));
+    expect(screen.getByRole("button", { name: "Outside" })).toHaveFocus();
   });
 });
