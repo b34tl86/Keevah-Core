@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+- **Reloading a page no longer signs you out later.** A reload could leave your sign-in out of step, and about 30 seconds later the next page you opened sent you to the sign-in page.
+
 ## [1.22.2] - 2026-12-08
 
 Give someone the staff list without PINs, and pick members from a dropdown when emailing a call.

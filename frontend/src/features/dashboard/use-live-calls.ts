@@ -95,11 +95,15 @@ export function useLiveCalls({
         dispatch({ type: "status", status: "reconnecting" });
         // The stream also ends when what they may see changes (a role, departments, switched off): ask me again.
         if (getActiveOrgId() !== null) scopeChanged();
-        void refreshSession().finally(() => {
-          if (cancelled) return;
-          timer = setTimeout(connect, delay);
-          delay = Math.min(delay * 2, RETRY_MAX_MS);
-        });
+        // Refresh in the timer, not here: the browser also fires "error" as the page unloads (a reload, a link out),
+        // and a refresh sent then is cut off after the server has rotated the token, so the browser keeps the old
+        // one and is signed out once the 30 s grace has passed. A page that has gone runs no timers.
+        timer = setTimeout(() => {
+          void refreshSession().finally(() => {
+            if (!cancelled) connect();
+          });
+        }, delay);
+        delay = Math.min(delay * 2, RETRY_MAX_MS);
       });
     };
 
