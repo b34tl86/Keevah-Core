@@ -307,7 +307,7 @@ Members, the Staff directory and Departments each have a find box, a **Filter** 
 - **Sort:** click a heading to sort by it (names A first); click again to reverse. The heading says which way it sorts (`aria-sort`, and an arrow), and a screen reader hears "Sorted by {column}, A to Z".
 - **Remembered for the visit:** find text, filters and sort are kept in the browser tab (`sessionStorage`, key `ng:list:{page}:{organisation}`), per organisation, so editing a row and coming back finds the list as you left it. A filter choice that no longer exists is ignored.
 - **In the Staff directory and Departments** (lists inside a form): find, filter and sort never change the order the list is saved in. **Add** clears the find box and filters first, so the new row shows. A row with an error always shows, even if the filter would hide it. While you edit a row, the list holds its order, so the row doesn't jump or vanish under you.
-- **Staff directory lines:** one line per person with their email, a **PIN** icon ("PIN set" or "No PIN" for a screen reader; the PIN itself never reaches the browser) and a warning icon when their extension needs a look. The warning's text is its name and tooltip.
+- **Staff directory lines:** one line per person with their email, a **PIN** key button (strong when a PIN is set, faint when not; "PIN set" or "No PIN" for a screen reader; the PIN itself never reaches the browser) and a warning icon when their extension needs a look. The warning's text is its name and tooltip.
 
 ### Uploading lists (#51)
 
@@ -346,7 +346,7 @@ Settings → Staff directory → **Staff recognition**. Someone on the staff lis
 
 ### Dial-out PIN
 
-Each saved person in Staff has a **Dial-out PIN** line: "PIN set" or "No PIN", and a button that opens a small dialog to set, change or remove it.
+Each saved person in Staff has a **key** button at the end of their line. It opens a small dialog to set, change or remove their dial-out PIN, and its tooltip says "PIN set" or "No PIN". A new or renamed person is saved first; until then the key is faint and says so.
 
 - **The PIN:** 4 to 6 digits ("Use 4 to 6 digits."). Easy ones such as 1111, 1234 or 654321 are refused ("Choose a PIN that's harder to guess."). It's never shown again, only changed or removed, and it never appears in a toast, a log or the audit log.
 - **It acts at once,** apart from the page's Save. A person not saved yet, or renamed and not saved, shows "Save first". **Renaming or removing someone removes their PIN**, so a renamed person needs a new one.
