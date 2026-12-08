@@ -21,7 +21,7 @@ from backend.schemas.call_log import (
     MessageOut,
     MessagePage,
 )
-from backend.schemas.common import Blankable
+from backend.schemas.common import STRICT_INPUT, Blankable
 from backend.services import audit_service, email_service, roles
 from backend.services.call_service import (
     CallLogFilters,
@@ -30,7 +30,7 @@ from backend.services.call_service import (
     scoped_query,
 )
 from backend.services.csv_export import csv_lines, csv_safe
-from backend.services.email_domains import PUBLIC_EMAIL_DOMAINS
+from backend.services.email_domains import is_public_domain
 from backend.services.imports import validators
 from backend.services.scope import OrgScope
 
@@ -239,7 +239,7 @@ class _StaffGate:
 
     def __init__(self, db: Session, members: list[tuple[Membership, User]]):
         inviters = {_domain(u.email) for m, u in members if Cap.MEMBERS_INVITE in roles.member_caps(db, m)}
-        self.domains = inviters - PUBLIC_EMAIL_DOMAINS
+        self.domains = {d for d in inviters if not is_public_domain(d)}
         self.member_emails = {u.email.lower() for _, u in members}  # every member, whatever they can do
 
     @staticmethod
@@ -265,7 +265,7 @@ class _StaffGate:
             return "not_ascii"
         if checked.lower() in self.member_emails:
             return "member"
-        if _domain(checked) in PUBLIC_EMAIL_DOMAINS:
+        if is_public_domain(_domain(checked)):
             return "public"
         if _domain(checked) not in self.domains:
             return "domain"
@@ -285,12 +285,17 @@ def _no_transcript_for(names: list[str]) -> str:
 
 class StaffPick(BaseModel):
     """A staff-directory person by key, with the address the dialog showed: only a check, never where the call goes."""
+    model_config = STRICT_INPUT
+
     key: Annotated[str, StringConstraints(min_length=1, max_length=200)]
     email: Annotated[str, StringConstraints(min_length=1, max_length=320)]
 
 
 class ShareCall(BaseModel):
-    """Who to send the call to and which parts. Members by account, staff-directory people by key."""
+    """Who to send the call to and which parts. Members by account, staff-directory people by key. Nothing else is
+    taken (an address least of all)."""
+    model_config = STRICT_INPUT
+
     user_ids: list[int] = Field(default_factory=list, max_length=SHARE_MAX)
     staff: list[StaffPick] = Field(default_factory=list, max_length=SHARE_MAX)
     details: bool = True
