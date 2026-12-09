@@ -11,8 +11,8 @@
 // The organisation's last look (theme, colours and typeface), so it's there on first paint. src/theme/branding.ts
 // replaces or removes it once /auth/me answers. Only for the organisation this tab is using (src/auth/active-org.ts:
 // this tab's choice, else the last one used), and never on the sign-in pages, which stay Keevah's.
-// The cache is untrusted: only variables set to a colour, bundled sheets under /assets/, a family from the list and
-// font files on the font route are painted. brandCss (cache v1, v1.21.0) and lookCss (v2) are copies of the ones in
+// The cache is untrusted: only the theme's variables set to a colour, bundled sheets under /assets/, a family from
+// the list and font files on the font route are painted. brandCss (cache v1, v1.21.0) and lookCss (v2) are copies of the ones in
 // src/theme/branding.ts; keep them identical (a test checks).
 (function () {
   function brandCss(light, dark, sidebar) {
@@ -52,7 +52,14 @@
   // #rgb or #rrggbb, or part 1's color-mix(in srgb,#hex N%,#hex).
   var COLOUR =
     /^(?:#(?:[0-9a-f]{3}|[0-9a-f]{6})|color-mix\(in srgb,#(?:[0-9a-f]{3}|[0-9a-f]{6}) \d{1,3}%,#(?:[0-9a-f]{3}|[0-9a-f]{6})\))$/i;
-  var NAME = /^[a-z0-9-]+$/;
+  // The variables a look sets: src/theme/themes.ts THEME_VARS, in its order (a test checks). Never the focus ring,
+  // the yellow marker or --org-font.
+  var VARS = ["background", "foreground", "card", "card-foreground", "popover", "popover-foreground", "primary",
+    "primary-foreground", "secondary", "secondary-foreground", "muted", "muted-foreground", "accent",
+    "accent-foreground", "destructive", "border", "input", "sidebar", "sidebar-foreground",
+    "sidebar-muted-foreground", "sidebar-accent", "sidebar-accent-foreground", "sidebar-border", "board-head",
+    "board-head-foreground", "board-rule", "tone-success-bg", "tone-success-fg", "tone-warning-bg",
+    "tone-warning-fg", "tone-danger-bg", "tone-danger-fg"];
   var UPLOADED = "Keevah Org Font";
   var FAMILIES = ["Fira Sans", "Inter", "IBM Plex Sans", "Noto Sans", "IBM Plex Sans Arabic", UPLOADED];
   var SHEET = /^\/assets\/[\w.-]+\.css$/;
@@ -62,7 +69,7 @@
     var out = {};
     if (!given || typeof given !== "object" || Array.isArray(given)) return out;
     Object.keys(given).forEach(function (k) {
-      if (NAME.test(k) && typeof given[k] === "string" && COLOUR.test(given[k])) out[k] = given[k];
+      if (VARS.indexOf(k) >= 0 && typeof given[k] === "string" && COLOUR.test(given[k])) out[k] = given[k];
     });
     return out;
   }
@@ -98,7 +105,8 @@
     return own !== null ? own : read(window.localStorage);
   }
   try {
-    if (/^\/(login|forgot-password|welcome|set-password)(\/|$)/.test(location.pathname)) return;
+    // Any case: the router matches paths case-insensitively, so /LOGIN is the sign-in page too.
+    if (/^\/(login|forgot-password|welcome|set-password)(\/|$)/i.test(location.pathname)) return;
     var b = JSON.parse(localStorage.getItem("ng:brand:last") || "null");
     if (!b || typeof b.tenantId !== "number" || b.tenantId !== activeOrg()) return;
     var css = "";

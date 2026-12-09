@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { FONT_FAMILY, FONT_SHEETS, loadFontSheets } from "./fonts";
 
-const links = () => [...document.querySelectorAll<HTMLLinkElement>("link[data-org-font]")];
+// Every font link, previews (loadFontSheets) and the organisation's own (applyBranding) alike.
+const links = () => [...document.querySelectorAll<HTMLLinkElement>("link[data-font-preview],link[data-org-font]")];
 const hrefs = () => links().map((l) => l.getAttribute("href"));
 
 afterEach(() => {
@@ -35,6 +36,12 @@ describe("bundled fonts", () => {
     loadFontSheets("inter");
     expect(hrefs()).toEqual(FONT_SHEETS.inter);
     expect(links().every((l) => l.rel === "stylesheet" && l.parentElement === document.head)).toBe(true);
+  });
+
+  it("marks its links as previews, not as the organisation's font, so applying a look leaves them alone", () => {
+    loadFontSheets("inter");
+    expect(document.querySelectorAll("link[data-font-preview]")).toHaveLength(4);
+    expect(document.querySelectorAll("link[data-org-font]")).toHaveLength(0);
   });
 
   it("loads only the weights asked for, and adds the rest later without repeating any", () => {
