@@ -289,7 +289,7 @@ export function StaffSection({
         ) : (
           <div className="space-y-2">
             <p className="max-w-prose text-sm text-muted-foreground">Renaming someone removes their PIN.</p>
-            <ListToolbar controls={controls} searchLabel="Find a person" actions={importMenu} />
+            <ListToolbar controls={controls} searchLabel="Find a person" noun="staff" actions={importMenu} />
             {/* The column labels sort. Each field has its own label too, which a screen reader reads. */}
             <div role="row" className="flex flex-wrap items-center gap-x-2 pt-1">
               <span className="text-xs text-muted-foreground">Sort by</span>

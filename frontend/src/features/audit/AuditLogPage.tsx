@@ -5,16 +5,19 @@ import { useUser } from "@/auth/auth";
 import { ToneBadge } from "@/components/common/badges";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Pagination } from "@/components/common/Pagination";
+import { PhoneListBar } from "@/components/common/PhoneFilters";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useTenantNames } from "@/features/tenants/api";
 import { FilterSelect, SearchInput, SkeletonRows } from "@/features/users/table-parts";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { formatDateTime, zoneLabel } from "@/lib/format";
 import { isSuper } from "@/lib/roles";
 import { AUDIT_PAGE_SIZE, auditQuery, type AuditCategory, type AuditOutcome } from "./api";
+import { AuditRows } from "./AuditRows";
 import { eventLabel, eventSummary, OUTCOMES } from "./describe";
 
 type CategoryFilter = AuditCategory | "all";
@@ -38,6 +41,7 @@ const OUTCOME_OPTIONS: ReadonlyArray<{ value: OutcomeFilter; label: string }> = 
 
 export function AuditLogPage() {
   const me = useUser();
+  const isMobile = useIsMobile();
   const superActor = isSuper(me.role);
   const tenantNames = useTenantNames();
   const [category, setCategory] = useState<CategoryFilter>("all");
@@ -80,19 +84,49 @@ export function AuditLogPage() {
       />
 
       <Card className="gap-0 py-0">
-        <div className="flex flex-col gap-2 border-b p-(--card-spacing) sm:flex-row sm:items-center">
-          <SearchInput
-            label="Search by email"
-            placeholder="Search by email"
-            value={search}
-            onChange={onFilter(setSearch)}
-            className="sm:max-w-xs"
-          />
-          <div className="grid grid-cols-2 gap-2 sm:flex">
-            <FilterSelect label="Filter by type" value={category} onChange={onFilter(setCategory)} options={CATEGORY_OPTIONS} />
-            <FilterSelect label="Filter by outcome" value={outcome} onChange={onFilter(setOutcome)} options={OUTCOME_OPTIONS} />
+        {isMobile ? (
+          <div className="border-b p-(--card-spacing)">
+            <PhoneListBar
+              search={
+                <div className="min-w-0 flex-1">
+                  <SearchInput label="Search by email" placeholder="Search by email" value={search} onChange={onFilter(setSearch)} />
+                </div>
+              }
+              chips={[
+                ...(category === "all" ? [] : [{ key: "category", label: "Type", value: CATEGORY_OPTIONS.find((o) => o.value === category)?.label ?? category }]),
+                ...(outcome === "any" ? [] : [{ key: "outcome", label: "Outcome", value: OUTCOME_OPTIONS.find((o) => o.value === outcome)?.label ?? outcome }]),
+              ]}
+              onRemove={(key) => (key === "category" ? onFilter(setCategory)("all") : onFilter(setOutcome)("any"))}
+              onClearAll={() => {
+                setCategory("all");
+                setOutcome("any");
+                setPage(1);
+              }}
+              title="Filter events"
+              doneLabel="Show events"
+            >
+              <div className="grid gap-2">
+                <FilterSelect label="Filter by type" value={category} onChange={onFilter(setCategory)} options={CATEGORY_OPTIONS} />
+                <FilterSelect label="Filter by outcome" value={outcome} onChange={onFilter(setOutcome)} options={OUTCOME_OPTIONS} />
+              </div>
+            </PhoneListBar>
           </div>
-        </div>
+        ) : (
+          <div className="flex flex-col gap-2 border-b p-(--card-spacing) sm:flex-row sm:items-center">
+            <SearchInput
+              label="Search by email"
+              placeholder="Search by email"
+              value={search}
+              onChange={onFilter(setSearch)}
+              className="sm:max-w-xs"
+            />
+            <div className="grid grid-cols-2 gap-2 sm:flex">
+              <FilterSelect label="Filter by type" value={category} onChange={onFilter(setCategory)} options={CATEGORY_OPTIONS} />
+              <FilterSelect label="Filter by outcome" value={outcome} onChange={onFilter(setOutcome)} options={OUTCOME_OPTIONS} />
+            </div>
+          </div>
+  
+        )}
 
         {events.isError ? (
           <ErrorState error={events.error} title="Couldn't load the audit log" onRetry={() => void events.refetch()} />
@@ -122,6 +156,8 @@ export function AuditLogPage() {
               description="Sign-ins, user changes and exports will appear here as they happen."
             />
           )
+        ) : isMobile ? (
+          <AuditRows items={events.data.items} superActor={superActor} tenantNames={tenantNames} />
         ) : (
           <Table aria-label="Audit log" aria-busy={events.isPlaceholderData}>
             <TableHeader>

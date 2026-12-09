@@ -2,6 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import type { RouteObject } from "react-router";
 import { server } from "@/test/msw";
+import { resetWidth, setWidth } from "@/test/width";
 import { makeCallLog, makeMe, makeTenant, renderRoutes } from "@/test/render";
 import type { Me } from "@/types/api";
 import { CallDetailRoute } from "./CallDetailSheet";
@@ -13,22 +14,8 @@ const routes: RouteObject[] = [
 ];
 const renderCallLogs = (path = "/call-logs", me?: Me) => renderRoutes(routes, { path, me });
 
-const original = { width: window.innerWidth, matchMedia: window.matchMedia };
-function phone(width: number) {
-  Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: width });
-  window.matchMedia = ((query: string) =>
-    ({
-      matches: width < 768 && query === "(max-width: 767px)",
-      media: query,
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    }) as unknown as MediaQueryList) as typeof window.matchMedia;
-}
-beforeEach(() => phone(375));
-afterEach(() => {
-  Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: original.width });
-  window.matchMedia = original.matchMedia;
-});
+beforeEach(() => setWidth(375));
+afterEach(resetWidth);
 
 const message = (overrides = {}) =>
   makeCallLog({ id: 201, caller_name: "Bea Cruz", disposition: "voicemail", callback_number: "+971509876543", ...overrides });
@@ -47,7 +34,7 @@ describe("Call logs as rows on a phone", () => {
   });
 
   it("keeps the table from 768 px", async () => {
-    phone(1024);
+    setWidth(1024);
     mockCallLogList();
     renderCallLogs();
     expect(await screen.findByRole("table", { name: "1 call" })).toBeInTheDocument();
