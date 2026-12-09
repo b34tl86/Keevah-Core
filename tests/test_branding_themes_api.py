@@ -134,6 +134,21 @@ def test_the_uploaded_font_needs_a_file_first(owner_client, db, allowed):
     assert allowed.font == "fira_sans"
 
 
+def test_an_uploaded_font_with_no_files_reads_as_fira_sans_and_saves_as_it_is(owner_client, db, allowed):
+    # A restored backup (or a hand edit) can leave font="uploaded" with no files: /auth/me already falls back.
+    allowed.font = "uploaded"
+    db.commit()
+    got = owner_client.get(url(allowed)).json()
+    assert got["font"] == "fira_sans" and got["fonts"] == []
+    assert me_branding(owner_client) is None or me_branding(owner_client)["font"] == "fira_sans"
+    # A save that leaves the typeface as stored isn't refused; only a change to the uploaded font needs a file.
+    resp = owner_client.put(url(allowed), headers=H, json={"brand_color": "#336699", "email_footer": None, "font": "uploaded"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["font"] == "fira_sans"
+    db.refresh(allowed)
+    assert allowed.brand_color == "#336699"
+
+
 def test_not_allowed_refuses_the_change_and_keeps_the_stored_values(owner_client, db, allowed):
     owner_client.put(url(allowed), headers=H, json={"brand_color": "#336699", "theme": "slate", "accent_color": "#ffee88"})
     allowed.branding_allowed = False

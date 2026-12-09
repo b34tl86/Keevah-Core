@@ -39,6 +39,9 @@ def _settings(db: Session, tenant: Tenant) -> BrandingSettingsOut:
     logos = brand_logos.urls(db, tenant.id)
     fonts = brand_fonts.files(db, tenant.id)
     c = branding.colours(tenant)
+    font = tenant.font if tenant.font in FONT_KEYS else "fira_sans"
+    if font == "uploaded" and not fonts:  # no files (a restore, a hand edit): Fira Sans, as /auth/me says (public())
+        font = "fira_sans"
     return BrandingSettingsOut(
         allowed=tenant.branding_allowed, brand_color=branding.safe_hex(tenant.brand_color),
         color_light=c.color_light, color_dark=c.color_dark, color_sidebar=c.color_sidebar,
@@ -46,8 +49,7 @@ def _settings(db: Session, tenant: Tenant) -> BrandingSettingsOut:
         theme=tenant.theme if tenant.theme in THEME_KEYS else "keevah",
         accent_color=branding.safe_hex(tenant.accent_color), sidebar_color=branding.safe_hex(tenant.sidebar_color),
         accent_light=c.accent_light, accent_dark=c.accent_dark,
-        font=tenant.font if tenant.font in FONT_KEYS else "fira_sans",
-        fonts=fonts, fonts_total_bytes=sum(f.bytes for f in fonts))
+        font=font, fonts=fonts, fonts_total_bytes=sum(f.bytes for f in fonts))
 
 
 def _allowed(scope: OrgScope) -> Tenant:
@@ -64,7 +66,8 @@ def get_branding(db: Session = Depends(get_db), scope: OrgScope = Depends(MANAGE
 @router.put("/tenants/{tenant_id}/branding", response_model=BrandingSettingsOut)
 def put_branding(body: BrandingIn, request: Request, db: Session = Depends(get_db), scope: OrgScope = Depends(MANAGE)):
     tenant = _allowed(scope)
-    if body.font == "uploaded" and not brand_fonts.has_any(db, tenant.id):
+    # Only a change to the uploaded font needs a file: a save that leaves it as stored goes through.
+    if body.font == "uploaded" and tenant.font != "uploaded" and not brand_fonts.has_any(db, tenant.id):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, NO_FONT_YET)
     new = {f: getattr(body, f) for f in BRAND_FIELDS}  # a missing one clears it
     new.update({f: getattr(body, f) for f in THEME_FIELDS if f in body.model_fields_set})  # only those sent

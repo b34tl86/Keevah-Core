@@ -15,7 +15,7 @@ import { errorMessage } from "@/lib/errors";
 import { FACE_URL, FACE_WEIGHT } from "@/theme/branding";
 import { FONT_SHEETS, loadFontSheets, type FontKey } from "@/theme/fonts";
 import { brandingApi, type BrandingSettings, type FontSlot } from "./api";
-import { fontStack, PREVIEW_FAMILY, typefaceLabel } from "./typefaces";
+import { fontStack, PREVIEW_FAMILY, SLOTS, slotLabel, typefaceLabel } from "./typefaces";
 
 const BUNDLED = Object.keys(FONT_SHEETS) as (keyof typeof FONT_SHEETS)[];
 const TYPEFACES: FontKey[] = ["fira_sans", "inter", "ibm_plex_sans", "noto_sans", "ibm_plex_sans_arabic", "uploaded"];
@@ -23,15 +23,6 @@ const NOTES: Partial<Record<FontKey, string>> = { fira_sans: "Keevah's own", ibm
 const NO_FILE = "Upload a font file first.";
 const FONT_LIMITS = ".woff2 or .woff, up to 500 KB per file and 1.5 MB in all. One variable font, or up to four weights.";
 const ALL_FONTS_MB = 1.5;
-
-const SLOTS: { slot: FontSlot; label: string }[] = [
-  { slot: "400", label: "Regular (400)" },
-  { slot: "500", label: "Medium (500)" },
-  { slot: "600", label: "Semibold (600)" },
-  { slot: "700", label: "Bold (700)" },
-  { slot: "variable", label: "Variable (all weights)" },
-];
-const slotLabel = (slot: string) => SLOTS.find((s) => s.slot === slot)?.label ?? slot;
 
 /** "40 KB", "1.2 MB". */
 function size(bytes: number): string {

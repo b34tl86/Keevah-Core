@@ -596,4 +596,18 @@ describe("per-person access and platform defaults", () => {
     // A key this build doesn't know is shown as it is.
     expect(eventSummary(event("branding.theme_changed", { changes: { theme: ["keevah", "ocean"] } }))).toBe("Theme: Keevah → ocean");
   });
+
+  it("says which font file was uploaded or removed, and when the typeface went back to Fira Sans", () => {
+    const upload = { slot: "700", bytes: 41000, sha256: "ab".repeat(32), filename: "acme-bold.woff2", licence_confirmed: true, replaced: [] };
+    expect(eventLabel("branding.font_uploaded")).toBe("Uploaded a font");
+    expect(eventSummary(event("branding.font_uploaded", upload))).toBe("Bold (700) · acme-bold.woff2");
+    expect(eventSummary(event("branding.font_uploaded", { ...upload, slot: "variable", filename: "acme-vf.woff2", replaced: ["400", "700"] }))).toBe(
+      "Variable (all weights) · acme-vf.woff2 · replaced Regular (400), Bold (700)",
+    );
+    expect(eventLabel("branding.font_removed")).toBe("Removed a font");
+    expect(eventSummary(event("branding.font_removed", { slot: "500" }))).toBe("Medium (500)");
+    expect(eventSummary(event("branding.font_removed", { slot: "400", font: ["uploaded", "fira_sans"] }))).toBe(
+      "Regular (400) · Typeface: Uploaded font → Fira Sans",
+    );
+  });
 });
