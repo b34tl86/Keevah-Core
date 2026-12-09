@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Themes, colours and fonts per organisation.** Under Settings → Branding, an organisation with branding allowed picks one of six themes, each with a light and a dark version: Keevah, Corporate Blue, Emerald, Slate, Sand and High Contrast. It can add an Accent and a Sidebar colour to its Brand colour; Keevah keeps text on each one readable (7:1 on High Contrast) and says what it changed. It can use Inter, IBM Plex Sans, Noto Sans or IBM Plex Sans Arabic instead of Fira Sans, or upload its own font after ticking that it has the right to use it. The preview switches between light and dark, and desktop and phone, and nothing changes until Save. Call emails take the theme's colours. Organisations branded before look exactly as they did. (#22)
+
 ### Fixed
 - **Reloading a page no longer signs you out later.** A reload could leave your sign-in out of step, and about 30 seconds later the next page you opened sent you to the sign-in page.
 

@@ -29,7 +29,11 @@ function mockApi() {
   mockAppointmentApi();
   server.use(
     http.get("/api/tenants/:id/branding", () =>
-      HttpResponse.json({ allowed: true, brand_color: null, color_light: null, color_dark: null, color_sidebar: null, email_footer: null, logo_light_url: null, logo_dark_url: null }),
+      HttpResponse.json({
+        allowed: true, brand_color: null, color_light: null, color_dark: null, color_sidebar: null, email_footer: null, logo_light_url: null,
+        logo_dark_url: null, theme: "keevah", accent_color: null, sidebar_color: null, accent_light: null, accent_dark: null, font: "fira_sans",
+        fonts: [], fonts_total_bytes: 0,
+      }),
     ),
     http.get("/api/tenants", () => HttpResponse.json([tenant])),
     http.get("/api/tenants/:id", () => HttpResponse.json(tenant)),
@@ -215,6 +219,13 @@ describe("the words people use", () => {
     ["zapier", "admin", "Webhooks"],
     ["right to be forgotten", "admin", "Caller data requests"],
     ["api token", "admin", "API tokens"],
+    ["theme", "admin", "Theme"],
+    ["high contrast", "admin", "Theme"],
+    ["font", "admin", "Typeface"],
+    ["typeface", "admin", "Typeface"],
+    ["upload font", "admin", "Typeface"],
+    ["accent", "admin", "Accent"],
+    ["sidebar colour", "admin", "Sidebar"],
   ] as const)("%s finds what it should for a %s", (query, role, label) => {
     expect(first(query, role)?.label).toBe(label);
   });

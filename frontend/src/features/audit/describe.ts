@@ -6,6 +6,8 @@ import { reportTitle } from "@/features/reports/types";
 import { FORMAT_TEXT, PAUSE_AUDIT_TEXT } from "@/features/reports/schedules/words";
 import type { AuditEvent, AuditOutcome } from "./api";
 import type { Tone } from "@/lib/status";
+import { THEMES } from "@/theme/themes";
+import { typefaceLabel } from "@/features/branding/typefaces";
 
 const LABELS: Record<string, string> = {
   "auth.login": "Signed in",
@@ -330,6 +332,15 @@ function showField(field: string, value: unknown): string {
   return show(value);
 }
 
+/** A branding value as the Branding page names it: a theme or typeface by its label, a colour as it is. */
+function brandingValue(field: string, value: unknown): string {
+  if (value === null || value === undefined) return "none";
+  const key = String(value);
+  if (field === "theme" && Object.hasOwn(THEMES, key)) return THEMES[key as keyof typeof THEMES].label;
+  if (field === "font") return typefaceLabel(key);
+  return key;
+}
+
 function show(value: unknown): string {
   if (value === null || value === undefined || value === "") return "—";
   if (typeof value === "object" && !Array.isArray(value)) {
@@ -563,7 +574,7 @@ export function eventSummary(event: AuditEvent): string {
   if ((event.action === "tenant.branding_updated" || event.action === "branding.theme_changed") && d.changes && typeof d.changes === "object") {
     // A logo says "changed" or "removed"; the colour and footer carry before and after.
     return Object.entries(d.changes as Record<string, unknown>).map(([field, v]) => Array.isArray(v)
-      ? `${fieldLabel(field)}: ${String(v[0] ?? "none")} → ${String(v[1] ?? "none")}` : `${fieldLabel(field)} ${String(v)}`).join(" · ");
+      ? `${fieldLabel(field)}: ${brandingValue(field, v[0])} → ${brandingValue(field, v[1])}` : `${fieldLabel(field)} ${String(v)}`).join(" · ");
   }
   const changes = d.changes as Record<string, [unknown, unknown]> | undefined;
   const edited = Array.isArray(d.edited) ? (d.edited as string[]) : [];

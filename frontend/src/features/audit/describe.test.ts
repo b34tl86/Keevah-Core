@@ -583,4 +583,17 @@ describe("per-person access and platform defaults", () => {
       "Brand colour: none → #336699 · Light logo changed · Dark logo removed",
     );
   });
+
+  it("names a theme and a typeface as the Branding page does", () => {
+    expect(
+      eventSummary(event("branding.theme_changed", {
+        changes: { theme: ["keevah", "high_contrast"], accent_color: [null, "#1a3d7c"], font: ["fira_sans", "uploaded"] },
+      })),
+    ).toBe("Theme: Keevah → High Contrast · Accent colour: none → #1a3d7c · Typeface: Fira Sans → Uploaded font");
+    expect(eventSummary(event("branding.theme_changed", { changes: { font: ["ibm_plex_sans_arabic", "inter"] } }))).toBe(
+      "Typeface: IBM Plex Sans Arabic → Inter",
+    );
+    // A key this build doesn't know is shown as it is.
+    expect(eventSummary(event("branding.theme_changed", { changes: { theme: ["keevah", "ocean"] } }))).toBe("Theme: Keevah → ocean");
+  });
 });
