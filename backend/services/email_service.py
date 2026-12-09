@@ -290,7 +290,7 @@ def format_call_email(tenant: Tenant, log: CallLog, *, details: bool = True, sum
     link_html = ""
     if call_link:
         link_html = f"""
-        <p style="margin: 20px 0 0 0; font-size: 14px;"><a href="{html.escape(call_link, quote=True)}" style="color: #1d4ed8;">View in Keevah</a></p>
+        <p style="margin: 20px 0 0 0; font-size: 14px;"><a href="{html.escape(call_link, quote=True)}" style="color: {brand.link_color if brand else '#1d4ed8'};">View in Keevah</a></p>
         """
 
     transcripts_html = ""
