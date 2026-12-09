@@ -6,9 +6,11 @@ import hashlib
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response, UploadFile, status
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from backend.dependencies import get_current_user, get_db, org_scope
+from backend.middleware.rate_limit import limiter
 from backend.models import Tenant, User
 from backend.permissions import Cap
 from backend.schemas.common import Blankable
@@ -23,6 +25,7 @@ NO_FONT_YET = "Upload a font file first."
 Variant = Literal["light", "dark"]
 FontSlot = Literal["400", "500", "600", "700", "variable"]  # brand_fonts.SLOTS
 FILENAME_MAX = 100
+FONT_UPLOAD_LIMIT = "20/hour"  # per person: each check is a child process's work, as waiting audio's conversions are
 # A served font: kept a year (a changed file is a new URL), never sniffed as anything else, for this origin only.
 FONT_HEADERS = {"Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff",
                 "Cross-Origin-Resource-Policy": "same-origin"}
@@ -136,27 +139,51 @@ def _clean_filename(name: str | None) -> str:
     return kept.strip()[:FILENAME_MAX]
 
 
+def _per_person(request: Request) -> str:
+    return f"user:{getattr(request.state, 'user_id', 'anonymous')}"
+
+
+def _saved_at_the_same_moment(exc: Exception) -> bool:
+    """Another upload to the slot got there first (the unique row), or SQLite was busy with one."""
+    return isinstance(exc, IntegrityError) or "locked" in str(getattr(exc, "orig", exc)).lower()
+
+
 @router.put("/tenants/{tenant_id}/branding/font/{slot}", response_model=BrandingSettingsOut)
+@limiter.limit(FONT_UPLOAD_LIMIT, key_func=_per_person)
 async def upload_font(slot: FontSlot, file: UploadFile, request: Request,
                       licence_confirmed: Annotated[bool, Form()] = False, db: Session = Depends(get_db),
                       scope: OrgScope = Depends(MANAGE)):
-    """A WOFF2 or WOFF (by its signature), up to 500 KB, checked and stored as WOFF2 (brand_fonts.reencode). A
+    """A WOFF2 or WOFF (by its signature), up to 500 KB, checked and stored as WOFF2 (brand_fonts.check). A
     variable font replaces the weights, and a weight replaces the variable font."""
     tenant = _allowed(scope)
     if not licence_confirmed:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, brand_fonts.NO_LICENCE)
     data = await file.read(brand_fonts.MAX_FILE + 1)
     try:
-        woff2, low, high = await asyncio.to_thread(brand_fonts.reencode, data, slot)
-        filename = _clean_filename(file.filename)
-        brand_fonts.save(db, tenant.id, slot, woff2, low, high, filename)
+        woff2, low, high = await brand_fonts.check(data, slot)
     except brand_fonts.FontProblem as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
-    audit_service.record_in(db, scope, "branding.font_uploaded", request=request, target_type="tenant",
-                            target_id=tenant.id, details={"slot": slot, "bytes": len(woff2),
-                                                          "sha256": hashlib.sha256(woff2).hexdigest(),
-                                                          "filename": filename, "licence_confirmed": True})
-    db.commit()
+    except brand_fonts.FontsBusy:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, brand_fonts.BUSY) from None
+    except brand_fonts.CheckUnavailable:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, brand_fonts.UNAVAILABLE) from None
+    filename = _clean_filename(file.filename)
+    try:
+        replaced = brand_fonts.save(db, tenant.id, slot, woff2, low, high, filename)
+        audit_service.record_in(db, scope, "branding.font_uploaded", request=request, target_type="tenant",
+                                target_id=tenant.id, details={"slot": slot, "bytes": len(woff2),
+                                                              "sha256": hashlib.sha256(woff2).hexdigest(),
+                                                              "filename": filename, "licence_confirmed": True,
+                                                              "replaced": replaced})
+        db.commit()
+    except brand_fonts.FontProblem as exc:
+        db.rollback()
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
+    except (IntegrityError, OperationalError) as exc:
+        db.rollback()
+        if not _saved_at_the_same_moment(exc):
+            raise
+        raise HTTPException(status.HTTP_409_CONFLICT, brand_fonts.CONFLICT) from None
     return _settings(db, tenant)
 
 

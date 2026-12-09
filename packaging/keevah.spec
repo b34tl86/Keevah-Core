@@ -30,9 +30,13 @@ datas += copy_metadata("email-validator") + copy_metadata("google-genai")
 # loaded by name, which PyInstaller can't follow: uvicorn's loop, protocol and lifespan classes, and the
 # passlib handler behind CryptContext(schemes=["bcrypt"]). The backup locations load smbclient and boto3 only when
 # a share or a bucket is used; botocore reads its service models from data files.
-# reportlab's pdfbase._fontdata loads its encodings and widths by name.
+# reportlab's pdfbase._fontdata loads its encodings and widths by name. Uploaded fonts (backend/services/font_check.py,
+# run as `keevah _fontcheck`): fontTools loads each table's module by its tag (ttLib.getTableModule). It lists them for
+# freezers (tables._moduleFinderHint); collected here too, so none is ever missed. brotli, and what the self-check
+# builds its font with, are plain imports PyInstaller follows.
 hiddenimports = (collect_submodules("uvicorn") + collect_submodules("passlib.handlers")
-                 + ["smbclient", "smbprotocol", "boto3", "botocore"] + collect_submodules("reportlab.pdfbase"))
+                 + ["smbclient", "smbprotocol", "boto3", "botocore"] + collect_submodules("reportlab.pdfbase")
+                 + collect_submodules("fontTools.ttLib.tables"))
 datas += collect_data_files("botocore") + collect_data_files("boto3")
 # Report downloads: the fonts embedded in PDFs, and reportlab's and arabic_reshaper's data files.
 datas += ([(str(ROOT / "backend" / "assets" / "fonts"), "backend/assets/fonts")]

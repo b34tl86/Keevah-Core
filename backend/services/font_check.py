@@ -4,13 +4,16 @@ SVG or bitmap glyphs, no signatures, few name records) and written out again as 
 as it came: every kept table is parsed and written afresh, and WOFF metadata and private data are dropped.
 
 fontTools isn't built for hostile input: a crafted 120 KB WOFF2 that passes every size check keeps it busy for 40
-seconds. So brand_fonts.reencode runs this file as its own process (`python -I -B font_check.py <slot>`, the upload on
-standard input), with a time limit there and a memory and CPU limit here. Run that way it imports only the standard
-library and fontTools, so keep it free of backend imports."""
+seconds. So brand_fonts.reencode runs this file as its own process, the upload on standard input: `python -I -B
+font_check.py <slot>` from source, `keevah _fontcheck <slot>` in the packages (packaging/launcher.py). The time limit
+is set there, the memory and CPU limits here (_limit_resources). Run that way it imports only the standard library
+and fontTools, so keep it free of backend imports."""
 import json
 import logging
+import os
 import struct
 import sys
+from contextlib import suppress
 from io import BytesIO
 
 from fontTools.ttLib import TTFont
@@ -170,12 +173,22 @@ def _cut_names(font: TTFont) -> None:
 
 
 def _limit_resources() -> None:
+    """The child's own limits, set before it reads the upload: at most MEMORY_LIMIT of address space and CPU_SECONDS of
+    CPU, each lowered to the system's hard limit when that is lower, and a lower priority than the server. A limit
+    the system won't set is skipped; the server's time limit still ends the child. Windows has no such limits: there
+    the time limit is all there is."""
+    if hasattr(os, "nice"):
+        with suppress(OSError):
+            os.nice(10)
     try:
         import resource
-    except ImportError:  # not on Windows; the server's time limit still applies
+    except ImportError:  # Windows
         return
-    resource.setrlimit(resource.RLIMIT_AS, (MEMORY_LIMIT, MEMORY_LIMIT))
-    resource.setrlimit(resource.RLIMIT_CPU, (CPU_SECONDS, CPU_SECONDS))
+    for kind, wanted in ((resource.RLIMIT_AS, MEMORY_LIMIT), (resource.RLIMIT_CPU, CPU_SECONDS)):
+        with suppress(ValueError, OSError):
+            _soft, hard = resource.getrlimit(kind)
+            limit = wanted if hard == resource.RLIM_INFINITY or hard < 0 else min(wanted, hard)
+            resource.setrlimit(kind, (limit, limit))
 
 
 def main(argv: list[str]) -> int:

@@ -13,7 +13,7 @@ from fontTools.ttLib.tables._g_l_y_f import Glyph
 GLYPHS = (".notdef", "space", "A", "B")
 SECRET_NAME = "Designer notes that never leave the upload"  # name ID 9, which the upload drops
 FIXED_TIME = 3_900_000_000  # head.created and head.modified (seconds since 1904), so a font is the same every time
-SVG_DOC = '<svgxmlns="http://www.w3.org/2000/svg" id="glyph2"><script>alert(1)</script></svg>'
+SVG_DOC = '<svg xmlns="http://www.w3.org/2000/svg" id="glyph2"><script>alert(1)</script></svg>'
 
 
 def _box(x0=50, y0=0, x1=450, y1=700) -> Glyph:

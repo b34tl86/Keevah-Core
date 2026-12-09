@@ -10,7 +10,8 @@ read: in the package it is the bundle, which holds pyproject.toml and the built 
 
 The launcher stays in charge while Keevah runs. It starts the backend, and the telephony service on Linux, as two
 child processes, by running this same program again with an internal command (_backend, _telephony): a packaged app
-has no `python -m`. Ctrl+C stops both, and if either one stops, so does the other, as in scripts/run.sh.
+has no `python -m`. The backend does the same to check an uploaded font in a child of its own (_fontcheck). Ctrl+C
+stops both, and if either one stops, so does the other, as in scripts/run.sh.
 
 A restore asked for in the dashboard (Settings → Backups) is written to <data folder>/restore/request.json. The
 launcher looks for it every second while Keevah runs, and once before starting: it stops both services, swaps the
@@ -789,6 +790,51 @@ def serve_telephony(argv: list[str]) -> int:
     return 0
 
 
+def check_font(argv: list[str]) -> int:
+    """`keevah _fontcheck <slot>`: one uploaded font checked in a child of the backend (backend/services/font_check.py,
+    the upload on standard input). The package has no Python to run it with, so it runs as this program."""
+    from backend.services import font_check
+
+    return font_check.main(["font_check", *argv])
+
+
+def check_fonts() -> None:
+    """For the self-check: a small variable font, made here, goes through the upload check as the backend runs it
+    (in the package, `keevah _fontcheck`), so fontTools' table modules and brotli must be in the bundle."""
+    from io import BytesIO
+
+    from fontTools.fontBuilder import FontBuilder
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+
+    from backend.services import brand_fonts
+
+    def box():
+        pen = TTGlyphPen(None)
+        pen.moveTo((50, 0))
+        pen.lineTo((50, 700))
+        pen.lineTo((450, 700))
+        pen.lineTo((450, 0))
+        pen.closePath()
+        return pen.glyph()
+
+    builder = FontBuilder(unitsPerEm=1000, isTTF=True)
+    builder.setupGlyphOrder([".notdef", "A"])
+    builder.setupCharacterMap({0x41: "A"})
+    builder.setupGlyf({".notdef": box(), "A": box()})
+    builder.setupHorizontalMetrics({".notdef": (500, 50), "A": (500, 50)})
+    builder.setupHorizontalHeader(ascent=800, descent=-200)
+    builder.setupNameTable({"familyName": "Self Check", "styleName": "Regular"})
+    builder.setupOS2()
+    builder.setupPost()
+    builder.setupFvar(axes=[("wght", 100, 400, 900, "Weight")], instances=[])
+    builder.setupStat([{"tag": "wght", "name": "Weight", "values": [{"value": 400, "name": "Regular", "flags": 2}]}])
+    builder.font.flavor = "woff2"
+    upload = BytesIO()
+    builder.font.save(upload)
+    woff2, low, high = brand_fonts.reencode(upload.getvalue(), "variable")
+    assert woff2[:4] == b"wOF2" and (low, high) == (100, 900), "uploaded fonts"
+
+
 def self_check(argv: list[str]) -> int:
     """For the package build: what the app only loads when it needs it is in the bundle (KEEVAH_ENV_FILE set)."""
     import audioop  # noqa: F401  (call audio)
@@ -843,13 +889,15 @@ def self_check(argv: list[str]) -> int:
                       rows=[{"name": "أحمد"}], total_rows=1, page=1, page_size=1)])
     assert exporters.to_pdf(report)[:4] == b"%PDF", "report PDFs"
     assert exporters.to_xlsx(report)[:2] == b"PK", "report Excel files"
+    check_fonts()  # uploaded fonts: fontTools and brotli, through `keevah _fontcheck`
     version = system_status.app_version()
     assert version == app_version(), f"the app reports version {version}"
     print(f"Self-check passed: Keevah {version}")
     return 0
 
 
-INTERNAL = {"_backend": serve_backend, "_telephony": serve_telephony, "_selfcheck": self_check}
+INTERNAL = {"_backend": serve_backend, "_telephony": serve_telephony, "_selfcheck": self_check,
+            "_fontcheck": check_font}
 
 
 # ------------------------------------------------------------------ the command line
