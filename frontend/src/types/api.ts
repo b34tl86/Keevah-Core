@@ -45,11 +45,11 @@ export interface Branding {
   /** fira_sans, inter, ibm_plex_sans, noto_sans, ibm_plex_sans_arabic or uploaded. */
   font: string;
   /** The uploaded font's @font-face files, when font is "uploaded". */
-  font_faces: FontFace[];
+  font_faces: BrandFontFace[];
 }
 
 /** One @font-face of the uploaded font: weight is "400", or "300 700" for a variable font. */
-export interface FontFace {
+export interface BrandFontFace {
   url: string;
   weight: string;
 }

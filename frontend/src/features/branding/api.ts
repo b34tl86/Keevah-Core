@@ -25,7 +25,7 @@ export interface BrandingSettings {
   fonts_total_bytes: number;
 }
 
-/** An uploaded font file (slot: regular, medium, semibold, bold or variable). */
+/** An uploaded font file: slot "400", "500", "600", "700" or "variable"; weight "400", or "300 700" for the variable font. */
 export interface FontFile {
   slot: string;
   bytes: number;

@@ -22,7 +22,7 @@ import pyrage
 import pytest
 from pyrage import x25519
 from sqlalchemy import select
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
 
 from backend.config import settings
 from backend.models import AuditEvent, Incident, SystemSetting
@@ -327,6 +327,46 @@ def test_restore_from_decrypted_archive(tmp_path, live):
     aside = sorted(p.name.split(".before-restore-")[0] for p in root.rglob("*.before-restore-*"))
     assert aside == [".env", "failed_ingest", "keevah.db", "keevah.db-wal", "knowledge"]
     assert not (root / "restore-staging").exists()
+
+
+def test_restoring_a_v1_21_0_backup_starts_on_the_keevah_theme_with_fira_sans(tmp_path):
+    """#22: a backup from before themes has no theme, colour or font columns and no brand_fonts table. Restored and
+    started (create_all, then the migrations, as the app's start-up runs them), its organisation is on the Keevah
+    theme with Fira Sans, and the font table is there, empty."""
+    from sqlalchemy import text
+
+    from backend.database import Base, get_engine, run_migrations
+    from tests.conftest import make_tenant
+
+    root = tmp_path / "live"
+    root.mkdir()
+    sources = make_install(root, rows=1)
+    old = get_engine(f"sqlite:///{sources.database}")
+    Base.metadata.create_all(old)
+    with Session(old) as db:
+        tenant_id = make_tenant(db, "Branded in 1.21", "old").id
+    with old.begin() as conn:  # the v1.21.0 shape
+        conn.execute(text("UPDATE tenants SET branding_allowed = 1, brand_color = '#ffd200'"))
+        for column in ("theme", "accent_color", "sidebar_color", "font", "signin_welcome"):
+            conn.execute(text(f"ALTER TABLE tenants DROP COLUMN {column}"))
+        conn.execute(text("DROP TABLE brand_fonts"))
+    old.dispose()
+    plain = build(sources, tmp_path)
+    target = restored_root(tmp_path)
+
+    assert restore_backup.main([str(plain), "--decrypted", "--apply", "--root", str(target)], stdin=NoStdin()) == 0
+
+    restored = get_engine(f"sqlite:///{target / 'keevah.db'}")
+    try:
+        Base.metadata.create_all(restored)
+        run_migrations(restored)
+        with restored.connect() as conn:
+            row = conn.execute(text("SELECT theme, font, accent_color, sidebar_color, brand_color FROM tenants "
+                                    "WHERE id = :id"), {"id": tenant_id}).one()
+            assert tuple(row) == ("keevah", "fira_sans", None, None, "#ffd200")
+            assert conn.execute(text("SELECT count(*) FROM brand_fonts")).scalar() == 0
+    finally:
+        restored.dispose()
 
 
 def test_restore_refuses_bad_checksum(tmp_path, live, capsys):

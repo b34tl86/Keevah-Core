@@ -179,6 +179,11 @@ ROWS: list[Row] = [
     Row("PUT", "/api/tenants/{tenant_id}/branding/logo/{variant}", outsider(ADMINS, HIDDEN)),
     Row("DELETE", "/api/tenants/{tenant_id}/branding/logo/{variant}", outsider(ADMINS, HIDDEN)),
     Row("GET", "/api/branding/logo/{variant}", outsider(EVERYONE, HIDDEN)),
+    # Uploaded fonts: branding.manage, as above (past the guard: 422, no file; removing Harbourline's 400 answers 200).
+    Row("PUT", "/api/tenants/{tenant_id}/branding/font/{slot}", outsider(ADMINS, HIDDEN)),
+    Row("DELETE", "/api/tenants/{tenant_id}/branding/font/{slot}", outsider(ADMINS, HIDDEN)),
+    # The font itself: anyone using the organisation named in the path (Harbourline has one); the outsider gets 404.
+    Row("GET", "/api/branding/font/{tenant_id}/{name}", outsider(EVERYONE, HIDDEN), params={"name": "font_name"}),
     # --- people
     Row("GET", "/api/users", outsider(SUPER, DENY)),
     Row("POST", "/api/users", outsider(SUPER, DENY)),
@@ -436,13 +441,20 @@ def _a_shared_template(world, db):
 
 @pytest.fixture(autouse=True)
 def _branding_on_with_a_logo(world, db):
-    """Harbourline has branding allowed and a light logo."""
-    from backend.models import BrandLogo
+    """Harbourline has branding allowed and a light logo, and an uploaded font in its 400 slot."""
+    import hashlib
+
+    from backend.models import BrandFont, BrandLogo
 
     world.tenant_a.branding_allowed = True
     db.add(BrandLogo(tenant_id=world.tenant_a.id, variant="light", content_type="image/png", data=b"png"))
+    digest = hashlib.sha256(b"wOF2").hexdigest()
+    db.add(BrandFont(tenant_id=world.tenant_a.id, slot="400", data=b"wOF2", sha256=digest, weight_min=400, weight_max=400,
+                     filename="Brand.woff2"))
     db.commit()
     world.ids["variant"] = "light"
+    world.ids["slot"] = "400"
+    world.ids["font_name"] = f"400.{digest[:16]}.woff2"
 
 
 def _send(client, row: Row, world) -> int:
