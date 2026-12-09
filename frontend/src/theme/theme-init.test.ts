@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { ACTIVE_ORG_KEY, setActiveOrgId } from "@/auth/active-org";
 import type { Branding } from "@/types/api";
 import { applyBranding, brandCss, lookCss, lookFrom, type OrgLook } from "./branding";
+import { THEME_KEYS, THEME_VARS } from "./themes";
 
 // The sheets as the build names them (vitest serves them from node_modules instead).
 vi.mock("./fonts", async (importOriginal) => {
@@ -44,16 +45,27 @@ const brand: Branding = {
   logo_dark_url: null,
 };
 const face = (slot: string) => `/api/branding/font/7/${slot}.0123456789abcdef.woff2`;
-const BRANDINGS: Array<[string, Branding]> = [
-  ["v1.21.0's look", brand],
-  ["Sand with Inter and an accent", { ...brand, theme: "sand", font: "inter", accent_light: "#dbe8ff", accent_dark: "#1d2a44" }],
-  ["High Contrast with an uploaded font", {
-    ...brand, theme: "high_contrast", font: "uploaded",
-    font_faces: [{ url: face("400"), weight: "400" }, { url: face("700"), weight: "700" }],
-  }],
-  ["Emerald alone, in IBM Plex Sans Arabic", { ...brand, theme: "emerald", color_light: null, color_dark: null, color_sidebar: null, font: "ibm_plex_sans_arabic" }],
-  ["a variable uploaded font", { ...brand, font: "uploaded", font_faces: [{ url: face("variable"), weight: "100 900" }] }],
-];
+const COLOURS = {
+  "no colours": { color_light: null, color_dark: null, color_sidebar: null, accent_light: null, accent_dark: null },
+  brand: { accent_light: null, accent_dark: null },
+  "brand and accent": { accent_light: "#dbe8ff", accent_dark: "#1d2a44" },
+};
+const FONTS = ["fira_sans", "inter", "ibm_plex_sans", "noto_sans", "ibm_plex_sans_arabic", "uploaded"];
+/** Every theme × every typeface × with and without the organisation's colours. */
+const BRANDINGS: Array<[string, string, string, Branding]> = THEME_KEYS.flatMap((theme) =>
+  FONTS.flatMap((font) =>
+    Object.entries(COLOURS).map(([colours, given]): [string, string, string, Branding] => [theme, font, colours, {
+      ...brand,
+      ...given,
+      theme,
+      font,
+      // A variable font without colours, single weights with them.
+      font_faces: font !== "uploaded" ? [] : colours === "no colours"
+        ? [{ url: face("variable"), weight: "100 900" }]
+        : [{ url: face("400"), weight: "400" }, { url: face("700"), weight: "700" }],
+    }]),
+  ),
+);
 
 afterEach(() => {
   unpaint();
@@ -100,7 +112,7 @@ describe("theme-init.js branding", () => {
     expect(style()).toBeNull();
   });
 
-  it.each(["/login", "/forgot-password", "/welcome", "/set-password", "/login/"])("never brands the sign-in page %s", (path) => {
+  it.each(["/login", "/forgot-password", "/welcome", "/set-password", "/login/", "/LOGIN", "/Set-Password"])("never brands the sign-in page %s", (path) => {
     setActiveOrgId(7);
     cache(cached);
     window.history.replaceState(null, "", path);
@@ -128,16 +140,38 @@ describe("theme-init.js branding", () => {
 });
 
 describe("theme-init.js, the v2 cache", () => {
-  it.each(BRANDINGS)("paints the same CSS and font links as applyBranding: %s", (_, b) => {
+  it.each(BRANDINGS)("paints the same CSS and font links as applyBranding: %s, %s, %s", (_t, _f, _c, b) => {
     setActiveOrgId(7);
     applyBranding(b, 7);
-    const css = style()!.textContent;
+    const css = style()?.textContent ?? null;
     const links = hrefs();
     unpaint();
     run();
-    expect(style()!.textContent).toBe(css);
+    expect(style()?.textContent ?? null).toBe(css);
     expect(hrefs()).toEqual(links);
     expect(fontLinks().every((l) => l.rel === "stylesheet")).toBe(true);
+  });
+
+  it("accepts exactly the variables a look sets: the theme's, the same list as THEME_VARS", () => {
+    const listed = /var VARS = (\[[^\]]*\]);/.exec(code)?.[1];
+    expect(listed).toBeDefined();
+    expect(JSON.parse(listed!)).toEqual([...THEME_VARS]);
+    for (const [, , , b] of BRANDINGS) {
+      const look = lookFrom(b);
+      for (const name of [...Object.keys(look?.light ?? {}), ...Object.keys(look?.dark ?? {})]) expect(THEME_VARS).toContain(name);
+    }
+  });
+
+  it("paints no variable a look never sets: not the ring, the yellow or the font", () => {
+    setActiveOrgId(7);
+    const light = { ring: "#ffffff", wayfinding: "#ffffff", "org-font": "#fff" };
+    cache({ v: 2, tenantId: 7, signin: null, look: { light: { ...light, background: "#f6f2ea" }, dark: light, font: null } });
+    run();
+    expect(style()!.textContent).toBe(":root:not(.dark){--background:#f6f2ea;}");
+    unpaint();
+    cache({ v: 2, tenantId: 7, signin: null, look: { light, dark: light, font: null } });
+    run();
+    expect(style()).toBeNull();
   });
 
   it("keeps its lookCss identical to branding.ts's", () => {
@@ -145,7 +179,7 @@ describe("theme-init.js, the v2 cache", () => {
     expect(source).toBeDefined();
     const copy = new Function(`${source}; return lookCss;`)() as (look: OrgLook) => string;
     const looks: OrgLook[] = [
-      ...BRANDINGS.map(([, b]) => lookFrom(b)!),
+      ...BRANDINGS.flatMap(([, , , b]) => lookFrom(b) ?? []),
       { light: {}, dark: {}, font: null },
       { light: { primary: "#000000" }, dark: {}, font: null },
       { light: {}, dark: { primary: "#ffffff" }, font: { family: "Inter", links: ["/assets/400-a.css"], faces: [] } },

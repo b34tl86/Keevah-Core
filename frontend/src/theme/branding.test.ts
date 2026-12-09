@@ -1,6 +1,6 @@
 import type { Branding } from "@/types/api";
 import { applyBranding, brandCss, lookCss, lookFrom, type OrgLook } from "./branding";
-import { FONT_SHEETS } from "./fonts";
+import { FONT_SHEETS, loadFontSheets } from "./fonts";
 import { THEME_VARS, THEMES } from "./themes";
 
 const brand: Branding = {
@@ -21,9 +21,12 @@ const lightBlock = (css: string) => /:root:not\(\.dark\)\{([^}]*)\}/.exec(css)?.
 const darkBlock = (css: string) => /:root\.dark\{([^}]*)\}/.exec(css)?.[1] ?? "";
 const face = (slot: string, hash = "0123456789abcdef") => `/api/branding/font/7/${slot}.${hash}.woff2`;
 
+const previews = () => [...document.querySelectorAll<HTMLLinkElement>("link[data-font-preview]")];
+const linksTo = (href: string) => [...document.querySelectorAll("link")].filter((l) => l.getAttribute("href") === href);
+
 afterEach(() => {
   applyBranding(null, null);
-  for (const l of fontLinks()) l.remove();
+  for (const l of [...fontLinks(), ...previews()]) l.remove();
   localStorage.clear();
 });
 
@@ -262,6 +265,34 @@ describe("typefaces", () => {
     expect(fontLinks().map((l) => l.getAttribute("href"))).toEqual(FONT_SHEETS.noto_sans);
     applyBranding({ ...brand, font: "uploaded", font_faces: [{ url: face("variable"), weight: "100 900" }] }, 7);
     expect(fontLinks()).toHaveLength(0);
+  });
+
+  it("keeps the typeface previews (loadFontSheets) when it applies a look", () => {
+    loadFontSheets("noto_sans");
+    applyBranding({ ...brand, font: "inter" }, 7);
+    expect(previews().map((l) => l.getAttribute("href"))).toEqual(FONT_SHEETS.noto_sans);
+    expect(fontLinks().map((l) => l.getAttribute("href"))).toEqual(FONT_SHEETS.inter);
+    applyBranding(null, 9);
+    expect(previews().map((l) => l.getAttribute("href"))).toEqual(FONT_SHEETS.noto_sans);
+    expect(fontLinks()).toHaveLength(0);
+  });
+
+  it("shares one link between a preview and the active font, whichever comes first, and keeps it for the other", () => {
+    loadFontSheets("inter");
+    applyBranding({ ...brand, font: "inter" }, 7);
+    for (const href of FONT_SHEETS.inter) expect(linksTo(href), href).toHaveLength(1);
+    expect(fontLinks().map((l) => l.getAttribute("href"))).toEqual(FONT_SHEETS.inter);
+    applyBranding(null, 9); // the preview still needs them
+    expect(previews().map((l) => l.getAttribute("href"))).toEqual(FONT_SHEETS.inter);
+    expect(fontLinks()).toHaveLength(0);
+
+    for (const l of previews()) l.remove();
+    applyBranding({ ...brand, font: "noto_sans" }, 7);
+    loadFontSheets("noto_sans");
+    for (const href of FONT_SHEETS.noto_sans) expect(linksTo(href), href).toHaveLength(1);
+    applyBranding({ ...brand, font: "inter" }, 7); // the organisation moves on; the preview keeps Noto
+    expect(previews().map((l) => l.getAttribute("href"))).toEqual(FONT_SHEETS.noto_sans);
+    expect(fontLinks().map((l) => l.getAttribute("href"))).toEqual(FONT_SHEETS.inter);
   });
 
   it("switching from tenant 7 (Sand, Inter) to tenant 9 (null) removes the style, every font link and the cache", () => {
