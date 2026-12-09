@@ -1,6 +1,8 @@
 // Runs after `vite build`. Fails the build when:
 //   - the JS needed for first load is over 200 KB gzip, or a lazy route chunk is over 80 KB gzip;
-//   - dist/index.html contains an inline <script> or style="" (the CSP allows only same-origin files).
+//   - dist/index.html contains an inline <script> or style="" (the CSP allows only same-origin files);
+//   - a stylesheet the page links declares a bundled font other than Fira Sans (src/theme/fonts.ts links those
+//     only for an organisation that uses one).
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,6 +27,10 @@ const assets = readdirSync(join(DIST, "assets"))
   .filter((file) => statSync(join(DIST, file)).isFile());
 
 const initialJs = [...referenced].filter((f) => f.endsWith(".js"));
+for (const f of [...referenced].filter((f) => f.endsWith(".css"))) {
+  const font = /font-family:\s*["']?(Inter|IBM Plex Sans|Noto Sans)/.exec(readFileSync(join(DIST, f), "utf8"));
+  if (font) problems.push(`${f} declares ${font[1]}, which should load only for an organisation that uses it`);
+}
 const initialKb = initialJs.reduce((sum, f) => sum + kb(f), 0);
 const css = assets.filter((f) => f.endsWith(".css"));
 const lazy = assets.filter((f) => f.endsWith(".js") && !referenced.has(f));
