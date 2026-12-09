@@ -87,7 +87,7 @@ export function MemberPicker({
                     role="checkbox"
                     aria-checked={on}
                     onClick={() => toggle(person.user_id)}
-                    className="flex min-h-11 w-full items-center gap-3 rounded-md px-2 py-1.5 text-start outline-none hover:bg-accent focus-visible:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50 sm:min-h-0"
+                    className="flex min-h-11 w-full items-center gap-3 rounded-md px-2 py-1.5 text-start outline-none hover:bg-muted focus-visible:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 sm:min-h-0"
                   >
                     <span
                       aria-hidden="true"

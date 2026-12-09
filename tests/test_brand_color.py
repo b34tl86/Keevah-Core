@@ -120,9 +120,9 @@ PINNED = {
     ("sand", "#ffd200"): ("#846b00", "#695500", "#ffd200", "#ffd200", "#7d6600"),
     ("sand", "#1a3d7c"): ("#1a3d7c", "#1a3d7c", "#6289cf", "#5f86cc", "#1a3d7c"),
     ("sand", "#00c2ff"): ("#00779e", "#005e7e", "#00c2ff", "#00c2ff", "#007196"),
-    ("high_contrast", "#ffd200"): ("#695500", "#695500", "#ffd200", "#ffd200", "#695500"),
+    ("high_contrast", "#ffd200"): ("#695500", "#504000", "#ffd200", "#ffd200", "#695500"),
     ("high_contrast", "#1a3d7c"): ("#1a3d7c", "#1a3d7c", "#769fe7", "#6d96dd", "#1a3d7c"),
-    ("high_contrast", "#00c2ff"): ("#005e7e", "#005e7e", "#00c2ff", "#00c2ff", "#005e7e"),
+    ("high_contrast", "#00c2ff"): ("#005e7e", "#004760", "#00c2ff", "#00c2ff", "#005e7e"),
 }
 
 
@@ -197,3 +197,34 @@ def test_colours_none_when_unset_or_not_a_colour():
     assert colours(_tenant()) == colours(_tenant(brand_color="red;}", sidebar_color="nope", accent_color="x"))
     assert colours(_tenant()).color_light is None and colours(_tenant()).accent_light is None
     assert colours(_tenant(sidebar_color="#1a3d7c")).color_sidebar == "#1a3d7c"
+
+
+# --- the sidebar's quieter text (#22 review): 80 % white over the sidebar, at the theme's ratio ---
+
+SIDEBAR_HC_FFD200 = "#504000"  # pinned in frontend/src/lib/brand-color.test.ts too
+SIDEBAR_HC_E11D48 = "#830023"
+
+# A spread of brand and sidebar colours: the 4×4×4 cube, plus the ones the review named.
+SIDEBAR_SPREAD = [f"#{r:02x}{g:02x}{b:02x}" for r in (0, 0x55, 0xAA, 0xFF) for g in (0, 0x55, 0xAA, 0xFF)
+                  for b in (0, 0x55, 0xAA, 0xFF)] + ["#ffd200", "#e11d48", "#2563eb", "#00c2ff", "#1a3d7c", "#7a4a1c"]
+
+
+def _quiet(sidebar):
+    """--sidebar-muted-foreground, color-mix(in srgb,#fff 80%,<sidebar>), as the browser mixes it (half up)."""
+    h = normalise(sidebar)
+    return "#" + "".join(f"{math.floor(255 * 0.8 + int(h[i:i + 2], 16) * 0.2 + 0.5):02x}" for i in (1, 3, 5))
+
+
+@pytest.mark.parametrize("key", THEME_KEYS)
+def test_the_sidebars_quieter_text_reaches_the_themes_ratio(key):
+    short = [(c, s) for c in SIDEBAR_SPREAD if contrast(_quiet(s := for_sidebar(c, key)), s) < ratio(key)]
+    assert short == []
+
+
+def test_the_review_vectors_on_high_contrast():
+    # 80 % white over #695500 was 5.32:1, and over the red's sidebar 4.83:1.
+    for c in ("#ffd200", "#e11d48"):
+        s = for_sidebar(c, "high_contrast")
+        assert contrast(_quiet(s), s) >= 7 and contrast(s, "#ffffff") >= 7
+    assert for_sidebar("#ffd200", "high_contrast") == SIDEBAR_HC_FFD200
+    assert for_sidebar("#e11d48", "high_contrast") == SIDEBAR_HC_E11D48

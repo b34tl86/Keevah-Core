@@ -83,10 +83,11 @@ function toHex(lightness: number, chroma: number, hue: number): string {
   );
 }
 
-/** Moves the colour's OKLCH lightness (hue kept) until it reaches `ratio` against every colour in `against`. */
-function adjust(hex: string, against: string[], direction: 1 | -1, ratio = MIN_CONTRAST): string {
+/** Moves the colour's OKLCH lightness (hue kept) until it reaches `ratio` against every colour in `against`, and
+ *  `also` holds for it when given. */
+function adjust(hex: string, against: string[], direction: 1 | -1, ratio = MIN_CONTRAST, also?: (c: string) => boolean): string {
   const start = normalise(hex);
-  const passes = (c: string) => against.every((a) => contrast(c, a) >= ratio);
+  const passes = (c: string) => against.every((a) => contrast(c, a) >= ratio) && (!also || also(c));
   if (passes(start)) return start;
   let [lightness, chroma, hue] = toOklch(start);
   for (let i = 0; i < 101; i++) {
@@ -103,9 +104,23 @@ export const forWhiteText = (hex: string, theme = "keevah"): string => {
   return adjust(hex, [t.light["primary-foreground"]!, t.light.background!, t.light.card!], -1, t.ratio);
 };
 
-/** Light sidebar: darken until white text reaches 7:1 (or the theme's ratio, if higher). */
-export const forSidebar = (hex: string, theme = "keevah"): string =>
-  adjust(hex, ["#ffffff"], -1, Math.max(SIDEBAR_CONTRAST, themeOf(theme).ratio));
+/** The sidebar's quieter text, color-mix(in srgb,#fff 80%,<sidebar>) (src/theme/branding.ts), as the browser mixes
+ *  it, rounded half up. */
+export function sidebarQuiet(hex: string): string {
+  const h = normalise(hex);
+  return `#${[1, 3, 5].map((i) => Math.floor(255 * 0.8 + parseInt(h.slice(i, i + 2), 16) * 0.2 + 0.5).toString(16).padStart(2, "0")).join("")}`;
+}
+
+/**
+ * Light sidebar: darken until white text reaches 7:1 (or the theme's ratio, if higher). On a theme that asks more than
+ * 4.5:1 (High Contrast) the sidebar's quieter text, 80 % white over it, must reach that ratio too; at 4.5:1, 7:1 white
+ * already gives it, so Keevah's values are part 1's.
+ */
+export const forSidebar = (hex: string, theme = "keevah"): string => {
+  const ratio = themeOf(theme).ratio;
+  const quiet = ratio > MIN_CONTRAST ? (c: string) => contrast(sidebarQuiet(c), c) >= ratio : undefined;
+  return adjust(hex, ["#ffffff"], -1, Math.max(SIDEBAR_CONTRAST, ratio), quiet);
+};
 
 /** Dark mode: lighten until the theme's dark primary-foreground on it, and it on the dark background, card and popover, reach the theme's ratio. */
 export const forDarkText = (hex: string, theme = "keevah"): string => {

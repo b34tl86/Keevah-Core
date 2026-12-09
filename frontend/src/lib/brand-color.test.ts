@@ -2,6 +2,8 @@ import { THEME_KEYS, THEMES } from "@/theme/themes";
 import { accentDark, accentLight, contrast, forDarkText, forSidebar, forWhiteText, normalise, toOklch } from "./brand-color";
 
 const PAGE_GROUND = THEMES.keevah.light.background!;
+const SIDEBAR_HC_FFD200 = "#504000"; // pinned in tests/test_brand_color.py too
+const SIDEBAR_HC_E11D48 = "#830023";
 const DARK_SURFACES = [THEMES.keevah.dark.background!, THEMES.keevah.dark.card!, THEMES.keevah.dark.popover!];
 
 // Same vectors as tests/test_brand_color.py.
@@ -102,9 +104,9 @@ const PINNED: [string, string, string, string, string, string, string][] = [
   ["sand", "#ffd200", "#846b00", "#695500", "#ffd200", "#ffd200", "#7d6600"],
   ["sand", "#1a3d7c", "#1a3d7c", "#1a3d7c", "#6289cf", "#5f86cc", "#1a3d7c"],
   ["sand", "#00c2ff", "#00779e", "#005e7e", "#00c2ff", "#00c2ff", "#007196"],
-  ["high_contrast", "#ffd200", "#695500", "#695500", "#ffd200", "#ffd200", "#695500"],
+  ["high_contrast", "#ffd200", "#695500", "#504000", "#ffd200", "#ffd200", "#695500"],
   ["high_contrast", "#1a3d7c", "#1a3d7c", "#1a3d7c", "#769fe7", "#6d96dd", "#1a3d7c"],
-  ["high_contrast", "#00c2ff", "#005e7e", "#005e7e", "#00c2ff", "#00c2ff", "#005e7e"],
+  ["high_contrast", "#00c2ff", "#005e7e", "#004760", "#00c2ff", "#00c2ff", "#005e7e"],
 ];
 
 describe("themed readability", () => {
@@ -126,6 +128,14 @@ describe("themed readability", () => {
       expect(accentLight(c)).toBe(accentLight(c, "keevah"));
       expect(accentDark(c)).toBe(accentDark(c, "keevah"));
     }
+  });
+
+  it("darkens the sidebar on High Contrast until its quieter text reaches 7:1 too (same vectors as Python)", () => {
+    // 80 % white over #695500 was 5.32:1, and over the red's sidebar 4.83:1.
+    expect(forSidebar("#ffd200", "high_contrast")).toBe(SIDEBAR_HC_FFD200);
+    expect(forSidebar("#e11d48", "high_contrast")).toBe(SIDEBAR_HC_E11D48);
+    // Keevah's ratio is 4.5, which 7:1 white already gives the quieter text: part 1's values stand.
+    expect(forSidebar("#ffd200")).toBe("#695500");
   });
 
   it("reaches 7:1 on High Contrast", () => {

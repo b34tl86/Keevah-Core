@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { forDarkText, forSidebar, forWhiteText } from "@/lib/brand-color";
-import { brandCss } from "@/theme/branding";
+import { brandCss, lookFrom } from "@/theme/branding";
 import { THEME_KEYS, themeOf } from "@/theme/themes";
 
 const css = readFileSync(resolve(__dirname, "../index.css"), "utf8");
@@ -194,3 +194,44 @@ describe.each(THEME_KEYS.flatMap((key) => (["light", "dark"] as const).map((mode
     });
   },
 );
+
+// The sidebar's quieter text (#22 review). An organisation's Sidebar colour (or its Brand, which a blank Sidebar
+// follows) sets the whole light sign-panel set; its muted text, 80 % white over it, must reach the theme's ratio too:
+// 7:1 on High Contrast. Same spread as tests/test_brand_color.py.
+const CUBE = [0x00, 0x55, 0xaa, 0xff].map((v) => v.toString(16).padStart(2, "0"));
+const SIDEBAR_SPREAD = [
+  ...CUBE.flatMap((r) => CUBE.flatMap((g) => CUBE.map((b) => `#${r}${g}${b}`))),
+  "#ffd200",
+  "#e11d48",
+  "#2563eb",
+  "#00c2ff",
+  "#1a3d7c",
+  "#7a4a1c",
+];
+
+describe.each(THEME_KEYS)("theme %s with an organisation's sidebar", (key) => {
+  it("keeps the sidebar's text and its quieter text at the theme's ratio", () => {
+    const r = themeOf(key).ratio;
+    const short: string[] = [];
+    for (const c of SIDEBAR_SPREAD) {
+      const look = lookFrom({
+        theme: key,
+        color_light: null,
+        color_dark: null,
+        color_sidebar: forSidebar(c, key),
+        accent_light: null,
+        accent_dark: null,
+        logo_light_url: null,
+        logo_dark_url: null,
+        font: "fira_sans",
+        font_faces: [],
+      })!;
+      const sidebar = look.light.sidebar!;
+      for (const fg of ["sidebar-foreground", "sidebar-muted-foreground"]) {
+        const ratio = contrast(resolveToken(look.light[fg]!), sidebar);
+        if (ratio < r) short.push(`${c} → ${sidebar}: ${fg} ${ratio.toFixed(2)}`);
+      }
+    }
+    expect(short).toEqual([]);
+  });
+});

@@ -7,7 +7,7 @@ import { FORMAT_TEXT, PAUSE_AUDIT_TEXT } from "@/features/reports/schedules/word
 import type { AuditEvent, AuditOutcome } from "./api";
 import type { Tone } from "@/lib/status";
 import { THEMES } from "@/theme/themes";
-import { typefaceLabel } from "@/features/branding/typefaces";
+import { slotLabel, typefaceLabel } from "@/features/branding/typefaces";
 
 const LABELS: Record<string, string> = {
   "auth.login": "Signed in",
@@ -570,6 +570,14 @@ export function eventSummary(event: AuditEvent): string {
     const caller = typeof d.caller_name === "string" && d.caller_name ? `for ${d.caller_name}` : null;
     const line = [type, start, caller].filter(Boolean).join(" · ");
     if (line) return line;
+  }
+  // A font file: which weight, the file's name, what it replaced, and the typeface going back to Fira Sans when the
+  // last file went.
+  if ((event.action === "branding.font_uploaded" || event.action === "branding.font_removed") && typeof d.slot === "string") {
+    const replaced = Array.isArray(d.replaced) && d.replaced.length ? `replaced ${d.replaced.map((s) => slotLabel(String(s))).join(", ")}` : null;
+    const reset = Array.isArray(d.font) ? `${fieldLabel("font")}: ${brandingValue("font", d.font[0])} → ${brandingValue("font", d.font[1])}` : null;
+    const file = typeof d.filename === "string" && d.filename ? d.filename : null;
+    return [slotLabel(d.slot), file, replaced, reset].filter(Boolean).join(" · ");
   }
   if ((event.action === "tenant.branding_updated" || event.action === "branding.theme_changed") && d.changes && typeof d.changes === "object") {
     // A logo says "changed" or "removed"; the colour and footer carry before and after.

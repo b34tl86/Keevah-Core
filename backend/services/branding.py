@@ -5,6 +5,7 @@ preview. Keep the two in step; both are tested with the same vectors.
 """
 import math
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from sqlalchemy import select
@@ -100,12 +101,14 @@ def _to_hex(lightness: float, chroma: float, hue: float) -> str:
     return "#" + "".join(f"{math.floor(min(1.0, max(0.0, _delin(max(0.0, c)))) * 255 + 0.5):02x}" for c in rgb)
 
 
-def _adjust(hex_: str, against: tuple[str, ...], direction: int, ratio: float = MIN_CONTRAST) -> str:
-    """Move the colour's OKLCH lightness (hue kept) until it reaches `ratio` against every colour in `against`."""
+def _adjust(hex_: str, against: tuple[str, ...], direction: int, ratio: float = MIN_CONTRAST,
+            also: Callable[[str], bool] | None = None) -> str:
+    """Move the colour's OKLCH lightness (hue kept) until it reaches `ratio` against every colour in `against`, and
+    `also` holds for it when given."""
     start = normalise(hex_)
 
     def passes(c: str) -> bool:
-        return all(contrast(c, a) >= ratio for a in against)
+        return all(contrast(c, a) >= ratio for a in against) and (also is None or also(c))
 
     if passes(start):
         return start
@@ -125,9 +128,20 @@ def for_white_text(hex: str, theme: str = "keevah") -> str:  # noqa: A002
     return _adjust(hex, (t["primary-foreground"], t["background"], t["card"]), -1, theme_ratio(theme))
 
 
+def sidebar_quiet(hex_: str) -> str:
+    """The sidebar's quieter text, color-mix(in srgb,#fff 80%,<sidebar>) (frontend/src/theme/branding.ts), as the
+    browser mixes it, rounded half up."""
+    h = normalise(hex_)
+    return "#" + "".join(f"{math.floor(255 * 0.8 + int(h[i:i + 2], 16) * 0.2 + 0.5):02x}" for i in (1, 3, 5))
+
+
 def for_sidebar(hex: str, theme: str = "keevah") -> str:  # noqa: A002
-    """Light sidebar: darken until white text reaches 7:1 (or the theme's ratio, if higher)."""
-    return _adjust(hex, ("#ffffff",), -1, max(SIDEBAR_CONTRAST, theme_ratio(theme)))
+    """Light sidebar: darken until white text reaches 7:1 (or the theme's ratio, if higher). On a theme that asks more
+    than 4.5:1 (High Contrast) the sidebar's quieter text, 80 % white over it, must reach that ratio too; at 4.5:1,
+    7:1 white already gives it, so Keevah's values are part 1's."""
+    ratio = theme_ratio(theme)
+    quiet = (lambda c: contrast(sidebar_quiet(c), c) >= ratio) if ratio > MIN_CONTRAST else None
+    return _adjust(hex, ("#ffffff",), -1, max(SIDEBAR_CONTRAST, ratio), quiet)
 
 
 def for_dark_text(hex: str, theme: str = "keevah") -> str:  # noqa: A002
