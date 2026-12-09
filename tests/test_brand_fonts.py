@@ -3,6 +3,7 @@ with a time and memory limit, stripped and stored as WOFF2, and served by conten
 Every font here is made in the test (tests/font_fixtures.py), and so is every hostile one."""
 import asyncio
 import hashlib
+import os
 import random
 import struct
 import sys
@@ -221,6 +222,17 @@ def test_woff_metadata_and_private_data_are_dropped(owner_client, db, allowed):
     assert stored.flavorData.metaData is None and stored.flavorData.privData is None
 
 
+def test_every_kept_table_is_written_afresh(owner_client, db, allowed):
+    """Bytes hidden after a table's real data (here cmap, which the check never edits) don't survive."""
+    tables = {tag: (raw, len(raw)) for tag, raw in plain_tables().items()}
+    hidden = tables[b"cmap"][0] + b"HIDDEN-PAYLOAD-FROM-THE-UPLOAD"
+    tables[b"cmap"] = (hidden, len(hidden))
+    assert upload(owner_client, allowed, "400", woff_from(tables), name="Brand.woff").status_code == 200
+    stored = TTFont(BytesIO(rows(db, allowed)["400"].data))
+    assert b"HIDDEN-PAYLOAD" not in stored.reader["cmap"]
+    assert stored["cmap"].getBestCmap() == {0x20: "space", 0x41: "A", 0x42: "B"}
+
+
 def test_the_same_upload_stores_the_same_bytes(owner_client, db, allowed):
     """No timestamp written in: the hash, and so the URL, only change when the font does."""
     data = make_font()
@@ -233,31 +245,34 @@ def test_the_same_upload_stores_the_same_bytes(owner_client, db, allowed):
 
 # ------------------------------------------------------------------ what is refused
 
-@pytest.mark.parametrize(("name", "data"), [
-    pytest.param("x.woff2", make_font(flavor=None), id="a raw TTF"),
-    pytest.param("x.woff2", SVG_TEXT, id="SVG text named .woff2"),
-    pytest.param("x.woff2", make_font()[:200], id="a WOFF2 cut short"),
-    pytest.param("x.woff2", with_sfnt_size(make_font(), 9 * 1024 * 1024), id="a WOFF2 claiming 9 MB"),
-    pytest.param("x.woff", with_sfnt_size(make_font(flavor="woff"), 9 * 1024 * 1024), id="a WOFF claiming 9 MB"),
-    pytest.param("x.woff2", woff2_lying_directory(), id="a WOFF2 whose directory claims 100 MB"),
-    pytest.param("x.woff", woff_declaring_200_mb(), id="a WOFF whose table claims 200 MB"),
-    pytest.param("x.woff2", woff2_brotli_bomb(), id="a WOFF2 brotli bomb"),
-    pytest.param("x.woff", woff_zlib_bomb(), id="a WOFF zlib bomb"),
-    pytest.param("x.woff2", b"", id="empty"),
-    pytest.param("x.woff2", b"wOF2", id="a signature alone"),
-    pytest.param("x.woff2", b"wOF2" + bytes(range(256)) * 4, id="a signature then junk"),
-    pytest.param("x.woff2", make_font()[:4] + b"ttcf" + make_font()[8:], id="a WOFF2 collection"),
+# Each file is made by the test that uses it (the bombs take a moment), never while the tests are being collected.
+@pytest.mark.parametrize(("name", "build"), [
+    pytest.param("x.woff2", lambda: make_font(flavor=None), id="a raw TTF"),
+    pytest.param("x.woff2", lambda: SVG_TEXT, id="SVG text named .woff2"),
+    pytest.param("x.woff2", lambda: make_font()[:200], id="a WOFF2 cut short"),
+    pytest.param("x.woff2", lambda: with_sfnt_size(make_font(), 9 * 1024 * 1024), id="a WOFF2 claiming 9 MB"),
+    pytest.param("x.woff", lambda: with_sfnt_size(make_font(flavor="woff"), 9 * 1024 * 1024), id="a WOFF claiming 9 MB"),
+    pytest.param("x.woff2", woff2_lying_directory, id="a WOFF2 whose directory claims 100 MB"),
+    pytest.param("x.woff", woff_declaring_200_mb, id="a WOFF whose table claims 200 MB"),
+    pytest.param("x.woff2", woff2_brotli_bomb, id="a WOFF2 brotli bomb"),
+    pytest.param("x.woff", woff_zlib_bomb, id="a WOFF zlib bomb"),
+    pytest.param("x.woff2", lambda: b"", id="empty"),
+    pytest.param("x.woff2", lambda: b"wOF2", id="a signature alone"),
+    pytest.param("x.woff2", lambda: b"wOF2" + bytes(range(256)) * 4, id="a signature then junk"),
+    pytest.param("x.woff2", lambda: make_font()[:4] + b"ttcf" + make_font()[8:], id="a WOFF2 collection"),
 ])
-def test_anything_but_a_whole_woff2_or_woff_is_refused(owner_client, db, allowed, name, data):
+def test_anything_but_a_whole_woff2_or_woff_is_refused(owner_client, db, allowed, name, build):
+    data = build()
     started = time.monotonic()
     refused(upload(owner_client, allowed, "400", data, name=name), BAD_FILE)
     assert time.monotonic() - started < 10
     assert rows(db, allowed) == {}
 
 
-@pytest.mark.parametrize("data", [woff2_lying_directory(), woff_declaring_200_mb(),
-                                  with_sfnt_size(make_font(), 9 * 1024 * 1024)])
-def test_declared_sizes_are_refused_before_anything_decodes_them(monkeypatch, data):
+@pytest.mark.parametrize("build", [woff2_lying_directory, woff_declaring_200_mb,
+                                   lambda: with_sfnt_size(make_font(), 9 * 1024 * 1024)])
+def test_declared_sizes_are_refused_before_anything_decodes_them(monkeypatch, build):
+    data = build()
     monkeypatch.setattr(brand_fonts, "_command", lambda slot: pytest.fail("the child was started"))
     with pytest.raises(FontProblem, match="Upload a .woff2 or .woff font file."):
         brand_fonts.reencode(data, "400")
@@ -375,6 +390,9 @@ def test_a_check_that_runs_too_long_is_ended_and_refused(owner_client, db, allow
     "import sys; print('{\"problem\": \"<b>anything</b>\"}'); sys.exit(3)",  # only the checker's own messages
     "import sys; sys.stdout.buffer.write(b'{\"weight_min\": 400, \"weight_max\": 400}\\n<html>'); sys.exit(0)",
     "import os; os.abort()",
+    "import sys; print('{\"problem\": [\"a list\"]}'); sys.exit(3)",  # not a string: never looked up, never a 500
+    "import sys; print('{\"problem\": {\"an\": \"object\"}}'); sys.exit(3)",
+    "import sys; print('[1, 2]'); sys.exit(3)",
 ])
 def test_a_child_that_answers_wrongly_or_dies_is_a_refusal(owner_client, db, allowed, monkeypatch, child):
     monkeypatch.setattr(brand_fonts, "_command", lambda slot: [sys.executable, "-c", child])
@@ -408,6 +426,162 @@ def test_the_check_runs_off_the_event_loop(owner_client, allowed, monkeypatch):
     assert seen == ["in a worker thread"]
 
 
+def _answer(low: int, high: int, body: str) -> str:
+    """A child that answers with these weights and this body (a Python expression for bytes)."""
+    return (f"import sys; sys.stdout.buffer.write(b'{{\"weight_min\": {low}, \"weight_max\": {high}}}\\n' + {body}); "
+            "sys.exit(0)")
+
+
+@pytest.mark.parametrize(("slot", "child"), [
+    pytest.param("400", _answer(400, 400, "b'wOF2' + bytes(501 * 1024)"), id="a WOFF2 over 500 KB"),
+    pytest.param("400", _answer(400, 400, "b'wOF2' + bytes(2000)"), id="a WOFF2 that fails the precheck"),
+    pytest.param("400", _answer(400, 400, "b'wOFF' + bytes(2000)"), id="a WOFF, not a WOFF2"),
+    pytest.param("400", _answer(700, 700, "sys.stdin.buffer.read()"), id="a single weight that isn't its slot"),
+    pytest.param("variable", _answer(800, 200, "sys.stdin.buffer.read()"), id="a range the wrong way round"),
+    pytest.param("variable", _answer(50, 950, "sys.stdin.buffer.read()"), id="a range past 100 to 900"),
+    pytest.param("variable", _answer(400, True, "sys.stdin.buffer.read()"), id="a weight that isn't a number"),
+    pytest.param("400", _answer(400, 400, "sys.stdin.buffer.read()").replace("sys.exit(0)", "sys.exit(1)"),
+                 id="a good answer, then a failed exit"),
+])
+def test_the_server_checks_the_childs_answer_again(owner_client, db, allowed, monkeypatch, slot, child):
+    """The child echoes the (valid) upload back, or writes something else: only a real, small WOFF2 with weights that
+    fit its slot is stored."""
+    monkeypatch.setattr(brand_fonts, "_command", lambda _slot: [sys.executable, "-c", child])
+    refused(upload(owner_client, allowed, slot, make_font(variable=slot == "variable")), BAD_FILE)
+    assert rows(db, allowed) == {}
+
+
+def test_a_child_that_writes_without_end_is_stopped_at_the_output_limit(monkeypatch):
+    """Read no further than a WOFF2 and its answer can be: the child is ended there, not at the time limit."""
+    endless = "import sys, time\nwhile True:\n    sys.stdout.buffer.write(bytes(65536)); sys.stdout.flush(); time.sleep(0.01)"
+    monkeypatch.setattr(brand_fonts, "_command", lambda slot: [sys.executable, "-c", endless])
+    monkeypatch.setattr(brand_fonts, "DECODE_SECONDS", 10)
+    started = time.monotonic()
+    with pytest.raises(FontProblem, match="Upload a .woff2 or .woff font file."):
+        brand_fonts.reencode(make_font(), "400")
+    assert time.monotonic() - started < 5
+
+
+def test_the_child_gets_no_settings_and_a_neutral_folder(monkeypatch, tmp_path):
+    """None of the server's secrets or settings reach the child, and it runs in the system's temporary folder."""
+    import json
+    import tempfile
+
+    seen = tmp_path / "seen.json"
+    probe = ("import json, os, sys; json.dump({'cwd': os.getcwd(), 'env': sorted(os.environ)}, open(sys.argv[1], 'w')); "
+             "sys.exit(9)")
+    monkeypatch.setenv("KEEVAH_TEST_SECRET", "never-in-the-child")
+    monkeypatch.setattr(brand_fonts, "_command", lambda slot: [sys.executable, "-c", probe, str(seen)])
+    with pytest.raises(FontProblem):
+        brand_fonts.reencode(make_font(), "400")
+    got = json.loads(seen.read_text())
+    assert os.path.samefile(got["cwd"], tempfile.gettempdir())
+    for name in ("KEEVAH_TEST_SECRET", "JWT_SECRET_KEY", "DB_ENCRYPT_KEY", "INTERNAL_API_SECRET", "GEMINI_API_KEY",
+                 "KEEVAH_ENV_FILE", "PYTHONPATH"):
+        assert name not in got["env"], name
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="reads the child's limits from /proc")
+def test_the_real_child_limits_itself_before_reading_the_upload():
+    """font_check.py as the server starts it: its memory and CPU limits and its lower priority are in place while it
+    waits for the upload."""
+    import subprocess
+
+    child = subprocess.Popen(brand_fonts._command("400"), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+    try:
+        limits = ""
+        for _ in range(100):  # until it has started and set them
+            limits = open(f"/proc/{child.pid}/limits").read()
+            if str(font_check.MEMORY_LIMIT) in limits:
+                break
+            time.sleep(0.05)
+        address = next(line for line in limits.splitlines() if line.startswith("Max address space")).split()
+        cpu = next(line for line in limits.splitlines() if line.startswith("Max cpu time")).split()
+        assert address[3] == str(font_check.MEMORY_LIMIT)
+        assert cpu[3] == str(font_check.CPU_SECONDS)
+        nice = int(open(f"/proc/{child.pid}/stat").read().rsplit(")", 1)[1].split()[16])
+        assert nice >= 10
+    finally:
+        child.kill()
+        child.wait()
+
+
+def test_the_child_is_python_in_isolated_mode_or_the_packaged_keevah(monkeypatch):
+    assert brand_fonts._command("400") == [sys.executable, "-I", "-B", font_check.__file__, "400"]
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", "/opt/keevah/keevah")
+    assert brand_fonts._command("variable") == ["/opt/keevah/keevah", "_fontcheck", "variable"]
+
+
+def test_a_module_planted_beside_the_checker_is_never_imported(monkeypatch, tmp_path):
+    """Isolated mode: the checker's own folder isn't on the child's import path."""
+    import shutil
+
+    shutil.copy(font_check.__file__, tmp_path / "font_check.py")
+    (tmp_path / "json.py").write_text("import sys; sys.exit(9)\n")
+    monkeypatch.setattr(font_check, "__file__", str(tmp_path / "font_check.py"))
+    woff2, _low, _high = brand_fonts.reencode(make_font(), "400")
+    assert woff2[:4] == b"wOF2"
+    assert not (tmp_path / "__pycache__").exists()
+
+
+def test_a_server_that_cant_start_the_check_says_so_with_503(owner_client, db, allowed, monkeypatch, tmp_path):
+    monkeypatch.setattr(brand_fonts, "_command", lambda slot: [str(tmp_path / "no-such-program"), slot])
+    resp = upload(owner_client, allowed)
+    assert resp.status_code == 503 and resp.json()["detail"] == brand_fonts.UNAVAILABLE
+    assert rows(db, allowed) == {}
+
+
+async def test_at_most_two_checks_run_at_once_and_waiting_holds_no_thread(monkeypatch):
+    import threading
+
+    running, peak, lock = 0, 0, threading.Lock()
+
+    def slow(data, slot):
+        nonlocal running, peak
+        with lock:
+            running += 1
+            peak = max(peak, running)
+        time.sleep(0.3)
+        with lock:
+            running -= 1
+        return b"wOF2", 400, 400
+
+    monkeypatch.setattr(brand_fonts, "reencode", slow)
+    monkeypatch.setattr(brand_fonts, "QUEUE_SECONDS", 10)
+    started = threading.active_count()
+    waiting = [asyncio.create_task(brand_fonts.check(b"", "400")) for _ in range(6)]
+    await asyncio.sleep(0.1)
+    assert threading.active_count() - started <= 2  # four are waiting, none of them in a thread
+    assert len(await asyncio.gather(*waiting)) == 6
+    assert peak == 2
+
+
+async def test_a_check_that_waits_too_long_for_its_turn_is_busy(monkeypatch):
+    monkeypatch.setattr(brand_fonts, "reencode", lambda data, slot: (time.sleep(0.5), (b"wOF2", 400, 400))[1])
+    monkeypatch.setattr(brand_fonts, "QUEUE_SECONDS", 0.1)
+    results = await asyncio.gather(*(brand_fonts.check(b"", "400") for _ in range(4)), return_exceptions=True)
+    assert sum(isinstance(r, brand_fonts.FontsBusy) for r in results) == 2
+    assert sum(isinstance(r, tuple) for r in results) == 2
+
+
+def test_a_busy_check_is_a_429(owner_client, db, allowed, monkeypatch):
+    async def busy(data, slot):
+        raise brand_fonts.FontsBusy(brand_fonts.BUSY)
+
+    monkeypatch.setattr(brand_fonts, "check", busy)
+    resp = upload(owner_client, allowed)
+    assert resp.status_code == 429 and resp.json()["detail"] == "Another font is being checked. Try again in a moment."
+    assert rows(db, allowed) == {}
+
+
+def test_uploads_are_limited_to_20_an_hour_per_person(owner_client, admin_client, allowed):
+    for _ in range(20):
+        assert upload(owner_client, allowed, licence=None).status_code == 422  # counted, though refused
+    assert upload(owner_client, allowed, licence=None).status_code == 429
+    assert upload(admin_client, allowed, licence=None).status_code == 422  # someone else still can
+
 # ------------------------------------------------------------------ slots
 
 def test_a_variable_upload_replaces_the_weights_and_a_weight_replaces_the_variable(owner_client, db, allowed):
@@ -419,6 +593,45 @@ def test_a_variable_upload_replaces_the_weights_and_a_weight_replaces_the_variab
     resp = upload(owner_client, allowed, "600", make_font(weight=600))
     assert set(rows(db, allowed)) == {"600"}
     assert [f["slot"] for f in resp.json()["fonts"]] == ["600"]
+    # each upload names what it replaced, so the weights a variable font deleted leave a trace
+    assert [e.details["replaced"] for e in events(db, "branding.font_uploaded")] == [[], [], ["400", "700"],
+                                                                                     ["variable"]]
+    upload(owner_client, allowed, "600", make_font(weight=600))  # the same slot again: not a replacement of another
+    assert events(db, "branding.font_uploaded")[-1].details["replaced"] == []
+
+
+def test_two_uploads_to_one_slot_at_once_give_409_not_500(owner_client, db, allowed, monkeypatch):
+    """The other upload saves its file between this one's look for the slot and its insert."""
+    real = brand_fonts.font_of
+    raced = []
+
+    def font_of(session, tenant_id, slot):
+        if not raced:
+            raced.append(slot)
+            db.add(BrandFont(tenant_id=tenant_id, slot=slot, data=b"wOF2 the other upload", sha256="cd" * 32,
+                             weight_min=400, weight_max=400, filename="Other.woff2"))
+            db.commit()
+            return None
+        return real(session, tenant_id, slot)
+
+    monkeypatch.setattr(brand_fonts, "font_of", font_of)
+    resp = upload(owner_client, allowed, "400")
+    assert resp.status_code == 409 and resp.json()["detail"] == brand_fonts.CONFLICT
+    assert [r.filename for r in rows(db, allowed).values()] == ["Other.woff2"]
+    assert events(db, "branding.font_uploaded") == []
+
+
+def test_a_busy_database_while_saving_is_409_not_500(owner_client, db, allowed, monkeypatch):
+    import sqlite3
+
+    from sqlalchemy.exc import OperationalError
+
+    def locked(*args, **kwargs):
+        raise OperationalError("INSERT INTO brand_fonts", {}, sqlite3.OperationalError("database is locked"))
+
+    monkeypatch.setattr(brand_fonts, "save", locked)
+    resp = upload(owner_client, allowed, "400")
+    assert resp.status_code == 409 and resp.json()["detail"] == brand_fonts.CONFLICT
 
 
 def _store(db, tenant, slot, low=None, high=None):
@@ -600,6 +813,7 @@ def test_an_upload_is_audited_with_the_licence_confirmation_and_the_hash(owner_c
     row = rows(db, allowed)["400"]
     (event,) = events(db, "branding.font_uploaded")
     assert event.details["slot"] == "400" and event.details["licence_confirmed"] is True
+    assert event.details["replaced"] == []
     assert event.details["sha256"] == row.sha256 and event.details["bytes"] == len(row.data)
     filename = event.details["filename"]
     assert len(filename) == 100 and filename.startswith("Brand Sans xxx") and row.filename == filename
