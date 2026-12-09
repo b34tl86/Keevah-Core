@@ -9,9 +9,9 @@ const CACHE_KEY = "ng:brand:last";
 const STYLE_ID = "org-brand";
 const HEX = /^#[0-9a-f]{6}$/i;
 /** An uploaded font's file, as the server names it (backend/services/brand_fonts.py face_url). */
-const FACE_URL = /^\/api\/branding\/font\/\d+\/(?:400|500|600|700|variable)\.[0-9a-f]{16}\.woff2$/;
+export const FACE_URL = /^\/api\/branding\/font\/\d+\/(?:400|500|600|700|variable)\.[0-9a-f]{16}\.woff2$/;
 /** "400", or "300 700" for a variable font. */
-const FACE_WEIGHT = /^\d{3}( \d{3})?$/;
+export const FACE_WEIGHT = /^\d{3}( \d{3})?$/;
 
 const hexOrNull = (v: string | null | undefined) => (v && HEX.test(v) ? v : null);
 

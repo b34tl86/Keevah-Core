@@ -452,7 +452,22 @@ export const SETTINGS: readonly Setting[] = [
 
   // ---- Organisation → Branding
   whole(BRANDING, ["logo", "colour", "color", "brand", "theme", "email footer", "white label", "appearance"]),
-  { ...BRANDING, label: "Colour", id: "brand-colour", words: ["brand colour", "brand color", "primary colour", "accent"] },
+  {
+    ...BRANDING,
+    label: "Theme",
+    id: "brand-theme",
+    words: ["themes", "palette", "look", "corporate blue", "emerald", "slate", "sand", "high contrast"],
+  },
+  { ...BRANDING, label: "Colours", id: "brand-colour", words: ["brand colour", "brand color", "primary colour", "colors"] },
+  { ...BRANDING, label: "Brand", section: "Colours", id: "brand-color", words: ["brand colour", "brand color", "button colour"] },
+  { ...BRANDING, label: "Accent", section: "Colours", id: "accent-color", words: ["accent colour", "accent color", "highlight colour"] },
+  { ...BRANDING, label: "Sidebar", section: "Colours", id: "sidebar-color", words: ["sidebar colour", "sidebar color", "menu colour"] },
+  {
+    ...BRANDING,
+    label: "Typeface",
+    id: "brand-typeface",
+    words: ["font", "fonts", "upload a font", "font file", "custom font", "woff", "woff2", "inter", "ibm plex", "noto", "arabic"],
+  },
   { ...BRANDING, label: "Email footer", id: "brand-footer", words: ["footer line", "signature", "address in emails"] },
   { ...BRANDING, label: "Logos", id: "brand-logos", words: ["upload logo", "dark logo", "picture", "image"] },
   { ...BRANDING, label: "Preview", id: "brand-preview", words: ["how it looks"] },

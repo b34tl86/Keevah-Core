@@ -214,14 +214,28 @@ A cool neutral ground and charcoal sign panels, with one signage yellow for wayf
 - **Dark theme**: Slate Ground (ground-dark), Slate Row (board-row-dark), Deep Panel (sign-panel-dark), Board Head Deep (board-head-dark), with ink, rules and Open-Hours Green (strip-open-dark) shifted to hold AA. The yellow does not change between themes.
 
 ### Organisation branding
-An organisation a super admin has allowed can set one brand colour (#22). It replaces Sign-Panel Charcoal and nothing else. Keevah moves the colour in OKLCH, keeping its hue, and works out three values on the server:
-- **Buttons and links (light theme):** `--primary`, darkened until white text on it, and it on the page ground (`#f3f4f1`), both reach 4.5:1.
-- **Sidebar (light theme):** its own value, darkened further until white text reaches 7:1. The whole sign-panel set follows from it: white text, muted text at 80 % white (at least 4.5:1), a darker active fill (30 % black), a border at 16 % white. The wayfinding bar and the sidebar focus ring stay signage yellow, at least 3:1 on the sidebar and on the active fill.
-- **Dark theme:** `--primary` alone, lightened until `#14181d` text on it, and it on the dark page ground, card and popover, all reach 4.5:1. The dark sidebar stays Deep Panel.
+An organisation a super admin has allowed can wear its own look (#22): a theme, up to three colours of its own on top, a typeface, and its logos. Organisations start on the Keevah theme, which is exactly the palette above.
 
-`src/test/contrast.test.ts` re-runs every pair above, in both themes, with brand colours applied (`#ffd200`, `#00c2ff`, `#00ff00` and others), so these hold. The brand colour never changes the focus ring, the wayfinding yellow, the state tones or the chart series: a customer's red must not read as "failed". Call emails use the buttons' colour for their header band.
+**Themes.** Six fixed tables of values for the existing tokens, each with a light and a dark version: Keevah, Corporate Blue, Emerald, Slate, Sand and High Contrast (`backend/services/themes.py`, mirrored to `src/lib/themes.json`).
+- **A theme may set** the page ground, cards, popovers and their text; primary, secondary, muted and accent with their text; destructive; borders and field strokes; the whole sign-panel set; the board head and its rule; and the success, warning and error tones, which keep their meaning (green, amber, red).
+- **A theme may never set** the focus ring, Concourse Signage Yellow (the wayfinding bar, the now-marker, the sidebar focus ring), the sidebar's primary, Open-Hours Green, the chart series and heat scale, the info, violet, indigo and neutral tones, or the radius. There is no custom CSS, and no theme changes spacing or layout.
 
-The sidebar and the email header band are dark surfaces in both themes: they show the organisation's dark-background logo, or else its main logo on a white plate.
+**Their own colours**, each optional, replace the theme's after Keevah moves them in OKLCH (hue kept, lightness only) until text on them is readable against that theme's own surfaces:
+- **Brand** replaces `--primary` (buttons and links). Light: darkened until the theme's white text on it, and it on the theme's page ground and cards, reach the theme's ratio. Dark: lightened until the theme's dark text on it, and it on the dark page ground, cards and popovers, reach it.
+- **Accent** replaces `--accent` alone (hover, focus fills, highlighted and selected items): lightened under the theme's accent text in light mode, darkened under it in dark mode. The ring and the yellow are never touched.
+- **Sidebar** (light mode only; blank follows Brand): darkened until white text reaches 7:1, and the whole sign-panel set follows from it: white text, muted text at 80 % white (at least 4.5:1), a darker active fill (30 % black), a border at 16 % white. The wayfinding bar and the sidebar focus ring stay signage yellow, at least 3:1 on the sidebar and on the active fill. The dark sidebar is always the theme's own.
+
+**The ratio is 4.5:1, and 7:1 on High Contrast.** On High Contrast every body-text pair in the theme reaches 7:1, and so does the organisation's own colour: text on the buttons is black in dark mode, never `#14181d`, so the dark buttons hold 7:1 too. The colours are stored as typed, so a change of theme works them out again for the new surfaces. The Branding page says what it moved ("Darkened to #xxxxxx so text on it stays readable.").
+
+`src/test/contrast.test.ts` checks every pair above on every theme in both modes, and on Keevah's light tokens again with brand colours applied (`#ffd200`, `#00c2ff`, `#00ff00`, `#1a3d7c`); `src/lib/brand-color.test.ts` and `tests/test_brand_color.py` pin the adjusted colours against each theme's ratio. A customer's red must never read as "failed", which is why the state tones belong to the theme, not to the organisation's colours.
+
+**Typeface.** One family still does every job, but an organisation may choose it: Fira Sans (the default), Inter, IBM Plex Sans, Noto Sans, IBM Plex Sans Arabic, or its own uploaded font. Fira Sans always stands behind the chosen family, so text never disappears; the bundled fonts load only for organisations that use them; an uploaded font's missing weights take the nearest file it gave, and the browser never fakes bold.
+
+**Emails.** Call emails head their band, and colour their link, with the Brand colour as light mode uses it on the organisation's theme, else that theme's primary; the Keevah theme keeps today's emails.
+
+The sidebar and the email header band are dark surfaces in both modes and on every theme: they show the organisation's dark-background logo, or else its main logo on a white plate.
+
+**The Branding page.** Themes are radio swatches, each a small light and dark screen in the theme's own colours (sidebar, two lines of text, a button), with a tick and a 1px primary ring on the chosen one and "In use" on the saved one, so the choice never rests on colour alone. Typefaces are radio cards with each name set in its own face. The preview carries every variable of the mode it shows on its own panel, so it shows that mode whatever the viewer's, and switches Light/Dark and Desktop/Phone with segmented choices (44px targets on phones). From a 52rem column the preview sits beside the settings and sticks under the top bar.
 
 ### Named Rules
 **The Wayfinding Rule.** Signage yellow says "you are here" or "now" and nothing else: the active-location bar, the day strip's now-marker, selection, the dark focus ring. It never fills a button, a heading or a status.
@@ -246,7 +260,7 @@ The sidebar and the email header band are dark surfaces in both themes: they sho
 - **Caption** (400, 0.75rem): the identity plate's second line, time-zone abbreviations, "last 23:04".
 
 ### Named Rules
-**The One Family Rule.** Fira Sans does every job, display to labels; there is no second display face. Monospace is for identifiers only.
+**The One Family Rule.** Fira Sans does every job, display to labels; there is no second display face. Monospace is for identifiers only. An organisation may choose another family for its dashboard (see Organisation branding): that family then does every job, with Fira Sans behind it.
 
 **The Tabular Rule.** Every number that can sit above another (times, counts, durations, dates) uses tabular figures; tables, `<time>` and `[data-numeric]` get them by default.
 
