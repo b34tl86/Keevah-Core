@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.models import BrandLogo, Tenant
+from backend.services.themes import THEMES
 from backend.services.themes import ratio as theme_ratio
 from backend.services.themes import theme_of
 
@@ -198,6 +199,7 @@ class EmailBrand:
     footer: str | None
     logo: InlineImage | None
     logo_on_plate: bool = False  # the light-background logo, so it sits on a white plate in the dark header band
+    link_color: str = "#1d4ed8"  # the "View in Keevah" link; Keevah's blue unless the theme sets the colour
 
 
 def email_brand(db: Session, tenant: Tenant) -> EmailBrand | None:
@@ -210,9 +212,13 @@ def email_brand(db: Session, tenant: Tenant) -> EmailBrand | None:
     row = rows.get("dark") or rows.get("light")
     logo = InlineImage(LOGO_CID, row.data, row.content_type) if row else None
     colour = safe_hex(tenant.brand_color)
-    color = for_white_text(colour) if colour else None
+    theme = tenant.theme if tenant.theme in THEMES else "keevah"
+    color = for_white_text(colour, theme) if colour else None
+    if theme != "keevah":  # a theme without a brand colour heads emails in its own primary, and the link follows
+        color = color or THEMES[theme]["light"]["primary"]
     footer = (tenant.email_footer or "").strip() or None
     if not (color or footer or logo):
         return None
+    link = color if theme != "keevah" else "#1d4ed8"
     return EmailBrand(color=color or DEFAULT_EMAIL_COLOR, footer=footer, logo=logo,
-                      logo_on_plate=row is not None and row.variant == "light")
+                      logo_on_plate=row is not None and row.variant == "light", link_color=link)
