@@ -107,6 +107,7 @@ def test_an_old_clients_body_leaves_theme_accent_sidebar_and_font_alone(owner_cl
     owner_client.put(url(allowed), headers=H, json={"theme": "emerald"})  # brand still follows part 1's rule
     db.refresh(allowed)
     assert allowed.brand_color is None and allowed.theme == "emerald"
+    assert (allowed.accent_color, allowed.sidebar_color, allowed.font) == ("#336699", "#223344", "ibm_plex_sans")
 
 
 def test_a_blank_accent_or_sidebar_clears_it(owner_client, db, allowed):

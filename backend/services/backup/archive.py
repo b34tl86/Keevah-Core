@@ -328,6 +328,7 @@ ORG_ROWS: dict[str, str] = {
     "audit_events": "tenant_id = :t",
     "waiting_audio_files": "tenant_id = :t",
     "brand_logos": "tenant_id = :t",  # #22: the organisation's logos, stored in the database
+    "brand_fonts": "tenant_id = :t",  # #22: its uploaded fonts, likewise
     # Appointment booking (issue #39): its connected calendars, booking settings and the appointments Keeva booked.
     "calendar_connections": "tenant_id = :t",
     "booking_settings": "tenant_id = :t",
