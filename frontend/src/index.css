@@ -243,6 +243,12 @@
   body {
     @apply bg-background text-foreground;
     caret-color: var(--foreground);
+    /* A notched phone held sideways (viewport-fit=cover): keep content out from under the notch. 0 elsewhere. */
+    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  }
+  /* The desktop sidebar is fixed, so it ignores the body padding: inset it by the notch too. */
+  [data-slot="sidebar-container"] {
+    margin-inline-start: env(safe-area-inset-left);
   }
   /* The parts the browser draws carry the palette too. */
   ::selection {

@@ -20,6 +20,9 @@ RESERVED_PREFIXES = ("api", "auth", "internal", "assets", "static", "docs", "red
 IMMUTABLE = "public, max-age=31536000, immutable"  # hashed filenames: safe to cache forever
 NO_CACHE = "no-cache"  # always revalidate, so a deploy is picked up on the next load
 
+# Root files whose type the OS guesses wrong or not at all.
+MEDIA_TYPES = {".webmanifest": "application/manifest+json"}
+
 NOT_BUILT = "The dashboard hasn't been built. Run: cd frontend && npm ci && npm run build"
 
 
@@ -76,7 +79,9 @@ def _build_router() -> APIRouter:
             # Looks like a file (favicon.svg, theme-init.js): serve it from the build or 404.
             # Never answer a missing file with index.html; browsers would try to parse HTML as JS.
             file = _file_in(root, path)
-            return FileResponse(file, headers={"Cache-Control": NO_CACHE}) if file else _not_found()
+            if file is None:
+                return _not_found()
+            return FileResponse(file, media_type=MEDIA_TYPES.get(file.suffix), headers={"Cache-Control": NO_CACHE})
 
         index = root / "index.html"
         if not index.is_file():

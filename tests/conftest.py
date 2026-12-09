@@ -68,6 +68,7 @@ def spa_build(tmp_path_factory):
     (dist / "index.html").write_text(SPA_INDEX)
     (dist / "favicon.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>")
     (dist / "theme-init.js").write_text("// theme")
+    (dist / "manifest.webmanifest").write_text("{}")
     (dist / "assets" / "index-abc123.js").write_text("console.log('app')")
     return dist
 
