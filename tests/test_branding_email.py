@@ -265,3 +265,29 @@ def test_no_brand_when_not_allowed_whatever_the_theme(db, tenant, theme):
     tenant.theme = theme
     db.commit()
     assert email_brand(db, tenant) is None
+
+
+def test_a_brand_colour_beats_the_theme_primary_in_header_and_link(db, tenant, monkeypatch):
+    monkeypatch.setattr(settings, "public_base_url", "https://k.example.com")
+    brand_tenant(db, tenant, footer=None, logo=False)
+    tenant.theme = "emerald"
+    db.commit()
+    expected = for_white_text("#ff8800", "emerald")
+    assert expected != THEMES["emerald"]["light"]["primary"]
+    brand = email_branding = email_brand(db, tenant)
+    assert brand.color == expected and brand.link_color == expected
+    _, _, html = format_call_email(tenant, make_call_log(db, tenant), brand=email_branding)
+    assert f"background: {expected}" in html and f'style="color: {expected};">View in Keevah' in html
+
+
+@pytest.mark.parametrize("theme", ["no_such_theme", ""])
+def test_an_unknown_theme_behaves_like_keevah(db, tenant, theme, monkeypatch):
+    monkeypatch.setattr(settings, "public_base_url", "https://k.example.com")
+    brand_tenant(db, tenant, footer=None, logo=False)
+    tenant.theme = theme
+    db.commit()
+    brand = email_brand(db, tenant)
+    assert brand.color == for_white_text("#ff8800") and brand.link_color == "#1d4ed8"
+    format_call_email(tenant, make_call_log(db, tenant), brand=brand)
+    brand_tenant(db, tenant, color=None, footer=None, logo=False)
+    assert email_brand(db, tenant) is None
