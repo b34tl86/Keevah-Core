@@ -124,36 +124,46 @@ today:
 Navigation since the 2026-10-24 redesign:
 
 - **Reception:** Group dashboard (super admins: every organisation, server status and a table by
-  organisation, for any dates) or Overview (everyone else: their own organisation's dashboard), Call logs.
-  A super admin opens one organisation's dashboard at `/organisations/<id>`.
-- **Manage:** Settings, Audit log, System health (super admins; it also holds Updates, Backups and Outage alerts),
-  About Keevah (see About Keevah and Ask for help)
+  organisation, for any dates) or Overview (everyone else: their own organisation's dashboard), Call logs,
+  Appointments (with "View appointments", while the organisation has appointments on) and Reports (with "View
+  reports"). A super admin opens one organisation's dashboard at `/organisations/<id>`.
+- **Manage:** Settings, Audit log (with "View the audit log"), System health (super admins; it also holds Updates,
+  Backups and Outage alerts), About Keevah (see About Keevah and Ask for help)
 - **User menu:** My account, Sign out
 
 **Settings** is one area with its own menu:
 
-- **Organisation** (super admins pick any organisation at the top): Setup (admins and super admins: the
-  checklist and test calls, with "2 of 6" beside it until the required steps are done).
-- **Receptionist**, how calls are answered: Voice and greeting (persona, name, voice, noise reduction, English summaries, frustrated
-  callers), AI notice,
-  Knowledge (documents, URL links, notes, Couldn't answer, Ask Keevah), Opening hours (with the time zone), Call
-  timing and Waiting audio (what callers hear while they wait, its uploads and a test call).
-- **Routing**, where calls go: Departments (with the fallback extension), Staff directory (with dial-out PINs),
-  Dialling out, and Contacts (admins and super admins: callers saved from calls, the numbers staff can dial out to,
-  and returning caller settings).
+- **Organisation** (super admins pick any organisation at the top): Setup (with "Run setup": the checklist and test
+  calls, with "2 of 6" beside it until the required steps are done) and Branding (with "Manage branding": see
+  Settings → Branding).
+- **Receptionist**, how calls are answered: Voice and greeting (persona, name, voice, noise reduction, English
+  summaries, frustrated callers), AI notice, Knowledge (with "View knowledge": documents, URL links, notes, Couldn't
+  answer, Ask Keevah), Appointments (with "Manage appointments", while the organisation has appointments on: see
+  Settings → Appointments), Opening hours (with the time zone), Call timing and Waiting audio (what callers hear
+  while they wait, its uploads and a test call).
+- **Routing**, where calls go: Departments (with the fallback extension), Staff directory (with dial-out PINs, and
+  Who calls can be emailed to), Dialling out, Contacts (with "View contacts": callers saved from calls, the numbers
+  staff can dial out to, and returning caller settings) and Blocked numbers (with "Block callers": see Blocked
+  numbers).
 - **Alerts and records:** Email summaries, Data retention (with the Danger zone at its foot, for super admins) and
-  Usage (admins and super admins).
-- **Access:** Members (Owners, Admins and super admins: invite people, their role and access, switch off,
-  remove), and Phone system (the organisation's name and subdomain, the PBX connection and its wiring).
+  Usage (with "View usage").
+- **Access:** Members (with "View people": invite people, their role and access, switch off, remove), Roles &
+  permissions (with "Manage roles and permissions": see Roles and permissions), and Phone system (the organisation's
+  name and subdomain, the PBX connection and its wiring).
+- **Integrations** (with "Manage webhooks and API tokens"): Webhooks and API tokens, each with a section below.
+- **Privacy** (with "Handle caller data requests"): Caller data requests.
 - **Organisation switcher:** someone in more than one organisation picks the one in use from the header; each
   browser tab keeps its own, and every request names it (`?tenant_id=`).
 - **Platform** (super admins): Organisations (marked "Needs an owner" when they have no active Owner), Accounts
-  (every login and how many organisations it belongs to), Email server, AI models, AI cost, Sign-in security.
-
-Each organisation page is short and has its own save bar; leaving it with unsaved changes asks first. A save sends
-the whole organisation, so a problem on another page stops it, and the message links to that page. Old links to
-`/settings/reception#…` open the page that has that setting.
+  (every login and how many organisations it belongs to), Email server, AI models, Calendar apps, AI cost, Blocked
+  numbers (blocked for every organisation), Sign-in security, Backups and Version.
 - **You:** My account.
+
+A page with a permission named beside it shows only to people who have that permission; the others show to people
+who can change something on them; super admins see every page. Each organisation page is short and has its own save
+bar; leaving it with unsaved changes asks first. A save sends the whole organisation, so a problem on another page
+stops it, and the message links to that page. Old links to `/settings/reception#…` open the page that has that
+setting.
 
 On phones, Settings is a list of pages, grouped as the menu is, with Search settings at the top (and, for a super
 admin, the organisation picker); each page has a back link, "Settings", to the list, keeping the organisation a super
@@ -552,7 +562,8 @@ Settings → Staff directory. The people callers can ask for by name.
 
 **Who:** `settings.staff` (Owners, Admins and Managers, or anyone given **Manage staff directory** as a role permission or as extra access under Settings → Members) opens the page and edits the list, and uploads it (`/api/tenants/{id}/imports/staff/...` take `settings.departments` or `settings.staff`). It never gives dial-out PINs: the key buttons, the PIN filter and `staff_with_pin` in the organisation (empty without `settings.departments` or `dial_out.manage`) belong to `settings.departments`, as do Staff recognition, the Departments page and the PIN routes (`dial_out.manage`). `GET` and `PUT /api/tenants/{id}` accept `settings.view` or `settings.staff`; `staff_directory` takes `settings.departments` or `settings.staff`, every other field keeps its own permission. Renaming someone still removes their PIN. `settings.departments` implies `settings.staff` (`with_implied`, also applied when a stored role is read), so anyone who edits departments can always open this page, custom roles created later included; there is no upgrade step. A department limit does not narrow `settings.staff` given to one person: they edit the whole organisation's staff list. Without `settings.view`, `GET` and `PUT /api/tenants/{id}` return only the staff list and the department names and extensions (`tenant_view`, an allowlist: every other field is blank or its default), and saving a staff list does not rewrite the Asterisk config or record notices. `staff_with_pin` is filled for people with `settings.departments` or `dial_out.manage`. Someone who cannot see PINs gets a note under a renamed person: "Renaming may remove this person's dial-out PIN, if they have one."
 
-**Who calls can be emailed to:** a card on the same page, shown only to people with `settings.sharing` (Owners and Admins, or anyone given **Manage who calls can be emailed to** as a role permission or as extra access; Managers and people with only `settings.staff` don't see it). Three choices, saved with the page's Save: **Nobody on the staff directory** (`off`: calls can be emailed to members only), **Staff at your own domains** (`domains`, the default: an address at a domain an Owner or Admin signs in with, never Gmail, Outlook or another public provider) and **Everyone on the staff directory** (`anyone`: any address at any domain, with the warning "Anyone who can edit the staff directory can then choose where a call goes."). The field is `staff_share_mode` on `PUT /api/tenants/{id}`; `TENANT_FIELD_CAPS` gives it `settings.sharing` alone, so someone with only `settings.staff` gets 403 for it but still saves the list (and may send the setting back unchanged). Any value but `off`, `domains` or `anyone` is a 422. `GET` and `PUT /api/tenants/{id}` also accept `settings.sharing`: without `settings.view` the answer carries `staff_share_mode`, and the staff list and department names only with `settings.staff`. Everyone who can open the page gets `staff_share_mode`. A change is audited on its own line, `tenant.staff_share_mode_changed` with `{field: "staff_share_mode", from, to}`, which the audit log reads as "Changed who calls can be emailed to", for example "Everyone on the staff directory · before: Staff at your own domains". It touches no call, notice or phone wiring, so it doesn't rewrite the Asterisk config. A department limit does not narrow it. Databases and backups from before it get `domains` (`_ensure_column`), so nothing changes until someone switches it. Restoring a backup taken before this release puts every organisation back on **Staff at your own domains**, whatever it had been switched to since. A stored value the API never writes (a hand-edited database) reads, and acts, as `off`.
+**Who calls can be emailed to** is a card on the same page, for people with "Manage who calls can be emailed to": see
+"Who calls can be emailed to" below.
 
 | Field | Rule |
 |---|---|
@@ -573,6 +584,35 @@ Settings → Staff directory. The people callers can ask for by name.
 - **Dashboard:** a call put through to a person counts under their department on the **Put through to staff** tab, and under their name on the **Put through to people** tab, which is shown when anyone was put through by name (up to ten rows, the quietest people together on the last). Both count from the call's own record, so renaming or moving someone later doesn't change past figures.
 - **Upgrade:** people added as departments to get around the old 50-department limit stay departments. Move them to Staff by hand.
 - **Warnings:** under the list, "Check these extensions" names anyone with no extension, an extension that isn't digits only, an extension that isn't the **Extension length** set under Staff recognition, and extensions shared by two or more people (the receptionist then asks which of them is calling). They're warnings: a shared extension still saves.
+
+### Who calls can be emailed to
+
+A card on Settings → Staff directory decides who from the staff directory **Email to a member** offers on a call's
+page. Members of the organisation can always be sent a call; this is only about the staff directory. Choose one, then
+press **Save changes**:
+
+- **Nobody on the staff directory**: calls can be emailed to members only. The dialog then says "Emailing calls to
+  the staff directory is turned off."
+- **Staff at your own domains** (where every organisation starts): someone is offered only when their email address is
+  at a domain that someone who can invite members (Owners and Admins, or a role with "Invite people") already signs in
+  with, and never at Gmail, Outlook or another public email provider. Editing the staff list can't send a call anywhere
+  new.
+- **Everyone on the staff directory**: anyone on it with an email address, at any domain, Gmail and Outlook included.
+  The card warns: "Anyone who can edit the staff directory can then choose where a call goes."
+
+In every mode an address with accented or non-Latin letters isn't offered, and someone whose address is a member's is
+listed under Members instead. Staff-directory people never get the transcript or a link to the call.
+
+**Who can change it:** "Manage who calls can be emailed to": Owners and Admins have it, and they can give it to anyone
+in a role or as extra access under Settings → Members. A department limit doesn't narrow it. Managers, and anyone with
+only "Manage staff directory", don't see the card: being able to edit the staff list isn't enough. Someone with only
+"Manage who calls can be emailed to" sees the card but not the staff list.
+
+**Recorded:** each change is a line in the audit log, "Changed who calls can be emailed to", with the new choice and
+the one before, for example "Everyone on the staff directory · before: Staff at your own domains".
+
+**Restoring a backup** taken before Keevah had this setting puts every organisation back on **Staff at your own
+domains**, whatever it had been switched to since.
 
 ### Find, filter and sort long lists (#52, #53)
 
@@ -730,6 +770,60 @@ Settings → **Data retention** (under Alerts and records). Changing it needs "E
   they're replaced. To remove one caller's data everywhere, use Caller data requests, below.
 - Super admins also have a **Danger zone** at the foot of this page, with **Clear history** and **Remove
   organisation**.
+
+### Webhooks
+
+Settings → **Webhooks** (under Integrations) sends call events to another system, such as a CRM, a helpdesk, Zapier
+or Make, as they happen. It needs "Manage webhooks and API tokens": Owners and Admins have it, and a custom role can
+include it. Someone limited to some departments can't add a webhook or change one, switching it on or off included
+("Only someone who sees every department's calls can set this up: it sends or reads all of them.").
+
+- **Add webhook:** the **Address** (a full web address; a production server takes only `https://` addresses, and
+  never `localhost` or a private network address), a **Name (optional)**, and **Send when**: A call starts, A call
+  ends, A caller leaves a message, A call is put through to staff, An appointment is booked, An appointment is moved,
+  An appointment is cancelled. **Include transcript** sends word for word what was said; only someone who can read
+  transcripts can turn it on. Up to 10 webhooks per organisation.
+- **The signing secret** is shown once, when the webhook is added: give it to whoever looks after the other system,
+  which checks each request's signature with it. You won't see it again. **New signing secret**, in the webhook's
+  menu, makes a new one, and the old one stops working at once.
+- **Send test** sends a sample event; its result shows in the delivery log within a few seconds. **Show delivery
+  log** lists the last deliveries and how each went, and **Resend** sends one again. The log keeps 30 days.
+- **When a request fails** (no answer within 10 seconds, or an answer that isn't a success), Keevah tries again for
+  about a day (ten tries in all). A webhook whose requests have all failed for more than a day, at least 50 tries in
+  a row, is switched off, and the organisation's Owners are emailed. Fix the other system, switch the webhook back on,
+  and resend what you need from the log.
+- **Edit**, **Switch off** (or **Switch on**) and **Delete** are in the webhook's menu. Deleting it deletes its
+  delivery log too.
+- Adding, changing, switching off and deleting a webhook, and a new signing secret, are in the audit log; the secret
+  never is.
+
+What each request carries and how to check its signature is in Keevah's API guide (docs/api.md).
+
+### API tokens
+
+Settings → **API tokens** (under Integrations) lets another system read the organisation's calls and messages
+through Keevah's API. It needs "Manage webhooks and API tokens", like Webhooks, and someone limited to some
+departments can't make a token.
+
+1. Press **Create token**.
+2. Give it a **Name**, like the system that uses it.
+3. Under **It can**, tick only what that system needs: **Read calls** (calls with their summaries and action items),
+   **Read messages** (messages callers left, waiting or returned) or **Mark messages returned**.
+4. Choose when it **Expires**: in 30 days, in 90 days (the default), in a year, or never.
+5. Press **Create token**, then copy the token from **Copy your API token**. Keep it as safe as a password:
+   it's shown this once, and Keevah keeps only a scrambled copy (a hash) it can check against.
+
+- A token reaches only this organisation, and only what was ticked. Nobody can give a token more than they can do
+  themselves: reading calls and messages needs "View call logs and messages", and marking messages returned needs
+  "Mark messages as returned".
+- The list shows what each token can do, when it expires, when it was last used, and whether it's Active, Expired or
+  Revoked.
+- **Revoke** stops a token at once, and it can't be switched back on: anything using it needs a new token. A lost
+  token is revoked and replaced the same way.
+- Up to 25 tokens per organisation that are neither revoked nor expired.
+- Making and revoking a token are in the audit log; the token itself never is.
+
+How another system uses a token is in Keevah's API guide (docs/api.md).
 
 ### Caller data requests (issue #37)
 
@@ -984,9 +1078,12 @@ updated; untick them on a role to take them away, and they don't come back. Eith
 **Asking a question.** Press **Ask for help**, type a question about using Keevah (up to 500 characters) and press
 **Send**. Ask for help reads only the two manuals, never your calls, callers, members or settings. It answers in a few
 short paragraphs, with numbered steps where the manual has them. Under the answer, **From the manual:** links to the
-sections it came from, and a button opens each page it points to that you can open. When the manuals don't cover the
-question, it says "The guide doesn't cover that." rather than guessing, and names the closest section when there is
-one. You can ask a follow-up: it sees the last few questions and answers. **New conversation** starts again.
+sections it came from, each opening in a new tab so the conversation stays as it is, and a button opens each page it
+points to that you can open. When the manuals don't cover the question, it says "The guide doesn't cover that." rather
+than guessing, and names the closest section when there is one. You can ask a follow-up: it sees the last few
+questions and answers, and a short follow-up such as "Who can do that?" is matched to the manuals together with your
+previous question. A follow-up about something the manuals don't cover still gets "The guide doesn't cover that."
+**New conversation** starts again.
 
 **What is sent, and what is kept.** Your question, and the last few questions and answers, are sent to Google's Gemini
 with the parts of the manuals that match it, using the same Gemini key as calls (Settings → AI models). If that key is
@@ -1001,6 +1098,8 @@ put in the audit log, and the conversation is gone when you leave the page.
 - Each person can ask 20 questions an hour. After that: "You've asked a lot of questions. Try again in a few minutes."
 - Many people asking at once: "Help is busy right now. Try again in a moment."
 - Gemini not answering, or no connection: "Help isn't available right now. Try again in a moment."
+- A conversation too long to send: "That conversation is too long to send. Start a new conversation."
+- Ask for help taken away from you while the panel is open: "You don't have access to Ask for help."
 - An answer that ran out of room says "The answer was cut short; ask a narrower question."
 
 ## 4. Permission matrix (enforced by the API)
@@ -1046,6 +1145,7 @@ an organisation you can't use gives "Organisation not found", and a missing perm
 | `members.change_role`: change people's role, switches and extension, switch them off, remove them, and (for people only here) their sign-in details | ✓ | ✓ | | | |
 | `roles.manage`: Settings → Roles & permissions | ✓ | ✓ | | | |
 | `usage.view`, `setup.run` (Setup checklist, test calls), `audit.view` | ✓ | ✓ | | | |
+| `integrations.manage`: Settings → Webhooks and Settings → API tokens: add, change, test, switch off and delete webhooks, their delivery logs and signing secrets; make and revoke API tokens (never with more than the maker can do). Someone limited to some departments can't add or change a webhook or make a token | ✓ | ✓ | | | |
 | `callers.data_requests`: Settings → Privacy → Caller data requests (find, export, erase, don't record); never for department-limited people | ✓ | ✓ | | | |
 | `guide.view`: the About Keevah page and the manuals | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `guide.ask`: Ask for help, answered from the manuals by Google's Gemini, 20 questions an hour per person (includes `guide.view`) | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -1073,6 +1173,7 @@ belongs to no other organisation. Otherwise only the person (My account) or a su
 
 - **Upgrade:** the built-in Manager now holds `reports.build`, so a custom role with `members.change_role` but without `reports.build` can no longer give or manage Managers; tick Build and save reports on that role to restore it.
 - **Upgrade:** the organisation's own roles were given `guide.view` and `guide.ask` once, when Keevah was updated to the version with About Keevah. A role that unticks them afterwards keeps them off.
+- **Rolling back:** a Keevah version from before About Keevah doesn't know **About Keevah**, **Ask for help** or **Manage who calls can be emailed to**. If Keevah is rolled back to one with today's data kept, changing a custom role's permissions there, or changing anything on someone's entry under Settings → Members, removes them from that role or person, and updating Keevah again doesn't give them back: tick them again on the role (Settings → Roles & permissions) or under the person's **Extra access**. Built-in roles, Owners and Admins keep them.
 
 The table below is the earlier, per-feature view; where it says "Admin" read Owner and Admin, and "Viewer" Staff.
 

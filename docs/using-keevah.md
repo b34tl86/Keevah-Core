@@ -29,9 +29,10 @@ Someone whose **Can export call logs** switch is off (on their entry under Setti
 download reports or schedule report emails, whatever their role says; Managers included.
 
 **Where things are.** On a computer, the menu on the left has **Overview** (your organisation's dashboard), **Call
-logs**, **Appointments** and **Reports**, then **Settings**. The round button with your initials at the top right
-(on a wide screen it shows your name too) opens **My account** and **Sign out**. On a phone, a bar along the bottom has
-**Dashboard**, **Calls**, **Messages** and **More**; **More** lists the other pages you can use.
+logs**, **Appointments** and **Reports**, then **Settings**, **Audit log** and **About Keevah** (see "Ask for help"),
+each only if your role includes it. The round button with your initials at the top right (on a wide screen it shows
+your name too) opens **My account** and **Sign out**. On a phone, a bar along the bottom has **Dashboard**, **Calls**,
+**Messages** and **More**; **More** lists the other pages you can use.
 
 ## The dashboard and its numbers
 
@@ -402,7 +403,9 @@ needs "Email and share calls": Owners and Admins have it, and so does any role a
 1. Open the call in **Call logs**.
 2. Press **Email to a member**. The dialog **Email this call to a member** opens.
 3. Under **Send to**, press **Choose members**. The list has the organisation's **Members** first, then a **Staff
-   directory** group; type in **Find by name or email** to find someone. Tick each person, up to 10.
+   directory** group; type in **Find by name or email** to find someone. Tick each person, up to 10. When your
+   organisation has chosen **Nobody on the staff directory**, there is no Staff directory group, and the dialog says
+   "Emailing calls to the staff directory is turned off."
 4. Under **Include**, tick what to send:
    - **Caller details**: name, company, phone number, callback number and reference.
    - **Summary**: what the call was about, action items and any voicemail.
@@ -418,11 +421,12 @@ needs "Email and share calls": Owners and Admins have it, and so does any role a
   get the caller details and summary only, because they have no Keevah account.
 - Which staff-directory people are listed is your organisation's choice, **Who calls can be emailed to** under
   Settings → Staff directory (Owners and Admins, or anyone given "Manage who calls can be emailed to"). To start
-  with it's **Staff at your own domains**: someone is listed only when their email is on a work domain that one of
-  your Owners or Admins already signs in with, never a personal address (Gmail, Outlook…). It can also be
-  **Everyone on the staff directory** (any address, personal ones included) or **Nobody on the staff directory**.
-  The list says in one line who was left out and why, for example "3 staff aren't listed: no email address (1), an
-  address at a domain no Owner or Admin signs in with (2)."
+  with it's **Staff at your own domains**: someone is listed only when their email is on a work domain that someone
+  who can invite members (your Owners and Admins, or a role with "Invite people") already signs in with, never a
+  personal address (Gmail, Outlook…). It can also be **Everyone on the staff directory** (any address, personal ones
+  included) or **Nobody on the staff directory**. Whatever the choice, an address with accented or non-Latin letters
+  isn't listed. The list says in one line who was left out and why, for example "3 staff aren't listed: no email
+  address (1), an address at a domain no Owner or Admin signs in with (2)."
 - If someone's address in the staff directory changed while the dialog was open, nothing is sent and the dialog says
   so ("Sam Lee's email address changed: check and send again."). They're unticked and everyone else stays ticked;
   choose them again to see the new address, then press **Send email**.
@@ -606,3 +610,21 @@ The choice is kept in this browser only. Your organisation's colours and logo ar
 ### Signing out
 
 Press the round button with your initials at the top right and choose **Sign out**.
+
+## Ask for help
+
+**About Keevah** (in the menu; under **More** on a phone) is a page about Keevah itself: the first things to do, what
+each page is for, what changed in each release, and **Read the manuals**, which opens this guide and "Administration
+and settings". Its **Ask for help** button opens a panel where you can ask how to do something in Keevah.
+
+- It answers only from these two manuals: never from your calls, callers, members or settings, and never from the web.
+  When the manuals don't cover a question, it says "The guide doesn't cover that." and names the closest section when
+  there is one.
+- Under an answer, **From the manual:** links to the sections it used, each opening in a new tab, and a button opens
+  each page it points to that you can open.
+- You can ask a follow-up, such as "Who can do that?". **New conversation** starts again.
+- Your question, and the last few questions and answers, are sent to Google's Gemini. Don't type caller names, phone
+  numbers or other personal details; the panel says so too.
+- A question can be up to 500 characters, and each person can ask 20 an hour.
+- Nothing is kept: questions and answers aren't saved, and the conversation is gone when you leave the page.
+- It needs "Ask for help", which every built-in role has. If you don't see the button, ask an Owner or Admin.

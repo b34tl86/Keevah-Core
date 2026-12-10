@@ -36,6 +36,18 @@ ADMIN_QUESTIONS = [
     ("how do I add a document to the knowledge base", [("admin", "Knowledge")]),
     ("who can use Ask for help", [("admin", "About Keevah and Ask for help")]),
     ("is my question stored when I use Ask for help", [("admin", "About Keevah and Ask for help")]),
+    ("who calls can be emailed to", [("admin", "Who calls can be emailed to")]),
+    ("how do I change who calls can be emailed to", [("admin", "Who calls can be emailed to")]),
+    ("how do I create an API token", [("admin", "API tokens")]),
+    ("how do I add a webhook", [("admin", "Webhooks")]),
+]
+
+# Questions whose section must come first, not only in the top three: a setting with a name of its own.
+FIRST = [
+    ("who calls can be emailed to", ("admin", "Who calls can be emailed to")),
+    ("how do I change who calls can be emailed to", ("admin", "Who calls can be emailed to")),
+    ("how do I create an API token", ("admin", "API tokens")),
+    ("how do I add a webhook", ("admin", "Webhooks")),
 ]
 
 USING_QUESTIONS = [
@@ -97,6 +109,11 @@ def test_each_how_to_question_finds_its_section(question, expected):
     wanted = {_anchor(*e) for e in expected}
     assert wanted & set(top), f"{question!r}: wanted one of {sorted(wanted)} in the top three, got {top}"
     assert hits[0].score >= MIN_SCORE * MARGIN, f"{question!r} scores {hits[0].score:.3f}, too close to MIN_SCORE"
+
+
+@pytest.mark.parametrize(("question", "expected"), FIRST)
+def test_a_named_setting_is_the_first_hit(question, expected):
+    assert rank(question, guide_corpus.load())[0].section.anchor == _anchor(*expected)
 
 
 def test_both_tables_hold_ten_or_more_questions_each():
