@@ -38,9 +38,14 @@ every department. The capability names (`calls.export`, `settings.hours`, …) a
 
 ## 2. Settings inventory
 
-Status: **Working** (existed and works), **Added** (built in this round, tested), **In progress**
-(the other session is building it), **Missing**, **Deployment** (set in `.env`, needs a restart; shown
-read-only where useful).
+Every setting Keevah has, in one table, with who sets it and where. The Status column says what you can do with it
+today:
+
+- **Working** and **Added**: available now, in the place the row names. Added marks the newer ones; both work the same.
+- **Missing**: Keevah doesn't have it yet. The note says what happens instead.
+- **Deployment**: set in the server's settings file (`.env`, or `keevah.env` in the packaged app) by whoever runs
+  the server, and applied after a restart. Where useful, the dashboard shows it read-only.
+- **Code constants**: fixed in Keevah itself; no setting changes them.
 
 | Area | Setting | Scope | Status |
 |---|---|---|---|
@@ -164,6 +169,23 @@ checks that every entry's field or section is on its page.
 Old addresses redirect: `/tenants` → Settings → Organisations, `/users` and `/settings/users` → Settings → Members,
 `/settings?tenant_id=` → that organisation's reception settings (on a computer; on a phone `/settings` is the list of pages, and `?tenant_id=` picks the organisation on that list).
 
+### The group dashboard
+
+What an organisation's dashboard shows, and what each number counts, is in the day-to-day manual under "The
+dashboard and its numbers". Super admins open Keevah on the **Group dashboard**, the same numbers for every
+organisation together:
+
+- **Calls per hour** or **Calls per day** is stacked by organisation (the seven busiest, the rest together as
+  **Other**); press an organisation in the legend to hide or show it.
+- **By organisation** has a row for each organisation: its status, local time, **Calls**, **Handled**, **Hung up**,
+  **Minutes**, **Avg call**, **After hours** (calls outside its opening hours), **Messages** (messages taken),
+  **Live** and **Last call**. Select a heading to sort by it, and an organisation to open its own dashboard.
+- **New organisation**, at the top, opens Settings → Organisations.
+
+The busiest times count each organisation on its own clock. The server status panel shows the whole platform to
+super admins; an organisation's own staff see it only when a super admin switches it on for them (Settings → Phone
+system → Organisation), in plain words.
+
 ### The receptionist's name and voice
 
 Settings → **Voice and greeting** (under Receptionist). Changing it needs "Edit reception settings"
@@ -217,6 +239,46 @@ changes.
 **Play this notice on calls** is on by default. Unticked, calls open straight into the receptionist with no AI or
 recording disclosure. That is the organisation's own compliance decision: in many places telling callers they're
 speaking with an AI, and that the call is recorded, is a legal requirement.
+
+### Knowledge
+
+Settings → **Knowledge** (under Receptionist) is what the receptionist knows about your organisation, such as its
+products, services, prices and policies, and answers callers from. "View knowledge" (`knowledge.view`) opens the page
+and Ask Keevah; adding, changing and removing need "Add and edit knowledge" (`knowledge.edit`). Owners, Admins and Managers
+have both; Receptionists and Staff have neither.
+
+It has three kinds of source:
+
+- **Documents**: PDF or Word (.docx) files, up to 20 MB each and 50 in all. Press **Upload a document** and choose
+  the file. Keevah checks it really is a PDF or Word file ("Upload a PDF or Word (.docx) file.") and reads it in the
+  background. Its status reads **Reading…**, then **Ready**, **Read with gaps** (part of it couldn't be read) or
+  **Couldn't read**. Scanned or image-only pages aren't read, as there is no text recognition. To replace a
+  document, **Remove** it and upload the new version.
+- **URL links**: a web page and the pages beneath it, up to 10 links and 200 pages each. Type the **Web address**
+  and press **Add a URL link**. Keevah reads the pages beneath the address you gave, never other sites, obeys the
+  site's `robots.txt`, and refuses internal or private addresses. It doesn't run a page's JavaScript: a page that
+  gave little text is flagged **Little text**, and is best added as a note. **See the pages and text** lists every
+  page read, and **View text** on a page shows exactly what Keevah read from it. A link is read once: press
+  **Update** to read it again.
+- **Notes**: short facts in your own words, up to 1,000 characters each and 100 in all. Press **Add a note**, type
+  it under **Note**, and press **Save note**. **Edit** and **Remove** are on each note. A note wins over documents
+  and URL links when they disagree, so use one to correct what a document gets wrong.
+
+**On a call**, the receptionist answers only from your own documents, URL links and notes, never from general
+knowledge. While looking something up she says she'll check, then answers in a sentence or two. She never makes up an
+email address, phone number, website, name or address: she gives them only exactly as they are written in her
+instructions or in what she found, and otherwise says she doesn't have them and offers to take a message or put the
+caller through. Nothing here is ever shared with another organisation. An organisation with no knowledge gets no
+lookup at all.
+
+**Couldn't answer** lists the questions callers asked in the last 30 days that the receptionist couldn't find in
+your knowledge, with how often each was asked, and nothing about who asked (email addresses and phone numbers are
+blanked out). Press **Answer with a note** to write the answer as a note, or **Dismiss** to clear it; a question comes
+back if it is asked again.
+
+**Ask Keevah**, at the top of the page, puts a question the way a caller would and shows the answer they would hear,
+with the passages it came from (**Show the passages it came from**). Type it and press **Ask**: use it to check an
+answer before a caller asks. Each person can ask 10 questions a minute.
 
 ### Opening hours
 
@@ -694,8 +756,8 @@ adviser.*
 - **Don't record or transcribe this number** (on its own, or ticked when erasing): calls from that number (and its
   merged numbers) keep only when they were, how long, how they ended, the kind of call (such as billing) and where they
   went, and the number, so a message can still be returned. No transcript, summary, message text, name, company, reference or notes are kept, its
-  questions don't go to Couldn't answer, and it's never saved as a contact. Keevah has no call recording yet (#32); when
-  it does, the same switch covers it. Only a keyed hash of the number is stored (HMAC with the server's
+  questions don't go to Couldn't answer, and it's never saved as a contact. Keevah keeps no recording of
+  any call's audio. Only a keyed hash of the number is stored (HMAC with the server's
   `DB_ENCRYPT_KEY`), so the list can't be read back: the page shows how many numbers are on it, and typing a number shows
   whether it is. Changing `DB_ENCRYPT_KEY` loses the list.
 - **The audit log** records `caller_data.searched`, `caller_data.exported`, `caller_data.erased`,
@@ -704,7 +766,7 @@ adviser.*
   matched up. The download's file carries the same request id. Search is limited to 30 a minute; export, erase and the
   switch to 10.
 - **For developers:** `backend/services/caller_data.py` lists every place a caller's data can be as `FINDERS`: what the
-  page shows, what the export holds and what Erase does (appointments are one). Call recordings (#32) will add one
+  page shows, what the export holds and what Erase does (appointments are one). Each new place caller data is kept adds one
   `Finder` there; the page shows whatever the API sends.
 
 ### Caller numbers in reports
@@ -988,7 +1050,7 @@ The table below is the earlier, per-feature view; where it says "Admin" read Own
 | Clear history, Remove organisation (audited) | ✓ | | |
 | `/internal/*` (telephony) | loopback address + shared secret only | | |
 
-Safeguards checked in this round: admins can't create or promote super admins, can't see or edit users
+Safeguards: admins can't create or promote super admins, can't see or edit users
 outside their organisation, and nobody can change their own role or deactivate themselves. Since the
 person acting is always an active super admin and can't deactivate themselves, the last active super
 admin can't be deactivated through the API.

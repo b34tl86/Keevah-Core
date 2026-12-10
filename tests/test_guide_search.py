@@ -33,6 +33,7 @@ ADMIN_QUESTIONS = [
     ("can we put our logo on the dashboard", [("admin", "Settings → Branding")]),
     ("what music do callers hear while they wait", [("admin", "Waiting audio")]),
     ("upload our own hold music", [("admin", "Waiting audio")]),
+    ("how do I add a document to the knowledge base", [("admin", "Knowledge")]),
 ]
 
 USING_QUESTIONS = [
@@ -54,6 +55,7 @@ USING_QUESTIONS = [
     ("how do I forward a call by e-mail", [("using", "Emailing a call to a colleague"), ("using", "Send a call")]),
     ("how do I e-mail a call to a colleague", [("using", "Emailing a call to a colleague"), ("using", "Send a call")]),
     ("how do I log in", [("using", "Signing in")]),
+    ("what does put through mean on the dashboard", [("using", "Put through, and how calls ended")]),
     ("i cant sign in, it says my email and password dont match", [("using", "Signing in")]),
 ]
 

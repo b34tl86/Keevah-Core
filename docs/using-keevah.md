@@ -33,6 +33,70 @@ logs**, **Appointments** and **Reports**, then **Settings**. The round button wi
 (on a wide screen it shows your name too) opens **My account** and **Sign out**. On a phone, a bar along the bottom has
 **Dashboard**, **Calls**, **Messages** and **More**; **More** lists the other pages you can use.
 
+## The dashboard and its numbers
+
+The dashboard (**Overview** in the menu, **Dashboard** on a phone) shows how your organisation's calls went on the
+dates you choose. It needs "View the dashboard", which every built-in role has. Its title is your organisation's
+name, with the dates under it and when the numbers were last updated.
+
+Above the numbers, a computer shows today at a glance: who answers (the receptionist's name and voice), the local
+time, **Open** (until when) or **Closed** (when it reopens), or **Always open** when no opening hours are set, and
+today's hours as a strip. A phone shows the same on one line. Live calls and Messages to return have sections of
+their own in this manual.
+
+### Choosing the dates
+
+- **On a computer:** press **Today**, **Yesterday**, **7 days** or **30 days**, or **Dates** to choose your own:
+  click the first day and then the last (or type them under **From** and **To**), and press **Show**.
+- **On a phone:** the period menu at the top has the same choices, and **Dates…** for your own.
+
+You can choose up to 366 days, none in the future. The days and hours are your organisation's own, in its time
+zone.
+
+### The headline numbers
+
+The five numbers at the top count the calls in the dates you chose. Test calls and blocked calls aren't counted.
+
+| Number | What it counts |
+|---|---|
+| Calls received | Every call that reached the receptionist. |
+| Handled by the receptionist | Calls she dealt with: answered and done, put through to staff, or a message taken. The note gives it as a share of all calls. |
+| Hung up early | Calls where the caller hung up before being helped. |
+| Minutes on the phone | The total length of the calls. |
+| Average call | The average length of a call, in minutes and seconds. |
+
+Under each number, a line compares it with the same number of days just before, for example "↑ 18% on the 7 days
+before". When the dates include today, the days before are counted only up to the same hour ("yesterday by this
+time"), so the comparison is fair. When there were fewer than 10 before, it gives the plain difference instead of a
+percentage, such as "↑ 3 calls on yesterday by this time". "Same as …" means no change.
+
+**Calls per hour** (for one day) or **Calls per day** (for several) draws the calls over the dates; **Show as a
+table** gives the same figures as a table.
+
+### Put through, and how calls ended
+
+- **How calls ended** splits the calls into **Answered and done** (the receptionist dealt with the caller herself),
+  **Put through to staff**, **Message taken** and **Hung up early**.
+- **Put through to staff** lists the departments calls were put through to, with how many each. When anyone was put
+  through by name, a second tab, **Put through to people**, lists them by person (up to ten rows, the quietest people
+  together on the last). A call put through to a person counts under their department too. Both count from each
+  call's own record, so renaming or moving someone later doesn't change past figures.
+
+### What callers wanted and the busiest times
+
+- **What callers wanted** lists the reasons callers called about, most first, with how many calls each; **Something
+  else** and **No reason recorded** come last.
+- **Busiest times**, shown when you choose two days or more, shades each hour of each day of the week by how many
+  calls it had on average, with a sentence naming the busiest. **Show as a table** gives the numbers.
+- **Recent calls** lists the last 20 calls; select one to open it, or **All calls** for Call logs.
+
+### Who sees which numbers
+
+Someone limited to some departments sees numbers worked out from their own departments' calls only. The numbers
+everyone else sees come from a count Keevah keeps as calls arrive, so they don't change when old calls are deleted
+under data retention. If a super admin has switched it on for your organisation, the dashboard also shows the server's
+status in plain words, but not to someone limited to some departments.
+
 ## Answering and returning messages
 
 When the receptionist can't put a caller through, she offers to take a message. Each message waits in **Messages to
