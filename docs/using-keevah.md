@@ -8,9 +8,10 @@ Keevah's AI receptionist answers your organisation's calls. It puts callers thro
 every call it handles is kept in Call logs, usually with a summary. Some messages on screen call the receptionist
 Keeva.
 
-**What you see depends on your role.** Your organisation's Owners and Admins choose each person's role under
-Settings → Roles & permissions, and can give one person extra access. If a page or a button in this guide isn't there
-for you, your role doesn't include it: ask an Owner or Admin. The built-in roles start like this:
+**What you see depends on your role.** Your organisation's Owners and Admins choose each person's role, and any extra
+access, on their entry under Settings → Members. The roles themselves are set up under Settings → Roles & permissions.
+If a page or a button in this guide isn't there for you, your role doesn't include it: ask an Owner or Admin. The
+built-in roles start like this:
 
 | Role | What it includes |
 |---|---|
@@ -20,12 +21,17 @@ for you, your role doesn't include it: ask an Owner or Admin. The built-in roles
 | Staff | The dashboard, call logs and transcripts, and marking messages returned. Export is off unless an administrator switches it on. |
 
 Someone can also be limited to some departments. They see only those departments' calls, and Call logs says so:
-"You see calls for Sales only. Calls with no department aren't shown."
+"You see calls for Sales only. Calls with no department aren't shown." Someone limited to some departments also can't
+open the departments or opening hours pages, even as a Manager, nor the staff directory unless it was given to them
+as their own extra access.
+
+Someone whose **Can export call logs** switch is off (on their entry under Settings → Members) can't export call logs,
+download reports or schedule report emails, whatever their role says; Managers included.
 
 **Where things are.** On a computer, the menu on the left has **Overview** (your organisation's dashboard), **Call
-logs**, **Appointments** and **Reports**, then **Settings**. Your name at the top right opens **My account** and **Sign
-out**. On a phone, a bar along the bottom has **Dashboard**, **Calls**, **Messages** and **More**; **More** lists the
-other pages you can use.
+logs**, **Appointments** and **Reports**, then **Settings**. The round button with your initials at the top right
+(on a wide screen it shows your name too) opens **My account** and **Sign out**. On a phone, a bar along the bottom has
+**Dashboard**, **Calls**, **Messages** and **More**; **More** lists the other pages you can use.
 
 ## Answering and returning messages
 
@@ -47,16 +53,22 @@ return** until someone rings the caller back and marks it returned. Test calls a
 1. Select the caller's name to open the call. Read **Message left** and the **AI summary**.
 2. Ring the caller back. The number shown is the one they asked to be called on, or else the one they rang from. On a
    phone, tap it to ring.
-3. When you've spoken to them, press **Mark as returned**. The message leaves the list, and "Marked as returned"
-   appears for a moment with **Undo**.
+3. When you've spoken to them, mark the message returned. It leaves the list of messages to return. What you see
+   depends on where you do it:
+   - **In an open call, on a computer:** **Mark as returned** turns into **Returned ✓**, with **Undo** beside it.
+   - **On the dashboard's Messages to return card:** press **Mark as returned** and the message fades out of the card.
+   - **On a phone, in the Messages tab or an open call:** **Mark as returned** in the Messages tab, or **Mark returned**
+     along the bottom of an open call, shows "Marked as returned" for a moment with **Undo**.
 
-On a phone you can also swipe a message to the left for **Call back** and **Mark returned**, or use the menu button at
-the end of its row. An open call has **Call back** and **Mark returned** along the bottom of the screen.
+On a phone, in the **Messages** tab and in the **Calls** list, you can also swipe a message to the left for **Call
+back** and **Mark returned**, or use the menu button at the end of its row. Swiping doesn't work on the dashboard's card.
+An open call on a phone has **Call back** and **Mark returned** along the bottom of the screen.
 
 ### Putting a message back
 
-A returned message shows **Returned ✓** on its call. Press **Undo** beside it to put it back in the list. On a phone,
-the call's **Mark as waiting** button does the same.
+Open the call. On a computer, a returned message shows **Returned ✓**: press **Undo** beside it to put the message back
+in the list. On a phone, press **Mark as waiting** along the bottom of the call. Straight after marking it on a phone,
+**Undo** in the "Marked as returned" note does the same.
 
 ### Who can mark messages
 
@@ -120,13 +132,15 @@ returned**. Close the call with its cross or the Esc key to go back to the list,
 ### Exporting calls
 
 With "Export call logs", **Export CSV** at the top of Call logs downloads the calls that match your filters as a
-spreadsheet. Owners, Admins and Managers have it; Staff only when an administrator switches it on for them.
+spreadsheet. Owners and Admins have it. Managers have it unless their **Can export call logs** switch is off; Staff
+only when an Owner or Admin switches it on for them. Receptionists don't.
 
 ## Taking over a live call
 
 While the receptionist is on a call, you can take the caller yourself on your own phone, or send them to your
-organisation's fallback extension. Both need your organisation to allow it: an Owner, Admin or Manager ticks "Let
-staff send live calls to the fallback" under Settings → Departments. While it's off, the buttons don't appear.
+organisation's fallback extension. Both need your organisation to allow it: an Owner, Admin or Manager (unless
+they're limited to some departments) ticks "Let staff send live calls to the fallback" under Settings → Departments.
+While it's off, the buttons don't appear.
 
 - **Take call** needs "Take a call to their own phone", and **Send to fallback** needs "Send a call to the fallback".
   Owners, Admins, Managers and Receptionists have both. Staff don't.
@@ -136,16 +150,16 @@ staff send live calls to the fallback" under Settings → Departments. While it'
 
 - **On a computer:** **Overview** has a **Live calls** card. Each call shows the caller, why they're calling and how long
   they've been on. A caller who seems frustrated or stuck is marked **Needs attention** in red, with the reason. Select
-  a call to open it.
+  a call to open it. An open call shows what the receptionist has found out so far, such as **Caller number**,
+  **Company**, **Reason for calling** and **Transfer target**, with the **Take call** and **Send to fallback** buttons.
 - **On a phone:** while anyone is on the line, a strip above the bottom bar says "1 on the line now" (or however many)
-  on every page. Tap it to open **On the line now**.
-
-An open call shows what the receptionist has found out so far, such as **Caller number**, **Company**, **Reason for
-calling** and **Transfer target**.
+  on every page. Tap it to open **On the line now**: a card for each call, with the caller, why they're calling, how
+  long they've been on, the call's status and its department, and the **Take call** and **Send to fallback** buttons.
 
 ### Take the call to your own phone
 
-1. Open the call and press **Take call** (it shows your extension, for example **Take call (ext 204)**).
+1. On a computer, open the call; on a phone, tap the strip and find the call's card. Press **Take call** (it shows
+   your extension, for example **Take call (ext 204)**).
 2. The receptionist tells the caller she's putting them through, and your phone rings. The button says **Ringing your
    phone (ext 204)…**.
 3. Answer your phone. "The caller is through to you on extension 204" confirms it.
@@ -158,7 +172,8 @@ at the bottom also has a **Take** button that rings your phone straight away, on
 
 ### Send the call to the fallback extension
 
-1. Open the call and press **Send to fallback** (for example **Send to fallback (ext 100)**).
+1. On a computer, open the call; on a phone, tap the strip and find the call's card. Press **Send to fallback** (for
+   example **Send to fallback (ext 100)**).
 2. Confirm with **Send to 100**, or press **Keep with Keeva** to leave the call as it is.
 3. The receptionist tells the caller she's putting them through, and the extension rings. The caller is connected once
    someone answers. If nobody does, the receptionist comes back and offers to take a message.
@@ -227,8 +242,8 @@ under Settings → Appointments.
 2. Change what it covers with the chips under the title. Select a chip, such as **Date**, to change it, or press **Add
    filter** for another, such as **Departments**, **Outcomes** or **Caller name**.
 3. Select a column heading to sort by it, where the column allows.
-4. Press **Print** to print it, or **Download** and choose **PDF**, **Excel** or **CSV** (this needs "Download
-   reports").
+4. Press **Print** to print it, or **Download** and choose **PDF**, **Excel** or **CSV**. Download needs "Download
+   reports" (Owners, Admins and Managers), and isn't there when your **Can export call logs** switch is off.
 
 **Caller history** first asks for a **Caller number**: type it and press **Show calls**.
 
@@ -250,7 +265,8 @@ builds a report of your own: its columns, grouping and layout.
 
 ### Emailing a report on a schedule
 
-With "Schedule reports" (Owners, Admins and Managers):
+With "Schedule reports" (Owners, Admins and Managers, but not when your **Can export call logs** switch is off, even
+as a Manager):
 
 1. Open a saved template from **My templates** or **Shared with me**.
 2. Press **Schedule an email**.
@@ -258,7 +274,11 @@ With "Schedule reports" (Owners, Admins and Managers):
    time zone).
 4. Under **To**, tick who gets it. They must be members of the organisation; sending to anyone but yourself needs
    "Share report templates".
-5. Under **As**, choose **A link** or **An attachment** (then the **File**: PDF, Excel or CSV).
+5. Under **As**, choose **A link** or **An attachment** (then the **File**: PDF, Excel or CSV). **An attachment** can't
+   be chosen without "Download reports" ("Attachments need Download reports."), or while no email domains are allowed
+   for attachments ("No email domains are allowed for attachments yet, so it sends a link."). Then it sends a link.
+   Even with attachments, only people with "Download reports" whose address is at an allowed domain get the file;
+   everyone else gets a link.
 6. Press **Save schedule**. It's listed under **Scheduled emails** on the template's page.
 
 A template with fixed dates of its own can't be scheduled, and a report on "this month" or "last month" can only go
@@ -267,8 +287,10 @@ monthly. To stop getting a report someone emails you, see "Reports emailed to me
 ## Finding someone in the staff directory
 
 **Settings → Staff directory** lists the people callers can ask for by name, with their extension, department and
-email. It opens for people with "Manage staff directory": Owners, Admins and Managers, and anyone an Owner or Admin
-gives it to, as a role permission or as extra access. Receptionists and Staff don't have it unless they're given it.
+email. It opens for people with "Manage staff directory": Owners and Admins, and Managers and other roles that
+include it, unless they're limited to some departments. Anyone an Owner or Admin gives it as their own extra access
+(on their entry under Settings → Members) keeps it even when limited to some departments, and then sees the whole
+organisation's list. Receptionists and Staff don't have it unless they're given it.
 
 The same page is where the list is edited, but finding, filtering and sorting only change what you see, never the list
 itself.
@@ -381,8 +403,8 @@ still listed in Call logs, with the outcome **Blocked**.
 
 ## Your account
 
-**My account** is under your name at the top right (on a phone, the round button with your initials). It holds your
-details, your password and how you sign in.
+**My account** is under the round button with your initials at the top right (on a wide screen your name shows beside
+it). It holds your details, your password and how you sign in.
 
 ### Your details
 
@@ -456,4 +478,4 @@ The choice is kept in this browser only. Your organisation's colours and logo ar
 
 ### Signing out
 
-Press your name at the top right (on a phone, your initials) and choose **Sign out**.
+Press the round button with your initials at the top right and choose **Sign out**.

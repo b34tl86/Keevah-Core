@@ -26,12 +26,10 @@ def test_sections_split_on_headings_with_unique_anchors():
         assert all(c.isalnum() or c == "-" for c in s.anchor) and s.anchor == s.anchor.lower()
         assert s.path[-1] == s.title and 1 <= len(s.path) <= 2
     by_anchor = {s.anchor: s for s in sections}
-    # A ### section carries its ## heading in its path; a #### heading stays inside its ### section.
+    # A ### section carries its ## heading in its path.
     staff = by_anchor["admin-staff"]
     assert staff.path == ("Where things live in the dashboard", "Staff")
     assert "Up to 200 people" in staff.text
-    booking = by_anchor["admin-appointment-booking"]
-    assert "Settings → Calendar apps" in booking.text and "Let Keevah book appointments on calls" in booking.text
     # Issue numbers and section numbers are not part of a title.
     assert by_anchor["admin-sending-a-live-call-to-the-fallback"].title == "Sending a live call to the fallback"
     assert by_anchor["admin-what-the-app-is"].path == ("What the app is",)
@@ -49,7 +47,79 @@ def test_split_handles_duplicate_titles_empty_sections_and_code(tmp_path):
         ("using-find", ("Calls", "Find")),
         ("using-find-2", ("Messages", "Find")),
     ]
-    assert "## not a heading" in sections[2].text and "#### Detail" in sections[2].text
+    assert "## not a heading" in sections[2].text and "#### Detail" in sections[2].text  # #### stays inside
+
+
+def test_tilde_and_longer_fences_keep_their_headings_as_text():
+    text = ("# Manual\n\nIntro.\n\n## One\n\n~~~\n## tilde code\n```\n## still tilde code\n~~~\n\n"
+            "````markdown\n```\n## inside a longer fence\n```\n## still inside\n```` not a close\n````\n\n"
+            "  ~~~~\n## indented fence\n~~~\n## shorter close does not count\n~~~~\n\n## Two\n\nText.\n")
+    sections = guide_corpus.split("using", text)
+    assert [s.title for s in sections] == ["Manual", "One", "Two"]
+    one = sections[1].text
+    for line in ("## tilde code", "## still tilde code", "## inside a longer fence", "## still inside",
+                 "## indented fence", "## shorter close does not count"):
+        assert line in one
+
+
+def test_text_before_the_first_heading_is_refused():
+    with pytest.raises(ValueError, match="before the first heading"):
+        guide_corpus.split("using", "Stray words.\n\n# Manual\n\n## One\n\nText.\n")
+    # Blank lines first are fine.
+    assert [s.title for s in guide_corpus.split("using", "\n\n# Manual\n\n## One\n\nText.\n")] == ["One"]
+
+
+@pytest.mark.parametrize(("heading", "title"), [
+    ("3. Where things live in the dashboard", "Where things live in the dashboard"),
+    ("3.1. A sub-section", "A sub-section"),
+    ("24 hours of calls", "24 hours of calls"),
+    ("2026 in review", "2026 in review"),
+    ("Sending a live call to the fallback (issue #16)", "Sending a live call to the fallback"),
+    ("Find, filter and sort long lists (#52, #53)", "Find, filter and sort long lists"),
+    ("Roles (issues #1, #2)", "Roles"),
+    ("Imports (#7 and #8)", "Imports"),
+    ("Second round (2026-10-24)", "Second round (2026-10-24)"),
+    ("Messages (`calls.mark_returned`)", "Messages (calls.mark_returned)"),
+    ("**Bold** words and *more*", "Bold words and more"),
+])
+def test_clean_title(heading, title):
+    assert guide_corpus.clean_title(heading) == title
+
+
+def test_apostrophes_leave_no_gap_in_an_anchor():
+    text = "# Manual\n\n## What the list can't do\n\nA.\n\n## What it won’t do\n\nB.\n"
+    assert [s.anchor for s in guide_corpus.split("using", text)] == [
+        "using-what-the-list-cant-do", "using-what-it-wont-do"]
+
+
+def test_source_links_keep_working():
+    """Anchors come from the headings: the help chat's source links and the reading view's addresses use them. Renaming
+    one of these headings breaks links people already have, so it must be a choice, made here as well."""
+    pinned = {
+        "admin-staff": "Staff",
+        "admin-appointment-booking": "Appointment booking",
+        "admin-settings-calendar-apps": "Settings → Calendar apps",
+        "admin-settings-branding": "Settings → Branding",
+        "admin-settings-appointments": "Settings → Appointments",
+        "admin-appointments-on-a-call": "Appointments on a call",
+        "using-using-keevah-day-to-day": "Using Keevah day to day",
+        "using-returning-a-message": "Returning a message",
+        "using-what-the-list-cant-do": "What the list can't do",
+        "using-block-or-allow-a-number-yourself": "Block or allow a number yourself",
+    }
+    for anchor, title in pinned.items():
+        section = guide_corpus.get(anchor)
+        assert section is not None and section.title == title, anchor
+
+
+def test_each_topic_is_its_own_section():
+    """Branding sat under a #### heading inside Appointment booking; it is a section of its own now."""
+    booking = guide_corpus.get("admin-appointment-booking").text
+    branding = guide_corpus.get("admin-settings-branding").text
+    assert "Typeface" in branding and "Typeface" not in booking
+    assert "Google Cloud console" in guide_corpus.get("admin-settings-calendar-apps").text
+    assert "Let Keevah book appointments on calls" in guide_corpus.get("admin-settings-appointments").text
+    assert "Google Cloud console" not in booking and "Connect a calendar" not in booking
 
 
 def test_every_section_has_text_and_a_title():
@@ -94,13 +164,16 @@ def test_frozen_layout_finds_the_manuals(tmp_path, monkeypatch):
     for name in ("admin-and-settings.md", "using-keevah.md"):
         (tmp_path / "docs").mkdir(exist_ok=True)
         shutil.copy(ROOT / "docs" / name, tmp_path / "docs" / name)
-    (tmp_path / "docs" / "using-keevah.md").write_text("# Using\n\n## Only in the bundle\n\nBundled text.\n",
-                                                     encoding="utf-8")
+    # Saved by an editor that writes a byte-order mark: the title is still a heading.
+    (tmp_path / "docs" / "using-keevah.md").write_text(
+        "# Using\n\nWhat it is.\n\n## Only in the bundle\n\nBundled text.\n", encoding="utf-8-sig")
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
     assert guide_corpus.base_dir() == tmp_path
     section = guide_corpus.get("using-only-in-the-bundle")
     assert section is not None and section.text == "Bundled text."
+    preface = guide_corpus.get("using-using")
+    assert preface is not None and preface.title == "Using" and preface.text == "What it is."
 
 
 def test_from_source_the_base_is_the_project_folder(monkeypatch):

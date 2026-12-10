@@ -517,20 +517,66 @@ def test_the_self_check_loads_the_guide():
     launcher.check_guide()
 
 
-def test_the_self_check_fails_without_the_guide(tmp_path, monkeypatch):
+@pytest.fixture
+def bundled_guide(tmp_path, monkeypatch):
+    """A stand-in bundle: write(admin sections, using sections, features?) lays out docs/ and backend/guide/ in it."""
     from backend.services import guide_corpus
 
-    (tmp_path / "docs").mkdir()
-    (tmp_path / "docs" / "admin-and-settings.md").write_text("# Admin\n\n## One\n\nText.\n", encoding="utf-8")
-    (tmp_path / "docs" / "using-keevah.md").write_text("# Using\n\n## Two\n\nText.\n", encoding="utf-8")
+    def manual(title: str, sections: int) -> str:
+        return f"# {title}\n" + "".join(f"\n## {title} {n}\n\nText {n}.\n" for n in range(sections))
+
+    def write(admin: int, using: int, features: bool = True) -> None:
+        (tmp_path / "docs").mkdir(exist_ok=True)
+        (tmp_path / "docs" / "admin-and-settings.md").write_text(manual("Admin", admin), encoding="utf-8")
+        (tmp_path / "docs" / "using-keevah.md").write_text(manual("Using", using), encoding="utf-8")
+        if features:
+            (tmp_path / "backend" / "guide").mkdir(parents=True, exist_ok=True)
+            (tmp_path / "backend" / "guide" / "features.json").write_text(
+                '{"steps": [{"id": "a"}], "features": [{"id": "b"}]}', encoding="utf-8")
+
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
     guide_corpus.load.cache_clear()
-    try:
-        with pytest.raises(AssertionError, match="guide"):
-            launcher.check_guide()
-    finally:
-        guide_corpus.load.cache_clear()
+    yield write
+    guide_corpus.load.cache_clear()
+
+
+def test_the_self_check_passes_a_whole_bundled_guide(bundled_guide):
+    bundled_guide(admin=6, using=6)
+    launcher.check_guide()
+
+
+def test_the_self_check_fails_with_too_few_sections(bundled_guide):
+    bundled_guide(admin=4, using=4)
+    with pytest.raises(AssertionError, match="the guide has 8 sections"):
+        launcher.check_guide()
+
+
+def test_the_self_check_fails_without_the_day_to_day_manual(bundled_guide):
+    bundled_guide(admin=12, using=0)
+    with pytest.raises(AssertionError, match="manuals"):
+        launcher.check_guide()
+
+
+def test_the_self_check_fails_without_the_feature_list(bundled_guide):
+    bundled_guide(admin=6, using=6, features=False)
+    with pytest.raises(AssertionError, match="feature list"):
+        launcher.check_guide()
+
+
+def test_the_self_check_runs_the_font_and_guide_checks(tmp_path, monkeypatch, capsys):
+    """The package's self-check, from source, with a stand-in bundle (a built dashboard and pyproject.toml): it must
+    call check_fonts and check_guide, or a package without uploaded fonts' modules or the guide would pass."""
+    (tmp_path / "frontend" / "dist").mkdir(parents=True)
+    (tmp_path / "frontend" / "dist" / "index.html").write_text("<!doctype html>", encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_bytes((ROOT / "pyproject.toml").read_bytes())
+    monkeypatch.setattr(launcher, "bundle_dir", lambda: tmp_path)
+    called = []
+    monkeypatch.setattr(launcher, "check_fonts", lambda: called.append("fonts"))
+    monkeypatch.setattr(launcher, "check_guide", lambda: called.append("guide"))
+    assert launcher.self_check([]) == 0
+    assert called == ["fonts", "guide"]
+    assert "Self-check passed" in capsys.readouterr().out
 
 
 @POSIX_ONLY

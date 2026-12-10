@@ -844,9 +844,11 @@ def check_guide() -> None:
 
     sections = guide_corpus.load()
     assert len(sections) >= 10, f"the guide has {len(sections)} sections"
-    assert {s.manual for s in sections} == {"admin", "using"}, "the guide's manuals"
-    features = json.loads((guide_corpus.base_dir() / guide_corpus.FEATURES).read_text(encoding="utf-8"))
-    assert features["steps"] and features["features"], "the guide's feature list"
+    assert {s.manual for s in sections} == {"admin", "using"}, "the guide's manuals aren't both in the bundle"
+    features = guide_corpus.base_dir() / guide_corpus.FEATURES
+    assert features.is_file(), "the guide's feature list isn't in the bundle"
+    listed = json.loads(features.read_text(encoding="utf-8"))
+    assert listed["steps"] and listed["features"], "the guide's feature list is empty"
 
 
 def self_check(argv: list[str]) -> int:

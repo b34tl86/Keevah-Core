@@ -543,8 +543,12 @@ made from the template's page, and its owner sees, pauses, resumes, sends now an
 ### Appointment booking
 
 Issue #39. The receptionist books, moves and cancels appointments in Google Calendar or Microsoft 365 during calls.
+It is set up under Settings → Calendar apps (super admins) and Settings → Appointments (Owners and Admins), the
+sections below; what happens on a call, and the Appointments page, are under Appointments on a call.
 
-#### Settings → Calendar apps (super admins, once per server)
+### Settings → Calendar apps
+
+For appointment booking. Super admins, once per server.
 
 Keevah is self-hosted, so each server uses its own OAuth apps. The page (Settings → Platform → Calendar apps) shows the **Redirect URI** to register:
 `<PUBLIC_BASE_URL>/calendar/callback` (without `PUBLIC_BASE_URL`, the address the page was opened on; set it so the
@@ -576,7 +580,10 @@ moving to a new server. Changes are audited as `calendar.apps_updated`, never wi
 4. From **Overview**, copy the **Application (client) ID**, and the **Directory (tenant) ID** for a single-tenant
    app (otherwise leave **Directory** as `common`, or `organizations`). Enter them with the secret and save.
 
-#### Settings → Branding (Owners and Admins: `branding.manage`)
+### Settings → Branding
+
+Owners and Admins: `branding.manage`. The organisation's theme, colours, typeface, email footer and logos (not part of
+appointment booking).
 
 Needs a super admin to tick **Allow branding** for the organisation first (Settings → Phone system → Organisation; super admins only, audited as `tenant.branding_allowed`). Until then the page says "A super admin needs to allow branding for this organisation." and shows no form, the API answers 403 with the same words, and nothing branded shows anywhere. What was set is kept, and comes back when branding is allowed again.
 
@@ -613,7 +620,9 @@ The page has Theme, Colours, Typeface, Email footer and Logos, with a preview be
 - **Backups**: organisation exports and backups carry the theme, colours, typeface and font files, as they carry logos. An organisation restored from a backup made before themes starts on the Keevah theme with Fira Sans.
 - **Who**: `branding.manage` ("Manage branding") is held by Owners and Admins, and can be given to one person as extra access (Settings → Members).
 
-#### Settings → Appointments (Owners and Admins: `appointments.manage`)
+### Settings → Appointments
+
+For appointment booking. Owners and Admins: `appointments.manage`.
 
 - **Calendars**: **Connect a calendar** picks Google or Microsoft 365 (only those set up on the server) and whose
   calendar it is: the organisation's, a department's or a person's on the staff list. The browser goes to Google or
@@ -636,7 +645,7 @@ Audited: `calendar.connected`, `calendar.reconnected`, `calendar.disconnected`, 
 `calendar.needs_reconnect`, `appointments.settings_updated`, and each `appointment.booked`, `appointment.rescheduled`
 and `appointment.cancelled` (type, start, caller name, call), plus `appointment.email_failed`.
 
-#### On a call
+### Appointments on a call
 
 The receptionist gets four tools only when booking is ready: find free times (by type, day and preferred time),
 book, reschedule and cancel. She offers two or three times, reads back the type, day, date, time, name and number,

@@ -1,13 +1,20 @@
 """The guide's two manuals, split into sections (#62): what the help chat answers from, and what the reading view
 shows at /about/guide/<anchor>.
 
-docs/admin-and-settings.md is for administrators, docs/using-keevah.md for receptionists and staff. Each is split at
-its `##` and `###` headings; a `####` heading stays inside its section, and a heading inside a ``` block is text. The
-text above the first `##` is a section of its own, titled with the manual's `#` title. A heading with no text of its
-own before the next one is not a section, but it is still in its children's path.
+docs/admin-and-settings.md is for administrators, docs/using-keevah.md for receptionists and staff. Each starts with
+its `#` title and is split at its `##` and `###` headings. A `####` heading stays inside its section, so a topic of its
+own needs a `###`. A heading inside a fenced block (``` or ~~~, closed only by a fence of the same character at least
+as long) is text. The text between the `#` title and the first `##` is a section of its own, titled with the manual's
+title; text before the `#` title is refused. A heading with no text of its own before the next one is not a section,
+but it is still in its children's path.
 
-A section's title is its heading without a leading number ("3. ") or an issue reference ("(issue #16)", "(#52, #53)"),
-and its anchor is the manual's name and the title as a slug ("admin-staff"), with "-2", "-3" for a title used again.
+A section's title is its heading without a leading number ("3. ", "3.1. "), an issue reference ("(issue #16)",
+"(#52, #53)", "(#7 and #8)") or Markdown marks (backticks, asterisks).
+
+Anchors come from the titles: the manual's name and the title as a slug ("admin-staff"; apostrophes dropped, so
+"can't" is "cant"), with "-2", "-3" for a title used again. The help chat's source links and the reading view's
+addresses use them, so renaming a heading changes its anchor and breaks the links people already have:
+tests/test_guide_corpus.py pins the ones that matter.
 
 In the package the manuals are in the bundle (packaging/keevah.spec puts them under docs/), so they are read from
 sys._MEIPASS there, as the launcher finds the dashboard; from source, from the project folder.
@@ -33,8 +40,10 @@ MANUALS: tuple[tuple[Manual, str], ...] = (
 FEATURES = "backend/guide/features.json"
 
 _HEADING = re.compile(r"^(#{1,3})\s+(.+?)(?:\s+#+)?\s*$")  # "## Title ##" closes with hashes after a space
-_NUMBER = re.compile(r"^\d+(\.\d+)*\.?\s+")
-_ISSUES = re.compile(r"\s*\((issue\s+)?#\d+(\s*,\s*#\d+)*\)", re.IGNORECASE)
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+_NUMBER = re.compile(r"^\d+(?:\.\d+)*\.\s+")  # "3. ", "3.1. "; not "24 hours"
+_ISSUES = re.compile(r"\s*\((?:issues?\s+)?#\d+(?:\s*(?:,\s*(?:and\s+)?|and\s+|&\s*)#\d+)*\)", re.IGNORECASE)
+_MARKS = re.compile(r"`|\*+")
 
 
 @dataclass(frozen=True)
@@ -55,7 +64,7 @@ def base_dir() -> Path:
 
 def clean_title(heading: str) -> str:
     title = _ISSUES.sub("", _NUMBER.sub("", heading.strip()))
-    return re.sub(r"[`*_]", "", title).strip()
+    return _MARKS.sub("", title).strip()
 
 
 def _slug(title: str) -> str:
@@ -63,17 +72,20 @@ def _slug(title: str) -> str:
 
 
 def split(manual: Manual, markdown: str, taken: set[str] | None = None) -> list[Section]:
-    """One manual's sections, in order. `taken` holds the anchors already used (by the other manual), and gets these."""
+    """One manual's sections, in order. `taken` holds the anchors already used (by the other manual), and gets these.
+    Raises ValueError for text before the first heading: it would belong to no section."""
     taken = set() if taken is None else taken
     sections: list[Section] = []
     path: tuple[str, ...] = ()
     chapter: str | None = None  # the ## heading above
     lines: list[str] = []
-    fenced = False
+    fence: str | None = None  # the open fence's marks: "```", "~~~~"
 
     def close() -> None:
         text = "\n".join(lines).strip()
-        if path and text:
+        if text and not path:
+            raise ValueError(f"The {manual} manual has text before the first heading: {text[:60]!r}")
+        if text:
             base = f"{manual}-{_slug(path[-1])}"
             anchor, n = base, 2
             while anchor in taken:
@@ -83,9 +95,18 @@ def split(manual: Manual, markdown: str, taken: set[str] | None = None) -> list[
         lines.clear()
 
     for line in markdown.splitlines():
-        if line.lstrip().startswith("```"):
-            fenced = not fenced
-        match = None if fenced else _HEADING.match(line)
+        marks = _FENCE.match(line)
+        if fence is not None:
+            # Closed only by the same character, at least as many, and nothing after it.
+            if marks and marks.group(1)[0] == fence[0] and len(marks.group(1)) >= len(fence) and not marks.group(2).strip():
+                fence = None
+            lines.append(line)
+            continue
+        if marks and not (marks.group(1)[0] == "`" and "`" in marks.group(2)):  # a backtick fence's info has none
+            fence = marks.group(1)
+            lines.append(line)
+            continue
+        match = _HEADING.match(line)
         if match is None:
             lines.append(line)
             continue
@@ -102,10 +123,10 @@ def split(manual: Manual, markdown: str, taken: set[str] | None = None) -> list[
 
 @lru_cache(maxsize=1)
 def load() -> tuple[Section, ...]:
-    """Both manuals' sections, the administrators' manual first. Read once."""
+    """Both manuals' sections, the administrators' manual first. Read once; a byte-order mark is allowed."""
     base, taken, sections = base_dir(), set(), []
     for manual, relative in MANUALS:
-        sections += split(manual, (base / relative).read_text(encoding="utf-8"), taken)
+        sections += split(manual, (base / relative).read_text(encoding="utf-8-sig"), taken)
     return tuple(sections)
 
 
