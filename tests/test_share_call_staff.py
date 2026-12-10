@@ -212,7 +212,7 @@ def test_the_gate_compares_plain_ascii_domains_only(db, tenant):
     make_member(db, tenant, "boss@gmail.com", MemberRole.owner)
     make_member(db, tenant, "ann@strasse.example", MemberRole.admin)
     make_member(db, tenant, "mia@managed.example", MemberRole.manager)
-    gate = _StaffGate(db, _members(db, tenant.id))
+    gate = _StaffGate(db, _members(db, tenant.id), "domains")
     assert gate.domains == {"strasse.example"}  # gmail.com is everyone's; a Manager can't invite
     assert gate.member_emails == {"boss@gmail.com", "ann@strasse.example", "mia@managed.example"}
 

@@ -22,6 +22,7 @@ from backend.schemas.call_log import (
     MessagePage,
 )
 from backend.schemas.common import STRICT_INPUT, Blankable
+from backend.schemas.tenant import share_mode
 from backend.services import audit_service, email_service, roles
 from backend.services.call_service import (
     CallLogFilters,
@@ -233,7 +234,6 @@ _STAFF_PROBLEMS = {
 }
 # Every reason, in the order the staff-recipients route counts them (hidden).
 STAFF_REASONS = ("no_email", "domain", "public", "member", "not_ascii", "off")
-STAFF_SHARE_MODES = ("off", "domains", "anyone")
 
 
 class _StaffGate:
@@ -246,10 +246,11 @@ class _StaffGate:
       which is why only settings.sharing switches it on.
     - "off", or anything else stored there: nobody.
 
-    In every mode it is one plain (ASCII) address, and a member's own address is picked as a member instead."""
+    In every mode it is one plain (ASCII) address, and a member's own address is picked as a member instead. The mode
+    is always given (the organisation's): nothing assumes one."""
 
-    def __init__(self, db: Session, members: list[tuple[Membership, User]], mode: str | None = "domains"):
-        self.mode = mode if mode in STAFF_SHARE_MODES else "off"  # fail closed
+    def __init__(self, db: Session, members: list[tuple[Membership, User]], mode: str | None):
+        self.mode = share_mode(mode)  # fail closed
         inviters = {_domain(u.email) for m, u in members if Cap.MEMBERS_INVITE in roles.member_caps(db, m)}
         self.domains = {d for d in inviters if not is_public_domain(d)}
         self.member_emails = {u.email.lower() for _, u in members}  # every member, whatever they can do

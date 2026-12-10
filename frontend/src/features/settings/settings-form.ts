@@ -844,7 +844,8 @@ const noticeOf = (template: string | null | undefined) => template?.trim() || nu
  * The PUT body: the fields of the cards this person can change, and nothing else (the API answers 403 to a change
  * it doesn't allow). Operators alone send name/subdomain/is_active/show_server_status and the wiring. A blank password
  * means "keep the current one", so it's left out. The notice wording goes only when it changed: the API checks a
- * wording it's sent, and one that no longer fits (after a rename, say) mustn't stop everything else from saving.
+ * wording it's sent, and one that no longer fits (after a rename, say) mustn't stop everything else from saving. Who
+ * calls can be emailed to goes only when it changed too.
  */
 export function buildPayload(values: SettingsValues, me: Me, saved: Tenant): TenantUpdate {
   const isSuper = me.is_super_admin;
@@ -885,7 +886,6 @@ export function buildPayload(values: SettingsValues, me: Me, saved: Tenant): Ten
     staff_extension_length: values.staff_extension_length.trim() ? Number(values.staff_extension_length.trim()) : null,
     staff_strip_prefixes: parsePrefixes(values.staff_strip_prefixes),
     staff_match_caller_name: values.staff_match_caller_name,
-    staff_share_mode: values.staff_share_mode,
     waiting_audio: waitingSetting(values),
   };
   const body = Object.fromEntries(
@@ -897,6 +897,11 @@ export function buildPayload(values: SettingsValues, me: Me, saved: Tenant): Ten
   if (values.dial_out_enabled && editable("outside_line_prefix")) body.outside_line_prefix = values.outside_line_prefix.trim();
   const notice = noticeOf(values.ai_notice_template);
   if (notice !== noticeOf(saved.ai_notice_template) && editable("ai_notice_template")) body.ai_notice_template = notice;
+  // Who calls can be emailed to goes only when it changed from what this form loaded: a tab opened before someone
+  // changed it, saving another page, mustn't put the old choice back.
+  if (values.staff_share_mode !== (saved.staff_share_mode ?? "domains") && editable("staff_share_mode")) {
+    body.staff_share_mode = values.staff_share_mode;
+  }
   if (isSuper) {
     body.name = values.name.trim();
     body.subdomain = values.subdomain.trim().toLowerCase();

@@ -229,6 +229,32 @@ def test_the_gate_reads_the_mode(db, tenant, admin):  # admin@test.com: test.com
     # Anything else stored there (a hand-edited database) offers nobody.
     for odd in ("everyone", "", None, "ANYONE"):
         assert _StaffGate(db, members, odd).reason(ours) == "off"
+    # And the mode is never assumed: every caller says which.
+    with pytest.raises(TypeError):
+        _StaffGate(db, members)  # type: ignore[call-arg]
+
+
+def test_an_unknown_stored_value_reads_as_off_everywhere_and_blocks_no_save(
+        db, tenant, admin_client, manager_client, mail):
+    """A value the API never writes (a hand-edited database): the organisation reads "off", which is what the gate
+    does with it, so the form shows what happens and a save sending it back as shown isn't a change."""
+    staff_list(db, tenant, ("Bob Lee", "bob@test.com"))
+    set_mode(db, tenant, "everyone")
+    assert admin_client.get(url(tenant)).json()["staff_share_mode"] == "off"
+    assert manager_client.get(url(tenant)).json()["staff_share_mode"] == "off"
+    assert listed(admin_client, make_call_log(db, tenant))["mode"] == "off"
+    # A full-view admin saving the whole form as it came back, with one real change.
+    response = admin_client.put(url(tenant), json={"ring_seconds": 41, "staff_share_mode": "off"}, headers=H)
+    assert response.status_code == 200, response.text
+    assert response.json()["staff_share_mode"] == "off" and response.json()["ring_seconds"] == 41
+    # Someone who can't change it, sending it back as shown, isn't refused either.
+    response = manager_client.put(url(tenant), json={"staff_share_mode": "off", "opening_hours": None}, headers=H)
+    assert response.status_code == 200, response.text
+    assert changes(db) == []  # nothing was changed, so nothing is recorded
+    assert admin_client.put(url(tenant), json={"staff_share_mode": None}, headers=H).status_code == 422  # never null
+    # Choosing one for real replaces it, and says what was there.
+    assert admin_client.put(url(tenant), json={"staff_share_mode": "anyone"}, headers=H).status_code == 200
+    assert changes(db) == [{"field": "staff_share_mode", "from": "everyone", "to": "anyone"}]
 
 
 # ---------------------------------------------------------------- the safety rules hold in "anyone"

@@ -37,6 +37,7 @@ from backend.schemas.tenant import (
     TenantOut,
     TenantUpdate,
     department_options_problem,
+    share_mode,
     staff_directory_problem,
 )
 from backend.services import (
@@ -148,7 +149,10 @@ def _people(value: list | None) -> list:
 
 
 _NORMALISE = {"opening_hours": _hours, "department_options": _options, "staff_directory": _people,
-              "ai_notice_template": ai_notice.normalise, "waiting_audio": waiting_audio.normalise}
+              "ai_notice_template": ai_notice.normalise, "waiting_audio": waiting_audio.normalise,
+              # As the organisation reads it: a stored value the API never writes reads "off", so "off" sent back
+              # as shown is no change. null stays null, and is refused.
+              "staff_share_mode": lambda v: None if v is None else share_mode(v)}
 
 
 def changed_fields(tenant: Tenant, changes: dict) -> set[str]:

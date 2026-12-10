@@ -368,7 +368,6 @@ describe("SettingsPage: saving", () => {
       staff_extension_length: null,
       staff_strip_prefixes: [],
       staff_match_caller_name: false,
-      staff_share_mode: "domains",
       waiting_audio: { default: { source: "tone", track: null, file_id: null, messages: [], message_every: 45 }, departments: {} },
     });
     // Nor the wiring (super admins only), nor an unchanged notice wording.
@@ -3327,6 +3326,17 @@ describe("SettingsPage: who calls can be emailed to (settings.sharing)", () => {
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0]).toMatchObject({ staff_share_mode: "anyone" });
     expect(await screen.findByText(SAVED)).toBeInTheDocument();
+  });
+
+  it("isn't sent from another page's save, so a tab opened before someone changed it can't put it back", async () => {
+    // This tab loaded "domains"; meanwhile someone else chose "anyone". Saving Opening hours here leaves it alone.
+    const { puts } = mockTenantApi({ tenant: makeTenant({ staff_share_mode: "domains" }) });
+    const { user } = renderSettings({ page: "hours" });
+    await user.selectOptions(await screen.findByLabelText("Time zone"), "Asia/Dubai");
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    expect(puts[0]).toMatchObject({ time_zone: "Asia/Dubai" });
+    expect(puts[0]).not.toHaveProperty("staff_share_mode");
   });
 
   it("starts from the organisation's saved choice", async () => {
