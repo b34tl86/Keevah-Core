@@ -33,8 +33,7 @@ from the database (the dashboard only hides what you can't use):
 Everyone but Owners and Admins also has three switches in each organisation: can read transcripts, can export call
 logs, and which departments' calls they see (all, or a chosen list). Someone limited to departments sees only
 those departments' calls (offered to or about them), counts and live calls; calls with no department are shown only to people who see
-every department. The capability names (`calls.export`, `settings.hours`, …) are in `backend/permissions.py`, and
-`/auth/me` lists the active organisation's capabilities for the dashboard.
+every department.
 
 ## 2. Settings inventory
 
@@ -68,7 +67,7 @@ today:
 | Notifications | Resend a call's summary email from its page in Call logs, to the recipient, whatever the trigger (owners, admins and super admins; audited) | Per call | Added |
 | Call logs | Calls where the caller tried to get the receptionist's instructions or settings, or to make it ignore its rules, are marked "Asked for instructions", with what they said; a filter shows only those calls, and the CSV export has a column for it | Per call | Added (#7) |
 | Reports | Ten ready-made reports (Department summary, Messages and missed calls, Put through, Call detail, Period summary, Peak hours, Top and repeat callers, Caller history, Spam and blocked, Staff dial-out) plus build your own report (columns, grouping, layout, page, formats), saved as templates; filters as chips; PDF, Excel and CSV downloads, audited, with background downloads of 5,000 rows or more, kept 24 hours; save a report as a template, private or shared with roles and departments; scheduled report emails to members (daily, weekly or monthly), and the allowed email domains for report attachments | Per organisation (operators: one or all) | Added |
-| Notifications | Email a call to members of its organisation from its page in Call logs: pick the people (no typed addresses) and what to include (caller details, summary, transcript). The dropdown lists the members, then a **Staff directory** group. A staff-directory person is listed only when their address is one plain (ASCII) address on a domain that an active Owner or Admin of the organisation (anyone with `members.invite`) already signs in with, and never at a public email provider: `backend/services/email_domains.py` lists the common public email, internet-provider and relay domains (Gmail, Outlook, Yahoo, iCloud, Proton, BT, Comcast, Orange, Duck…), and a domain counts as public when it is one of them or any part of one (x.gmail.com). The list can't cover every provider. So editing the staff list, or a member changing their own sign-in email, can't open a new domain: the staff path reaches nobody an Owner or Admin couldn't already invite. People left out for a public provider are counted, and the dropdown says "Staff with a personal address (Gmail, Outlook…) aren't listed. Invite them as a member to send them calls." Anyone already a member (same address) shows once, as a member. Staff-directory people get the caller details and summary only, never the transcript (they have no Keevah account: picking one turns Transcript off, and the server refuses it with 422) and no "View in Keevah" link. The request takes only its own fields (`user_ids`, `staff`, `details`, `summary`, `transcript`; anything else is a 422) and names a staff-directory person by key (their name, spaces collapsed, any case) with the address the dialog showed, as a check only: the server looks them up in the call's own organisation's staff list, runs the same checks again when sending (422 saying why), and answers 409 "{name}'s email address changed: check and send again." if the address isn't the one shown; the dialog then unticks whoever's address changed (everyone else stays picked), so they are picked again from the list, which shows the new address. The call only ever goes to the staff list's address (`GET /api/call-logs/{id}/staff-recipients` returns `people` and `hidden_public`). The transcript only goes to members who may read transcripts. At most 10 people in all; it is sent only when the email server uses encryption (TLS), one email per person, and is audited as `call_logs.shared` (`to`: every address sent, `parts`, and `staff`: the staff-directory addresses among them) (owners, admins and super admins) | Per call | Added |
+| Notifications | Email a call to members of its organisation from its page in Call logs: pick the people (no typed addresses) and what to include (caller details, summary, transcript). The dropdown lists the members, then a **Staff directory** group. A staff-directory person is listed only when their address is one plain (ASCII) address on a domain that an active Owner or Admin of the organisation (anyone with `members.invite`) already signs in with, and never at a public email provider: Keevah keeps a list of the common public email, internet-provider and relay domains (Gmail, Outlook, Yahoo, iCloud, Proton, BT, Comcast, Orange, Duck…), and a domain counts as public when it is one of them or any part of one (x.gmail.com). The list can't cover every provider. So editing the staff list, or a member changing their own sign-in email, can't open a new domain: the staff path reaches nobody an Owner or Admin couldn't already invite. People left out for a public provider are counted, and the dropdown says "Staff with a personal address (Gmail, Outlook…) aren't listed. Invite them as a member to send them calls." Anyone already a member (same address) shows once, as a member. Staff-directory people get the caller details and summary only, never the transcript (they have no Keevah account: picking one turns Transcript off, and the server refuses it with 422) and no "View in Keevah" link. The request takes only its own fields (`user_ids`, `staff`, `details`, `summary`, `transcript`; anything else is a 422) and names a staff-directory person by key (their name, spaces collapsed, any case) with the address the dialog showed, as a check only: the server looks them up in the call's own organisation's staff list, runs the same checks again when sending (422 saying why), and answers 409 "{name}'s email address changed: check and send again." if the address isn't the one shown; the dialog then unticks whoever's address changed (everyone else stays picked), so they are picked again from the list, which shows the new address. The call only ever goes to the staff list's address (`GET /api/call-logs/{id}/staff-recipients` returns `people` and `hidden_public`). The transcript only goes to members who may read transcripts. At most 10 people in all; it is sent only when the email server uses encryption (TLS), one email per person, and is audited as `call_logs.shared` (`to`: every address sent, `parts`, and `staff`: the staff-directory addresses among them) (owners, admins and super admins) | Per call | Added |
 | Notifications | Email server (host, port, login, From address), test email to yourself | Platform (super admin, Settings → Email server) | Added |
 | Notifications | Failed emails in the audit log, on the dashboard's server status and in System health | Per organisation / platform | Added |
 | Call handling | Opening hours: when closed, the receptionist doesn't put callers through to departments or staff by name and tells them when it reopens (pressing 0, return calls and staff taking a live call still work) | Per organisation | Added |
@@ -165,8 +164,7 @@ Mac) opens it from any page. It finds any setting, section or page by its name o
 keeping the organisation a super admin has picked, and focuses the field with a two-second highlight (none with
 reduced motion). Admins never see super-admin settings (the Organisation section, phone system wiring, the Danger
 zone, the Platform pages), and everyone finds only the pages their capabilities open. It finds settings, not saved values such as a
-department's name. The list ships with the dashboard (`frontend/src/features/settings-search/index.ts`), and a test
-checks that every entry's field or section is on its page.
+department's name.
 
 Old addresses redirect: `/tenants` → Settings → Organisations, `/users` and `/settings/users` → Settings → Members,
 `/settings?tenant_id=` → that organisation's reception settings (on a computer; on a phone `/settings` is the list of pages, and `?tenant_id=` picks the organisation on that list).
@@ -391,7 +389,7 @@ Settings → Departments → Fallback extension → "Let staff send live calls t
 - **What the caller hears:** Keeva says she's putting them through, then the waiting audio (the hold tone unless the organisation chose otherwise) while the fallback rings. The caller is connected only once someone answers. If nobody answers within the organisation's ring time, Keeva comes back and offers to take a message. It uses the warm-transfer wiring (`[keevah-consult]`) with no question asked, so nothing new is needed in `extensions.conf`.
 - **One person at a time.** A second person gets "Sam Lee is already putting this call through", and the call shows who is doing it. While it rings, Keeva can't transfer or end the call herself; a caller who presses 0 still goes to the fallback.
 - **Records:** the call log says "Sent to the fallback by Sam Lee" (or "Sam Lee tried to send it to the fallback · no answer"), and how it ended reads "A member of staff took it from the dashboard". The audit log records "Sent a live call to the fallback" with the extension and whether anyone answered.
-- **How it works:** the dashboard asks the telephony service over a loopback-only port (`TELEPHONY_CONTROL_PORT`, 4580 by default), with the same shared secret as the `/internal` routes. If the telephony service can't be reached, the dashboard says so and the call stays with Keeva.
+- **If it can't reach the phone service:** the dashboard says so, and the call stays with Keeva. (The dashboard reaches the telephony service on a port open only on the server itself, `TELEPHONY_CONTROL_PORT`, 4580 by default.)
 
 ### Frustrated callers (issue #42)
 
@@ -457,8 +455,7 @@ Settings → Access → Roles & permissions (needs "Manage roles and permissions
   deleted. Duplicate one to make a variant.
 - **New role:** start from any role or from empty, give it a name and description, and tick its permissions. They're
   grouped as Dashboard, Live calls, Call logs, Messages, Knowledge, Contacts, Help, Reception, People, Reports,
-  Integrations and Privacy, each with a line
-  saying what it allows (`GET /api/permissions`, from `CAP_INFO` in `backend/permissions.py`). Platform work
+  Integrations and Privacy, each with a line saying what it allows. Platform work
   (organisations, AI models, the email server, backups, AI cost, System health) stays with super admins and isn't in
   the list.
 - **Nobody gives what they don't have.** Permissions you don't hold are shown but can't be ticked; the API refuses
@@ -705,9 +702,7 @@ Settings → **Blocked numbers** (`calls.block`: Owners, Admins, Managers, Recep
   organisation. It has no allow list; each organisation's allow list, staff and contacts still get through.
 - **The audit log** records `call_block.added`, `call_block.removed`, `call_block.auto_added`,
   `call_block.settings_changed`, `call_block.platform_added` and `call_block.platform_removed`, with the number.
-- **For developers:** `backend/services/call_blocking.py` has `is_blocked(db, tenant_id, number)` for other features
-  that should leave blocked numbers alone. The telephony service asks `POST /internal/calls/screen` at the AGI step;
-  no answer within 2 seconds lets the call through.
+- **If Keevah can't check in time:** a call whose block check gets no answer within 2 seconds is let through.
 
 ### Data retention: how long calls are kept
 
@@ -771,23 +766,29 @@ adviser.*
   merged numbers) keep only when they were, how long, how they ended, the kind of call (such as billing) and where they
   went, and the number, so a message can still be returned. No transcript, summary, message text, name, company, reference or notes are kept, its
   questions don't go to Couldn't answer, and it's never saved as a contact. Keevah keeps no recording of
-  any call's audio. Only a keyed hash of the number is stored (HMAC with the server's
-  `DB_ENCRYPT_KEY`), so the list can't be read back: the page shows how many numbers are on it, and typing a number shows
-  whether it is. Changing `DB_ENCRYPT_KEY` loses the list.
+  any call's audio. Only a scrambled form of the number is stored, made with the server's
+  encryption key (`DB_ENCRYPT_KEY`), so the list can't be read back: the page shows how many numbers are on it, and typing a number shows
+  whether it is. Changing that key loses the list.
 - **The audit log** records `caller_data.searched`, `caller_data.exported`, `caller_data.erased`,
   `caller_data.opt_out_added` and `caller_data.opt_out_removed`, each with a request id, who, when and counts, and never
   the number or the name: only `caller_ref`, a keyed hash of the number, so requests about the same caller can be
   matched up. The download's file carries the same request id. Search is limited to 30 a minute; export, erase and the
   switch to 10.
-- **For developers:** `backend/services/caller_data.py` lists every place a caller's data can be as `FINDERS`: what the
-  page shows, what the export holds and what Erase does (appointments are one). Each new place caller data is kept adds one
-  `Finder` there; the page shows whatever the API sends.
 
 ### Caller numbers in reports
 
-The call table has a `caller_e164` column: the caller ID in standard form, using the organisation's country code ("+971…" and "0…" are one caller). Calls get it when they are saved. A caller ID that isn't a number ("anonymous", an extension) is left empty and never grouped as one caller. `services/caller_numbers.py` holds the one function that makes it (`normalise`). Older calls are filled by the `caller_numbers` job, which runs every minute and reads 500 calls at a time; its progress is the `caller_numbers_backfill` state, so a restart carries on. The index on the column is built when the job finishes, never at upgrade or start-up. Until then, reports that group callers, and any run with a list of caller numbers, answer "Preparing caller numbers…" (a download answers 409). Changing an organisation's country code restarts the job, and it re-reads every organisation's calls.
+Reports that group calls by caller treat a number as one caller however it was written: with the organisation's
+country code, "+971…" and "0…" are the same caller. A caller ID that isn't a number ("anonymous", an extension) is
+never grouped as one caller. Each call gets this form when it is saved.
 
-Known limits: Caller history matches one number exactly and doesn't add numbers merged into the same contact (Settings → Privacy "Find a caller" does), and its templates can't be cloned, because the caller number isn't copied. Report requests under `/api/reports` that carry a body must send a `Content-Length`: a chunked body is refused with 411, even with a length, and a body over 1 MB with 413 (`middleware/body_limit.py`). Building the index holds SQLite's write lock for a few seconds. A background download of a caller report built while the job re-reads numbers after a country-code change may count a caller under both forms.
+Calls saved before Keevah did this are worked out in the background, 500 calls a minute, carrying on after a
+restart. Until that has finished, the reports that group callers, and any report run with a list of caller numbers,
+say "Preparing caller numbers…", and downloading them is refused. Changing an organisation's country code starts the
+work again for every organisation's calls; a background download of a caller report made meanwhile may count a caller
+under both forms.
+
+Known limits: Caller history matches one number exactly and doesn't add numbers merged into the same contact (Settings
+→ Privacy "Find a caller" does), and its templates can't be cloned, because the caller number isn't copied.
 
 ### Scheduled report emails
 
@@ -963,10 +964,9 @@ made on calls they can see.
 
 ## 4. Permission matrix (enforced by the API)
 
-Each organisation route needs a capability (`org_scope(Cap…)` in `backend/dependencies.py`); platform routes need
-an operator (`platform_operator`). The roles' capabilities are `ROLE_CAPS` in `backend/permissions.py`, and
-`tests/test_permission_matrix.py` pins every route for every kind of person. Naming an organisation you can't use
-answers 404 "Organisation not found"; a missing capability answers 403.
+Everything an organisation uses needs a permission (a capability, named below as `calls.view` and so on), and the
+platform pages need a super admin. Keevah checks it on every request, not only by hiding what you can't use. Naming
+an organisation you can't use gives "Organisation not found", and a missing permission is refused.
 
 | Capability (what it covers) | Owner | Admin | Manager | Receptionist | Staff |
 |---|:-:|:-:|:-:|:-:|:-:|
@@ -1062,7 +1062,6 @@ The table below is the earlier, per-feature view; where it says "Admin" read Own
 | Invite people by email, resend an invite (audited); an existing account just joins | ✓ (any role) | own org, roles they may give | |
 | Backups: status, Back up now with its choices, downloads, Keep and Unpin (all audited); outage alerts: incidents, Send test alert (audited) | ✓ | | |
 | Clear history, Remove organisation (audited) | ✓ | | |
-| `/internal/*` (telephony) | loopback address + shared secret only | | |
 
 Safeguards: admins can't create or promote super admins, can't see or edit users
 outside their organisation, and nobody can change their own role or deactivate themselves. Since the
