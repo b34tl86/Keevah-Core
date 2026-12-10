@@ -998,7 +998,7 @@ export interface Member {
   can_export: boolean;
   /** null: every department. A name the organisation no longer has stays until someone changes it. */
   departments: string[] | null;
-  /** Access added to their role for them alone: contacts.view, contacts.edit, contacts.delete, appointments.view, branding.manage, settings.staff, settings.sharing. Sorted. */
+  /** Access added to their role for them alone: contacts.view, contacts.edit, contacts.delete, appointments.view, branding.manage, settings.staff, settings.sharing, guide.view, guide.ask. Sorted. */
   extra_caps: Capability[];
   /** Their own phone here, for Take call. */
   extension: string | null;

@@ -29,10 +29,12 @@ MANAGER = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_
            Cap.CALLS_BLOCK,  # blocking spam callers (issue #35)
            Cap.REPORTS_VIEW, Cap.REPORTS_EXPORT,  # ready-made reports (#49)
            Cap.REPORTS_BUILD,  # saved report templates
-           Cap.REPORTS_SCHEDULE}  # scheduled report emails (#49)
-STAFF = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_EXPORT, Cap.CALLS_MARK_RETURNED}
+           Cap.REPORTS_SCHEDULE,  # scheduled report emails (#49)
+           Cap.GUIDE_VIEW, Cap.GUIDE_ASK}  # About Keevah and Ask for help
+STAFF = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_EXPORT, Cap.CALLS_MARK_RETURNED,
+         Cap.GUIDE_VIEW, Cap.GUIDE_ASK}
 RECEPTIONIST = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_MARK_RETURNED,
-                Cap.CALLS_TAKE_OVER, Cap.CALLS_TAKE, Cap.CALLS_BLOCK}
+                Cap.CALLS_TAKE_OVER, Cap.CALLS_TAKE, Cap.CALLS_BLOCK, Cap.GUIDE_VIEW, Cap.GUIDE_ASK}
 
 
 def builtin(key: str) -> RoleSpec:
@@ -175,10 +177,12 @@ def test_contacts_and_appointments_view_are_explained():
 
 def test_person_grantable_is_the_extras_and_no_limited_built_in_has_them():
     assert PERSON_GRANTABLE == (Cap.CONTACTS_VIEW, Cap.CONTACTS_EDIT, Cap.CONTACTS_DELETE, Cap.APPOINTMENTS_VIEW,
-                                Cap.BRANDING_MANAGE, Cap.SETTINGS_STAFF, Cap.SETTINGS_SHARING)
-    assert ROLE_CAPS["manager"] & set(PERSON_GRANTABLE) == {Cap.SETTINGS_STAFF}  # Managers already edit staff
+                                Cap.BRANDING_MANAGE, Cap.SETTINGS_STAFF, Cap.SETTINGS_SHARING, Cap.GUIDE_VIEW,
+                                Cap.GUIDE_ASK)
+    # Managers already edit staff, and every built-in role holds the two help permissions
+    assert ROLE_CAPS["manager"] & set(PERSON_GRANTABLE) == {Cap.SETTINGS_STAFF, Cap.GUIDE_VIEW, Cap.GUIDE_ASK}
     for key in ("receptionist", "staff"):
-        assert not ROLE_CAPS[key] & set(PERSON_GRANTABLE)
+        assert ROLE_CAPS[key] & set(PERSON_GRANTABLE) == {Cap.GUIDE_VIEW, Cap.GUIDE_ASK}
 
 
 def test_with_implied_adds_contacts_view_to_edit_or_delete():

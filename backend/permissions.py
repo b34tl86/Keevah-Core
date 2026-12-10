@@ -55,6 +55,8 @@ class Cap(StrEnum):
     CONTACTS_EDIT = "contacts.edit"  # add and edit contacts, and accept or dismiss name suggestions
     CONTACTS_DELETE = "contacts.delete"  # delete and merge contacts: a merge deletes one
     BRANDING_MANAGE = "branding.manage"  # the organisation's colour, logos and email footer (#22)
+    GUIDE_VIEW = "guide.view"  # the About Keevah page
+    GUIDE_ASK = "guide.ask"  # Ask for help: questions answered from the manuals by Gemini
 
 
 @dataclass(frozen=True)
@@ -68,7 +70,7 @@ class CapInfo:
 # (organisations, AI models, the email server, backups, AI cost, system health) is for operators and isn't a
 # capability, so it never appears here.
 CAP_GROUPS = ("Dashboard", "Live calls", "Call logs", "Messages", "Knowledge", "Contacts", "Reception", "People",
-              "Reports", "Integrations", "Privacy")
+              "Reports", "Integrations", "Privacy", "Help")
 CAP_INFO: dict[Cap, CapInfo] = {
     Cap.DASHBOARD_VIEW: CapInfo("Dashboard", "View the dashboard",
                                 "See today's numbers and the calls in progress."),
@@ -94,6 +96,11 @@ CAP_INFO: dict[Cap, CapInfo] = {
                                "Add contacts, change them, and accept or dismiss suggested names."),
     Cap.CONTACTS_DELETE: CapInfo("Contacts", "Merge and delete contacts",
                                  "Delete contacts, and merge two contacts into one."),
+    Cap.GUIDE_VIEW: CapInfo("Help", "About Keevah",
+                            "Open the About Keevah page: how to get started, what Keevah can do and what's new."),
+    Cap.GUIDE_ASK: CapInfo("Help", "Ask for help",
+                           "Ask questions about using Keevah and get answers from its manuals. Questions are sent "
+                           "to Google's Gemini. Includes About Keevah."),
     Cap.SETTINGS_VIEW: CapInfo("Reception", "Open settings",
                                "See the organisation's settings. Changing them needs the permissions below."),
     Cap.SETTINGS_RECEPTION: CapInfo("Reception", "Edit reception settings",
@@ -154,7 +161,8 @@ class Access:
 
 # What an admin may give one person without changing their role (#60, #61). Nothing else can be an extra.
 PERSON_GRANTABLE: tuple[Cap, ...] = (Cap.CONTACTS_VIEW, Cap.CONTACTS_EDIT, Cap.CONTACTS_DELETE, Cap.APPOINTMENTS_VIEW,
-                                     Cap.BRANDING_MANAGE, Cap.SETTINGS_STAFF, Cap.SETTINGS_SHARING)
+                                     Cap.BRANDING_MANAGE, Cap.SETTINGS_STAFF, Cap.SETTINGS_SHARING, Cap.GUIDE_VIEW,
+                                     Cap.GUIDE_ASK)
 
 
 def with_implied(caps: Iterable[Cap]) -> frozenset[Cap]:
@@ -163,6 +171,8 @@ def with_implied(caps: Iterable[Cap]) -> frozenset[Cap]:
     caps = frozenset(caps)
     if caps & {Cap.CONTACTS_EDIT, Cap.CONTACTS_DELETE}:
         caps |= {Cap.CONTACTS_VIEW}
+    if Cap.GUIDE_ASK in caps:
+        caps |= {Cap.GUIDE_VIEW}
     if Cap.SETTINGS_DEPARTMENTS in caps:
         caps |= {Cap.SETTINGS_STAFF}
     return caps
@@ -200,10 +210,12 @@ class BuiltinRole:
 
 
 _STAFF_CAPS = frozenset({Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_EXPORT,
-                         Cap.CALLS_MARK_RETURNED})
+                         Cap.CALLS_MARK_RETURNED,
+                         Cap.GUIDE_VIEW, Cap.GUIDE_ASK})
 _RECEPTIONIST_CAPS = frozenset({Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_MARK_RETURNED,
                                 Cap.CALLS_TAKE_OVER, Cap.CALLS_TAKE,
-                                Cap.CALLS_BLOCK})  # they see the spam first (#35)
+                                Cap.CALLS_BLOCK,  # they see the spam first (#35)
+                                Cap.GUIDE_VIEW, Cap.GUIDE_ASK})
 _MANAGER_CAPS = _STAFF_CAPS | {Cap.SETTINGS_VIEW, Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_STAFF, Cap.SETTINGS_HOURS,
                                Cap.CALLS_TAKE_OVER,
                                Cap.CALLS_TAKE, Cap.KNOWLEDGE_VIEW, Cap.KNOWLEDGE_EDIT, Cap.CALLS_BLOCK,

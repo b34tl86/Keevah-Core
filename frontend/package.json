@@ -4,11 +4,16 @@
   "version": "1.23.0",
   "type": "module",
   "scripts": {
+    "predev": "node scripts/build-whats-new.mjs",
     "dev": "vite",
+    "whats-new": "node scripts/build-whats-new.mjs",
+    "prebuild": "node scripts/build-whats-new.mjs",
     "build": "tsc -b && vite build && node scripts/check-build.mjs",
     "preview": "vite preview",
+    "pretest": "node scripts/build-whats-new.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
+    "pretypecheck": "node scripts/build-whats-new.mjs",
     "typecheck": "tsc -b --noEmit",
     "lint": "oxlint src"
   },

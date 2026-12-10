@@ -98,6 +98,15 @@ export const routes: RouteObject[] = [
           { path: "audit", lazy: async () => ({ Component: (await import("@/features/audit/AuditLogPage")).AuditLogPage }) },
         ],
       },
+      // About Keevah (#62): getting started, what Keevah can do and what's new.
+      {
+        element: <RequireCap cap="guide.view" />,
+        children: [
+          { path: "about", lazy: async () => ({ Component: (await import("@/features/guide/GuidePage")).GuidePage }) },
+          { path: "about/guide", lazy: async () => ({ Component: (await import("@/features/guide/ManualIndexPage")).ManualIndexPage }) },
+          { path: "about/guide/:anchor", lazy: async () => ({ Component: (await import("@/features/guide/ManualPage")).ManualPage }) },
+        ],
+      },
       {
         element: <RequireCap cap="reports.view" />,
         children: [

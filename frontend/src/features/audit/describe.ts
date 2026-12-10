@@ -274,6 +274,8 @@ const EXTRA_ACCESS: Record<string, string> = {
   "branding.manage": "Manage branding",
   "settings.staff": "Manage staff directory",
   "settings.sharing": "Manage who calls can be emailed to",
+  "guide.view": "About Keevah",
+  "guide.ask": "Ask for help",
 };
 // Notice frustrated callers: what the receptionist does then.
 const FRUSTRATION_ACTIONS: Record<string, string> = {

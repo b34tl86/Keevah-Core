@@ -835,6 +835,22 @@ def check_fonts() -> None:
     assert woff2[:4] == b"wOF2" and (low, high) == (100, 900), "uploaded fonts"
 
 
+def check_guide() -> None:
+    """For the self-check: About Keevah's manuals and feature list (#62) are in the bundle, where the help chat reads
+    them (packaging/keevah.spec puts them under docs/ and backend/guide/)."""
+    import json
+
+    from backend.services import guide_corpus
+
+    sections = guide_corpus.load()
+    assert len(sections) >= 10, f"the guide has {len(sections)} sections"
+    assert {s.manual for s in sections} == {"admin", "using"}, "the guide's manuals aren't both in the bundle"
+    features = guide_corpus.base_dir() / guide_corpus.FEATURES
+    assert features.is_file(), "the guide's feature list isn't in the bundle"
+    listed = json.loads(features.read_text(encoding="utf-8"))
+    assert listed["steps"] and listed["features"], "the guide's feature list is empty"
+
+
 def self_check(argv: list[str]) -> int:
     """For the package build: what the app only loads when it needs it is in the bundle (KEEVAH_ENV_FILE set)."""
     import audioop  # noqa: F401  (call audio)
@@ -890,6 +906,7 @@ def self_check(argv: list[str]) -> int:
     assert exporters.to_pdf(report)[:4] == b"%PDF", "report PDFs"
     assert exporters.to_xlsx(report)[:2] == b"PK", "report Excel files"
     check_fonts()  # uploaded fonts: fontTools and brotli, through `keevah _fontcheck`
+    check_guide()  # About Keevah: the manuals and the feature list
     version = system_status.app_version()
     assert version == app_version(), f"the app reports version {version}"
     print(f"Self-check passed: Keevah {version}")

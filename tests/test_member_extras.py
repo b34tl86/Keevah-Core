@@ -18,8 +18,8 @@ from backend.permissions import (
 from tests.conftest import authenticate, make_member
 
 H = {"X-CSRF-Token": "test-csrf-token"}
-ALL_FOUR = ["appointments.view", "branding.manage", "contacts.delete", "contacts.edit", "contacts.view",
-            "settings.sharing", "settings.staff"]  # all the grantable ones
+ALL_GRANTABLE = ["appointments.view", "branding.manage", "contacts.delete", "contacts.edit", "contacts.view",
+                 "guide.ask", "guide.view", "settings.sharing", "settings.staff"]  # all the grantable ones
 
 
 def membership(db, user, tenant) -> Membership:
@@ -146,11 +146,11 @@ def test_extras_change_is_audited(owner_client, db, tenant, staff):
 
 
 def test_operator_can_grant_all_four(super_admin_client, db, tenant, staff):
-    assert sorted(c.value for c in PERSON_GRANTABLE) == ALL_FOUR
-    resp = super_admin_client.put(target(tenant, staff), headers=H, json={"extra_caps": ALL_FOUR})
-    assert resp.status_code == 200 and resp.json()["extra_caps"] == ALL_FOUR
-    assert set(ALL_FOUR) <= set(resp.json()["capabilities"])
-    assert membership(db, staff, tenant).extra_caps == ALL_FOUR
+    assert sorted(c.value for c in PERSON_GRANTABLE) == ALL_GRANTABLE
+    resp = super_admin_client.put(target(tenant, staff), headers=H, json={"extra_caps": ALL_GRANTABLE})
+    assert resp.status_code == 200 and resp.json()["extra_caps"] == ALL_GRANTABLE
+    assert set(ALL_GRANTABLE) <= set(resp.json()["capabilities"])
+    assert membership(db, staff, tenant).extra_caps == ALL_GRANTABLE
 
 
 def test_change_applies_on_next_request(app, owner_client, db, tenant, staff):
@@ -169,10 +169,10 @@ def test_the_member_list_shows_extras(owner_client, db, tenant, staff):
     assert people["owner@test.com"]["extra_caps"] == []
 
 
-def test_built_ins_get_none_of_the_extras_but_the_staff_list_for_managers():
+def test_built_ins_get_none_of_the_extras_but_help_and_the_staff_list_for_managers():
     for key in ("receptionist", "staff"):
-        assert not ROLE_CAPS[key] & set(PERSON_GRANTABLE), key
-    assert ROLE_CAPS["manager"] & set(PERSON_GRANTABLE) == {Cap.SETTINGS_STAFF}, "manager"
+        assert ROLE_CAPS[key] & set(PERSON_GRANTABLE) == {Cap.GUIDE_VIEW, Cap.GUIDE_ASK}, key  # both help caps only
+    assert ROLE_CAPS["manager"] & set(PERSON_GRANTABLE) == {Cap.SETTINGS_STAFF, Cap.GUIDE_VIEW, Cap.GUIDE_ASK}, "manager"
     assert BUILTIN_ROLES["admin"].caps >= set(PERSON_GRANTABLE) <= BUILTIN_ROLES["owner"].caps
 
 

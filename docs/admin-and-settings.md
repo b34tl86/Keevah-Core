@@ -1,10 +1,14 @@
 # Administration and settings
 
-What Keevah lets administrators configure, who may do what, and what is still missing. Written
-2026-10-23 after an audit of the backend, dashboard and telephony service, and updated on 2026-10-24
-after a second round, and on 2026-10-26 for the commercial launch pack (section 5, fifth round). Two Claude
-sessions worked on the first two rounds at the same time; this document covers both, and says which parts
-are still in progress.
+How to set Keevah up and run it for an organisation: every setting, who may change it, and where it lives in the
+dashboard. It is written for Owners and Admins, and for super admins, who run Keevah for every organisation.
+Everyday work (messages, call logs, live calls and your own account) is in the other manual, "Using Keevah day to
+day".
+
+It has four parts. "What the app is" says what Keevah is and who may do what. "Settings inventory" lists every
+setting in one table. "Where things live in the dashboard" goes through the dashboard page by page, with a section
+for each feature: how to use it, and who can. "Permission matrix" says which role may use each part of Keevah. The
+parts after it are notes for the people who build and deploy Keevah.
 
 ## 1. What the app is
 
@@ -24,19 +28,25 @@ from the database (the dashboard only hides what you can't use):
 | Manager | Dashboard and calls (with export), departments, opening hours and knowledge; reads the reception settings; takes live calls. Can't manage people, see usage, run Setup or read the audit log. |
 | Receptionist | Dashboard, live calls, call logs and transcripts, marking messages returned; takes a live call to their own extension or sends it to the fallback. No settings, people, knowledge or usage, and no export. |
 | Staff | Dashboard and calls, and marking messages returned. Export is off by default. |
-| The organisation's own roles | Whatever their Owners and Admins tick under Settings → Roles & permissions (section 3, "Roles and permissions"). |
+| The organisation's own roles | Whatever their Owners and Admins tick under Settings → Roles & permissions (see "Roles and permissions"). |
 
 Everyone but Owners and Admins also has three switches in each organisation: can read transcripts, can export call
 logs, and which departments' calls they see (all, or a chosen list). Someone limited to departments sees only
 those departments' calls (offered to or about them), counts and live calls; calls with no department are shown only to people who see
-every department. The capability names (`calls.export`, `settings.hours`, …) are in `backend/permissions.py`, and
-`/auth/me` lists the active organisation's capabilities for the dashboard.
+every department.
 
 ## 2. Settings inventory
 
-Status: **Working** (existed and works), **Added** (built in this round, tested), **In progress**
-(the other session is building it), **Missing**, **Deployment** (set in `.env`, needs a restart; shown
-read-only where useful).
+Every setting Keevah has, in one table, with who sets it and where. The Status column says what you can do with it
+today:
+
+- **Working** and **Added**: available now, in the place the row names. Added marks the newer ones; both work the same.
+- **Missing**: Keevah doesn't have it. The note says what happens instead.
+- **Deployment**: set in the server's settings file (`.env`, or `keevah.env` in the packaged app) by whoever runs
+  the server, and applied after a restart. Where useful, the dashboard shows it read-only.
+- **Code constants**: fixed in Keevah itself; no setting changes them.
+- **The fallback until a super admin saves Settings → Backups**: set in the server's settings file, and used only
+  until a super admin saves the same setting on Settings → Backups, which then takes over.
 
 | Area | Setting | Scope | Status |
 |---|---|---|---|
@@ -57,10 +67,10 @@ read-only where useful).
 | Notifications | Resend a call's summary email from its page in Call logs, to the recipient, whatever the trigger (owners, admins and super admins; audited) | Per call | Added |
 | Call logs | Calls where the caller tried to get the receptionist's instructions or settings, or to make it ignore its rules, are marked "Asked for instructions", with what they said; a filter shows only those calls, and the CSV export has a column for it | Per call | Added (#7) |
 | Reports | Ten ready-made reports (Department summary, Messages and missed calls, Put through, Call detail, Period summary, Peak hours, Top and repeat callers, Caller history, Spam and blocked, Staff dial-out) plus build your own report (columns, grouping, layout, page, formats), saved as templates; filters as chips; PDF, Excel and CSV downloads, audited, with background downloads of 5,000 rows or more, kept 24 hours; save a report as a template, private or shared with roles and departments; scheduled report emails to members (daily, weekly or monthly), and the allowed email domains for report attachments | Per organisation (operators: one or all) | Added |
-| Notifications | Email a call to members of its organisation from its page in Call logs: pick the people (no typed addresses) and what to include (caller details, summary, transcript). The dropdown lists the members, then a **Staff directory** group. Which staff-directory people are listed is the organisation's own setting, **Who calls can be emailed to** (Settings → Staff directory, `tenants.staff_share_mode`, changed with `settings.sharing`). **Staff at your own domains** (`domains`, the default, and every organisation's until someone changes it: v1.23.0's rule) lists a person only when their address is on a domain that an active Owner or Admin of the organisation (anyone with `members.invite`) already signs in with, and never at a public email provider: `backend/services/email_domains.py` lists the common public email, internet-provider and relay domains (Gmail, Outlook, Yahoo, iCloud, Proton, BT, Comcast, Orange, Duck…), and a domain counts as public when it is one of them or any part of one (x.gmail.com). The list can't cover every provider. So in this mode editing the staff list, or a member changing their own sign-in email, can't open a new domain: the staff path reaches nobody an Owner or Admin couldn't already invite. **Everyone on the staff directory** (`anyone`) lists everyone with an address, at any domain, public providers included: whoever can edit the staff directory then chooses where a call can go, which is why only `settings.sharing` turns it on. **Nobody on the staff directory** (`off`) lists none, and a send that picks anyone from it is refused with 422 "Emailing calls to the staff directory is turned off for this organisation." In every mode the address must be one plain (ASCII) address, and anyone already a member (same address) shows once, as a member. The dropdown says in one line who was left out and why, for example "3 staff aren't listed: no email address (1), an address at a domain no Owner or Admin signs in with (2)." (or "Emailing calls to the staff directory is turned off."), and the dialog's intro mentions the staff directory only when it isn't off. Staff-directory people get the caller details and summary only, never the transcript (they have no Keevah account: picking one turns Transcript off, and the server refuses it with 422) and no "View in Keevah" link. The request takes only its own fields (`user_ids`, `staff`, `details`, `summary`, `transcript`; anything else is a 422) and names a staff-directory person by key (their name, spaces collapsed, any case) with the address the dialog showed, as a check only: the server looks them up in the call's own organisation's staff list, runs the same checks again when sending (422 saying why), and answers 409 "{name}'s email address changed: check and send again." if the address isn't the one shown; the dialog then unticks whoever's address changed (everyone else stays picked), so they are picked again from the list, which shows the new address. The call only ever goes to the staff list's address (`GET /api/call-logs/{id}/staff-recipients` returns `people`; the organisation's `mode`; `hidden`, how many were left out by reason (`no_email`, `domain`, `public`, `member`, `not_ascii`, `off`), which with `people` add up to the staff list; and `hidden_public`, the same as `hidden.public`, kept for older dashboards). The transcript only goes to members who may read transcripts. At most 10 people in all; it is sent only when the email server uses encryption (TLS), one email per person, and is audited as `call_logs.shared` (`to`: every address sent, `parts`, and `staff`: the staff-directory addresses among them) (owners, admins and super admins) | Per call | Added |
+| Notifications | Email a call to members of its organisation from its page in Call logs: pick the people (no typed addresses) and what to include (caller details, summary, transcript). The dropdown lists the members, then a **Staff directory** group. Which staff-directory people are listed is the organisation's own setting, **Who calls can be emailed to** (Settings → Staff directory, `tenants.staff_share_mode`, changed with `settings.sharing`). **Staff at your own domains** (`domains`, the default, and every organisation's until someone changes it: v1.23.0's rule) lists a person only when their address is on a domain that an active Owner or Admin of the organisation (anyone with `members.invite`) already signs in with, and never at a public email provider: Keevah keeps a list of the common public email, internet-provider and relay domains (Gmail, Outlook, Yahoo, iCloud, Proton, BT, Comcast, Orange, Duck…), and a domain counts as public when it is one of them or any part of one (x.gmail.com). The list can't cover every provider. So in this mode editing the staff list, or a member changing their own sign-in email, can't open a new domain: the staff path reaches nobody an Owner or Admin couldn't already invite. **Everyone on the staff directory** (`anyone`) lists everyone with an address, at any domain, public providers included: whoever can edit the staff directory then chooses where a call can go, which is why only `settings.sharing` turns it on. **Nobody on the staff directory** (`off`) lists none, and a send that picks anyone from it is refused with 422 "Emailing calls to the staff directory is turned off for this organisation." In every mode the address must be one plain (ASCII) address, and anyone already a member (same address) shows once, as a member. The dropdown says in one line who was left out and why, for example "3 staff aren't listed: no email address (1), an address at a domain no Owner or Admin signs in with (2)." (or "Emailing calls to the staff directory is turned off."), and the dialog's intro mentions the staff directory only when it isn't off. Staff-directory people get the caller details and summary only, never the transcript (they have no Keevah account: picking one turns Transcript off, and the server refuses it with 422) and no "View in Keevah" link. The request takes only its own fields (`user_ids`, `staff`, `details`, `summary`, `transcript`; anything else is a 422) and names a staff-directory person by key (their name, spaces collapsed, any case) with the address the dialog showed, as a check only: the server looks them up in the call's own organisation's staff list, runs the same checks again when sending (422 saying why), and answers 409 "{name}'s email address changed: check and send again." if the address isn't the one shown; the dialog then unticks whoever's address changed (everyone else stays picked), so they are picked again from the list, which shows the new address. The call only ever goes to the staff list's address (`GET /api/call-logs/{id}/staff-recipients` returns `people`; the organisation's `mode`; `hidden`, how many were left out by reason (`no_email`, `domain`, `public`, `member`, `not_ascii`, `off`), which with `people` add up to the staff list; and `hidden_public`, the same as `hidden.public`, kept for older dashboards). The transcript only goes to members who may read transcripts. At most 10 people in all; it is sent only when the email server uses encryption (TLS), one email per person, and is audited as `call_logs.shared` (`to`: every address sent, `parts`, and `staff`: the staff-directory addresses among them) (owners, admins and super admins) | Per call | Added |
 | Notifications | Email server (host, port, login, From address), test email to yourself | Platform (super admin, Settings → Email server) | Added |
 | Notifications | Failed emails in the audit log, on the dashboard's server status and in System health | Per organisation / platform | Added |
-| Call handling | Opening hours: no transfers when closed, caller told when it reopens | Per organisation | Added |
+| Call handling | Opening hours: when closed, the receptionist doesn't put callers through to departments or staff by name and tells them when it reopens (pressing 0, return calls and staff taking a live call still work) | Per organisation | Added |
 | Call handling | Press 0 for the fallback extension | Per organisation (its fallback extension) | Added |
 | Call handling | Agent ring time (25 s), longest call (30 min), silent-caller check-in (15 s) and hang-up (30 s more) | Per organisation | Added (Settings → Call timing) |
 | Users | Add, edit, role, deactivate, reactivate, reset password | Per organisation | Working (now audited) |
@@ -83,18 +93,18 @@ read-only where useful).
 | System | Automatic rollback: when an update fails its health check, put the previous version back (code only) and email the super admins | Platform (super admin, Settings → Version) | Added (off by default) |
 | System | GitHub access: a GitHub token for checking and downloading releases from a private repository, tried with GitHub before it's saved, kept encrypted | Platform (super admin, System health → Updates → GitHub access) | Added |
 | Gemini | Live, summary and backup summary models, with a check | Platform (super admin) | Added (Settings → AI models; `.env` gives the defaults) |
-| Gemini | API key | Deployment | Deployment (stays in `.env` by choice) |
+| Gemini | API key: calls, summaries, knowledge and Ask for help all use it; kept encrypted, never shown again (only its last four characters) | Platform (super admin, Settings → AI models or the first-run setup) | Added (until one is saved there, the server's settings file applies) |
 | Telephony | FastAGI / AudioSocket addresses, local Asterisk AMI | Deployment | Deployment (health shown in System health) |
 | Regional | Time zone (opening hours, "calls today", date filters, every time shown) | Per organisation. A super admin looking at one organisation sees its zone; across every organisation they see their own (My account → Time zone), UTC until they set it | Added |
 | Regional | Date format, a time zone for members | — | Missing (day month year, 24-hour clock) |
-| Knowledge | Documents (PDF, Word; 20 MB, 50 per organisation), URL links (10 per organisation, 200 pages each), notes (1,000 characters, 100 per organisation) | Per organisation (Settings → Organisation → Knowledge) | Added |
+| Knowledge | Documents (PDF, Word; 20 MB, 50 per organisation), URL links (10 per organisation, 200 pages each), notes (1,000 characters, 100 per organisation) | Per organisation (Settings → Knowledge, under Receptionist) | Added |
 | Knowledge | Couldn't answer: questions the receptionist couldn't answer, numbers blanked out | Per organisation | Added |
 | Knowledge | URL links: See the pages and text, with View text on each page (exactly what was read from it) and "Little text" on pages that look built by JavaScript | Per organisation | Added |
 | Knowledge | Ask Keevah: try a question and see its sources and the passages its answer came from | Per organisation | Added |
 | Data | Call record retention: forever or 30 days to 7 years, hourly purge, audited | Per organisation | Added |
 | Data | Audit log retention | Platform | Missing (the audit log is kept forever) |
 | Data | CSV export (a `test_call` column marks test calls) | Per organisation | Working (now audited; still capped at 50,000 rows without a warning) |
-| Usage | Calls and call minutes per month, this month and the last 12 (each call rounded up to the minute, in the organisation's own months; test calls not counted) | Per organisation (Settings → Organisation → Usage) | Added |
+| Usage | Calls and call minutes per month, this month and the last 12 (each call rounded up to the minute, in the organisation's own months; test calls not counted) | Per organisation (Settings → Usage, under Alerts and records) | Added |
 | Usage | AI cost estimate per organisation for a month, CSV, and the rates (per minute, per call, currency; from the month saved, the month as it is in UTC+14; earlier months keep theirs) | Platform (super admin, Settings → Platform → Usage & AI cost) | Added |
 | AI receptionist | AI notice wording (empty is the standard one; one line, up to 240 characters, only `{receptionist_name}` and `{organisation}`, must say AI and "transcribed" or "recorded"), Listen, Reset to default. On by default; the organisation can switch it off (its own compliance decision). | Per organisation | Added |
 | AI receptionist | Waiting audio (#27): hold tone (default), built-in music (four generated tracks), an upload, or silence; waiting messages (typed, spoken in the receptionist's voice, or uploaded) every 15 to 300 seconds; uploads (MP3, WAV, M4A, OGG; 20 MB, 10 minutes; rights confirmation); previews; a test call; each department's own on the Departments page | Per organisation (Settings → Waiting audio) | Added |
@@ -114,35 +124,46 @@ read-only where useful).
 Navigation since the 2026-10-24 redesign:
 
 - **Reception:** Group dashboard (super admins: every organisation, server status and a table by
-  organisation, for any dates) or Overview (everyone else: their own organisation's dashboard), Call logs.
-  A super admin opens one organisation's dashboard at `/organisations/<id>`.
-- **Manage:** Settings, Audit log, System health (super admins; it also holds Updates, Backups and Outage alerts)
+  organisation, for any dates) or Overview (everyone else: their own organisation's dashboard), Call logs,
+  Appointments (with "View appointments", while the organisation has appointments on) and Reports (with "View
+  reports"). A super admin opens one organisation's dashboard at `/organisations/<id>`.
+- **Manage:** Settings, Audit log (with "View the audit log"), System health (super admins; it also holds Updates,
+  Backups and Outage alerts), About Keevah (see About Keevah and Ask for help)
 - **User menu:** My account, Sign out
 
 **Settings** is one area with its own menu:
 
-- **Organisation** (super admins pick any organisation at the top): Setup (admins and super admins: the
-  checklist and test calls, with "2 of 6" beside it until the required steps are done).
-- **Receptionist**, how calls are answered: Voice and greeting (persona, name, voice, noise reduction, English summaries, frustrated
-  callers), AI notice,
-  Knowledge (documents, URL links, notes, Couldn't answer, Ask Keevah), Opening hours (with the time zone), Call
-  timing and Waiting audio (what callers hear while they wait, its uploads and a test call).
-- **Routing**, where calls go: Departments (with the fallback extension), Staff directory (with dial-out PINs),
-  Dialling out, and Contacts (admins and super admins: callers saved from calls, the numbers staff can dial out to,
-  and returning caller settings).
+- **Organisation** (super admins pick any organisation at the top): Setup (with "Run setup": the checklist and test
+  calls, with "2 of 6" beside it until the required steps are done) and Branding (with "Manage branding": see
+  Settings → Branding).
+- **Receptionist**, how calls are answered: Voice and greeting (persona, name, voice, noise reduction, English
+  summaries, frustrated callers), AI notice, Knowledge (with "View knowledge": documents, URL links, notes, Couldn't
+  answer, Ask Keevah), Appointments (with "Manage appointments", while the organisation has appointments on: see
+  Settings → Appointments), Opening hours (with the time zone), Call timing and Waiting audio (what callers hear
+  while they wait, its uploads and a test call).
+- **Routing**, where calls go: Departments (with the fallback extension), Staff directory (with dial-out PINs, and
+  Who calls can be emailed to), Dialling out, Contacts (with "View contacts": callers saved from calls, the numbers
+  staff can dial out to, and returning caller settings) and Blocked numbers (with "Block callers": see Blocked
+  numbers).
 - **Alerts and records:** Email summaries, Data retention (with the Danger zone at its foot, for super admins) and
-  Usage (admins and super admins).
-- **Access:** Members (Owners, Admins and super admins: invite people, their role and access, switch off,
-  remove), and Phone system (the organisation's name and subdomain, the PBX connection and its wiring).
+  Usage (with "View usage").
+- **Access:** Members (with "View people": invite people, their role and access, switch off, remove), Roles &
+  permissions (with "Manage roles and permissions": see Roles and permissions), and Phone system (the organisation's
+  name and subdomain, the PBX connection and its wiring).
+- **Integrations** (with "Manage webhooks and API tokens"): Webhooks and API tokens, each with a section below.
+- **Privacy** (with "Handle caller data requests"): Caller data requests.
 - **Organisation switcher:** someone in more than one organisation picks the one in use from the header; each
   browser tab keeps its own, and every request names it (`?tenant_id=`).
 - **Platform** (super admins): Organisations (marked "Needs an owner" when they have no active Owner), Accounts
-  (every login and how many organisations it belongs to), Email server, AI models, AI cost, Sign-in security.
-
-Each organisation page is short and has its own save bar; leaving it with unsaved changes asks first. A save sends
-the whole organisation, so a problem on another page stops it, and the message links to that page. Old links to
-`/settings/reception#…` open the page that has that setting.
+  (every login and how many organisations it belongs to), Email server, AI models, Calendar apps, AI cost, Blocked
+  numbers (blocked for every organisation), Sign-in security, Backups and Version.
 - **You:** My account.
+
+A page with a permission named beside it shows only to people who have that permission; the others show to people
+who can change something on them; super admins see every page. Each organisation page is short and has its own save
+bar; leaving it with unsaved changes asks first. A save sends the whole organisation, so a problem on another page
+stops it, and the message links to that page. Old links to `/settings/reception#…` open the page that has that
+setting.
 
 On phones, Settings is a list of pages, grouped as the menu is, with Search settings at the top (and, for a super
 admin, the organisation picker); each page has a back link, "Settings", to the list, keeping the organisation a super
@@ -154,11 +175,202 @@ Mac) opens it from any page. It finds any setting, section or page by its name o
 keeping the organisation a super admin has picked, and focuses the field with a two-second highlight (none with
 reduced motion). Admins never see super-admin settings (the Organisation section, phone system wiring, the Danger
 zone, the Platform pages), and everyone finds only the pages their capabilities open. It finds settings, not saved values such as a
-department's name. The list ships with the dashboard (`frontend/src/features/settings-search/index.ts`), and a test
-checks that every entry's field or section is on its page.
+department's name.
 
 Old addresses redirect: `/tenants` → Settings → Organisations, `/users` and `/settings/users` → Settings → Members,
 `/settings?tenant_id=` → that organisation's reception settings (on a computer; on a phone `/settings` is the list of pages, and `?tenant_id=` picks the organisation on that list).
+
+### The group dashboard
+
+What an organisation's dashboard shows, and what each number counts, is in the day-to-day manual under "The
+dashboard and its numbers". Super admins open Keevah on the **Group dashboard**, the same numbers for every
+organisation together:
+
+- **Calls per hour** or **Calls per day** is stacked by organisation (the seven busiest, the rest together as
+  **Other**); press an organisation in the legend to hide or show it.
+- **By organisation** has a row for each organisation: its status, local time, **Calls**, **Handled**, **Hung up**,
+  **Minutes**, **Avg call**, **After hours** (calls outside its opening hours), **Messages** (messages taken),
+  **Live** and **Last call**. Select a heading to sort by it, and an organisation to open its own dashboard.
+- **New organisation**, at the top, opens Settings → Organisations.
+
+The busiest times count each organisation on its own clock. The server status panel shows the whole platform to
+super admins; an organisation's own staff see it only when a super admin switches it on for them (Settings → Phone
+system → Organisation), in plain words.
+
+### The receptionist's name and voice
+
+Settings → **Voice and greeting** (under Receptionist). Changing it needs "Edit reception settings"
+(`settings.reception`): Owners and Admins.
+
+1. Open **Settings**, then **Voice and greeting**.
+2. Under **Receptionist name**, type the name the receptionist uses, for example Sarah, or leave it empty for no name.
+   She introduces herself with it ("Acme, this is Sarah speaking"), and still tells callers she's an AI assistant if
+   they ask. Up to 40 characters, starting with a letter: letters in any language, spaces, apostrophes, hyphens and
+   full stops.
+3. Choose a **Receptionist voice**. There are ten, five female and five male, each with a style; Aoede is the default.
+   The line under the list describes the voice you picked.
+4. Press **Preview** to hear a sample of the picked voice (**Stop** ends it). Nothing is saved yet: until you save,
+   callers keep hearing the saved voice.
+5. Press **Save changes**.
+
+A new name or voice also re-records the AI notice in that voice, in the background (see AI notice, below). The same
+page has **Persona & instructions** (what the receptionist knows and how she answers, up to 20,000 characters),
+**Reduce background noise on callers' audio**, **Write call summaries in English**, and **Notice frustrated callers**
+(see Frustrated callers).
+
+### AI notice
+
+Settings → **AI notice** (under Receptionist). Every call opens with this recorded notice, before the receptionist
+speaks. Changing it needs "Edit the AI notice" (`settings.ai_notice`): Owners and Admins.
+
+The standard wording is "Hello, you're through to {receptionist_name}, the AI assistant at {organisation}. This call
+is transcribed.", with the receptionist's name and the organisation's name filled in. With no receptionist name it is
+"Hello, you're through to the AI assistant at {organisation}. This call is transcribed."
+
+To use your own wording:
+
+1. Open **Settings**, then **AI notice**.
+2. Type the wording in the **AI notice** box. It must:
+   - fit on one line, up to 240 characters (a `{receptionist_name}` counts as 40, the longest name allowed);
+   - say the caller is speaking with an AI (the word "AI");
+   - say the call is transcribed or recorded;
+   - fill in only `{receptionist_name}` and `{organisation}`.
+3. Press **Listen** to hear it in the saved voice and receptionist name. Nothing is saved.
+4. Press **Save changes**.
+
+A wording with `{receptionist_name}` can be saved without a receptionist name, but until one is set on Voice and
+greeting, callers hear the standard wording without a name.
+
+**Reset to default** empties the box; once you save, the standard wording is used again. Under the box, **Callers
+hear now** shows the notice in use, whether it is **Your wording** or the **Standard wording**, and whether it is
+**Recorded**. Until it is recorded, the receptionist reads it out at the start of each call. It is recorded again in
+the background whenever the wording, the receptionist's name, the organisation's name, the voice or the live AI model
+changes.
+
+**Play this notice on calls** is on by default. Unticked, calls open straight into the receptionist with no AI or
+recording disclosure. That is the organisation's own compliance decision: in many places telling callers they're
+speaking with an AI, and that the call is recorded, is a legal requirement.
+
+### Knowledge
+
+Settings → **Knowledge** (under Receptionist) is what the receptionist knows about your organisation, such as its
+products, services, prices and policies, and answers callers from. "View knowledge" (`knowledge.view`) opens the page
+and Ask Keevah; adding, changing and removing need "Add and edit knowledge" (`knowledge.edit`). Owners, Admins and
+Managers have both; Receptionists and Staff have neither.
+
+It has three kinds of source:
+
+- **Documents**: PDF or Word (.docx) files, up to 20 MB each and 50 in all. Press **Upload a document** and choose
+  the file. Keevah checks it really is a PDF or Word file ("Upload a PDF or Word (.docx) file.") and reads it in the
+  background. Its status reads **Reading…**, then **Ready**, **Read with gaps** (part of it couldn't be read) or
+  **Couldn't read**. Scanned or image-only pages aren't read, as there is no text recognition. To replace a
+  document, **Remove** it and upload the new version.
+- **URL links**: a web page and the pages beneath it, up to 10 links and 200 pages each. Type the **Web address**
+  and press **Add a URL link**. Keevah reads the pages beneath the address you gave, and no other site. If that
+  address redirects to another site, it follows it and reads the pages beneath the new address. It obeys the site's
+  `robots.txt`, and refuses internal or private addresses. It doesn't run a page's JavaScript: a page that
+  gave little text is flagged **Little text**, and is best added as a note. **See the pages and text** lists every
+  page read, and **View text** on a page shows exactly what Keevah read from it. A link is read once: press
+  **Update** to read it again.
+- **Notes**: short facts in your own words, up to 1,000 characters each and 100 in all. Press **Add a note**, type
+  it under **Note**, and press **Save note**. **Edit** and **Remove** are on each note. A note wins over documents
+  and URL links when they disagree, so use one to correct what a document gets wrong.
+
+**On a call**, the receptionist answers only from her instructions and your own documents, URL links and notes,
+never from general knowledge. While looking something up she says she'll check, then answers in a sentence or two. She never makes up an
+email address, phone number, website, name or address: she gives them only exactly as they are written in her
+instructions or in what she found, and otherwise says she doesn't have them and offers to take a message or put the
+caller through. Nothing here is ever shared with another organisation. An organisation with no knowledge gets no
+lookup at all.
+
+**Couldn't answer** lists the questions callers asked in the last 30 days that the receptionist couldn't find in
+your knowledge, with how often each was asked, and nothing about who asked (email addresses and phone numbers are
+blanked out). Press **Answer with a note** to write the answer as a note, or **Dismiss** to clear it; a question comes
+back if it is asked again.
+
+**Ask Keevah**, at the top of the page, puts a question the way a caller would and shows the answer from the same
+search a caller's question gets; the receptionist's own words on a call may differ slightly. **Show the passage it
+came from** (or **Show the 3 passages it came from**) shows what it found. Type the question and press **Ask**: use it
+to check an answer before a caller asks. Each person can ask 10 questions a minute.
+
+### Opening hours
+
+Settings → **Opening hours** (under Receptionist). Changing the hours needs "Edit opening hours" (`settings.hours`):
+Owners, Admins and Managers, unless they're limited to some departments. The **Time zone** on the same page needs
+"Edit reception settings" (`settings.reception`): Owners and Admins, and any role given it. Without it the page says
+"Only an owner or admin can change it."
+
+1. Open **Settings**, then **Opening hours**.
+2. Check the **Time zone**. Opening hours use it, and the receptionist is told the local time on every call.
+3. Tick **Set opening hours**. Unticked, Keevah is always open: calls can be transferred at any time.
+4. For each day, tick the day to open on it and set the time it opens and the time it closes (one period a day). An
+   unticked day shows **Closed**.
+5. Press **Save changes**. A day must open before it closes, so the same time twice is refused too ("Monday must open
+   before it closes."), and a day's hours can't run past midnight.
+
+**What happens to calls while you're closed.** Outside opening hours, and on closed days, the receptionist still
+answers calls, but:
+
+- she doesn't put callers through to a department or to anyone on the staff list. She offers to take a message and
+  tells the caller when you reopen, for example "tomorrow at 09:00";
+- a caller who presses 0 still rings the fallback extension;
+- a colleague calling from their own extension is still greeted by name, and a caller returning a colleague's missed
+  call is still put through (see Return calls);
+- staff can still take a call in progress to their own phone, or send it to the fallback, from the dashboard.
+
+There are no holiday dates: only the weekly days above.
+
+### Waiting audio
+
+Settings → **Waiting audio** (under Receptionist): what callers hear while they wait for a person, that is while the
+receptionist checks with a colleague on a warm transfer, and while staff take the call or send it to the fallback.
+Changing it needs "Edit reception settings" (`settings.reception`): Owners and Admins.
+
+1. Open **Settings**, then **Waiting audio**.
+2. Under **What callers hear**, choose one:
+   - **Hold tone** (the default): a soft tone every few seconds, so callers know the line is still open. **Play**
+     plays it.
+   - **Built-in music**: calm music made by Keevah for phone lines. Choose a track (**Calm piano**, **Soft acoustic**,
+     **Light corporate** or **Ambient**); each has its own **Play** button.
+   - **Your own audio**: music you uploaded (see Uploads, below). Choose one of your uploads.
+   - **Silence**: not recommended, as callers may think they've been cut off and hang up.
+3. If you like, add **Waiting messages**: short messages played between the music, such as "Thanks for waiting,
+   we'll be with you shortly." Press **Add a typed message** and type it (one line, up to 200 characters), or **Add a
+   recording** and choose an uploaded message. Up to 5 messages, which take turns. Set **Play a message every**, from
+   15 to 300 seconds of music between messages (45 to start with).
+4. Press **Save changes**.
+
+A typed message is spoken in the receptionist's voice. It is recorded in the background after you save, and until it
+is ready it is left out of calls ("Being recorded in the receptionist's voice…").
+
+**Uploads**, on the same page: uploading and deleting a file happen at once, but choosing an upload for callers to
+hear (under What callers hear, or as a recorded message) takes effect only when you press **Save changes**.
+
+1. Under **File**, choose an MP3, WAV, M4A or OGG file, up to 20 MB and 10 minutes. (A server without the ffmpeg
+   converter takes WAV only, and the page says so.)
+2. Under **It's**, choose **Music, to play on a loop** or **A message, to play between the music (up to a minute)**.
+3. Tick **I have the rights to use this audio on calls**, then press **Upload**. Keevah converts the file for phone
+   lines ("Converting…"): one channel, the volume evened out and the silence at either end trimmed.
+
+An organisation can keep up to 20 uploads. The bin button beside an upload deletes it, for good. An upload in use
+can't be deleted: choose something else in its place and save first.
+
+**Test call**, also on the page: type an **Extension to ring**, choose what to **Play** (the organisation's waiting
+audio or a department's), and press **Ring**. Keevah rings the extension, plays the saved waiting audio with a message
+if there is one, and hangs up. It plays what is saved, so save your changes first. Test calls, these and Setup's
+together, go one at a time and at most 5 an hour for an organisation, and an Admin can ring only extensions and local
+UAE numbers.
+
+**Each department's own.** On Settings → **Departments**, **Waiting audio by department** lets a department play
+something else: **The organisation's waiting audio** (the default), **Hold tone**, one of the built-in tracks, one of
+your uploads, or **Silence (not recommended)**. When a department has its own, **Play the waiting messages between it**
+says whether the organisation's waiting messages play there too. The same permission applies.
+
+When the phone system itself has the call (a cold transfer, a caller pressing 0, or the way to the fallback), callers
+hear the same audio, where Keevah looks after the phone system's music-on-hold settings: a cold transfer to a
+department plays that department's choice, and pressing 0 and the fallback always play the organisation's. Silence
+with no messages gives ringing there, and staff dialling out to an outside number always hear ringing. Where Keevah
+doesn't look after those settings, callers hear the phone system's own music on hold.
 
 ### Departments and transfers
 
@@ -188,7 +400,7 @@ Settings → Departments → Fallback extension → "Let staff send live calls t
 - **What the caller hears:** Keeva says she's putting them through, then the waiting audio (the hold tone unless the organisation chose otherwise) while the fallback rings. The caller is connected only once someone answers. If nobody answers within the organisation's ring time, Keeva comes back and offers to take a message. It uses the warm-transfer wiring (`[keevah-consult]`) with no question asked, so nothing new is needed in `extensions.conf`.
 - **One person at a time.** A second person gets "Sam Lee is already putting this call through", and the call shows who is doing it. While it rings, Keeva can't transfer or end the call herself; a caller who presses 0 still goes to the fallback.
 - **Records:** the call log says "Sent to the fallback by Sam Lee" (or "Sam Lee tried to send it to the fallback · no answer"), and how it ended reads "A member of staff took it from the dashboard". The audit log records "Sent a live call to the fallback" with the extension and whether anyone answered.
-- **How it works:** the dashboard asks the telephony service over a loopback-only port (`TELEPHONY_CONTROL_PORT`, 4580 by default), with the same shared secret as the `/internal` routes. If the telephony service can't be reached, the dashboard says so and the call stays with Keeva.
+- **If it can't reach the phone service:** the dashboard says so, and the call stays with Keeva. (The dashboard reaches the telephony service on a port open only on the server itself, `TELEPHONY_CONTROL_PORT`, 4580 by default.)
 
 ### Frustrated callers (issue #42)
 
@@ -253,8 +465,8 @@ Settings → Access → Roles & permissions (needs "Manage roles and permissions
 - **Built-in roles** (Owner, Admin, Manager, Receptionist, Staff) are the same everywhere and can't be changed or
   deleted. Duplicate one to make a variant.
 - **New role:** start from any role or from empty, give it a name and description, and tick its permissions. They're
-  grouped as Dashboard, Live calls, Call logs, Messages, Knowledge, Reception, People and Reports, each with a line
-  saying what it allows (`GET /api/permissions`, from `CAP_INFO` in `backend/permissions.py`). Platform work
+  grouped as Dashboard, Live calls, Call logs, Messages, Knowledge, Contacts, Reception, People, Reports,
+  Integrations, Privacy and Help, each with a line saying what it allows. Platform work
   (organisations, AI models, the email server, backups, AI cost, System health) stays with super admins and isn't in
   the list.
 - **Nobody gives what they don't have.** Permissions you don't hold are shown but can't be ticked; the API refuses
@@ -263,7 +475,7 @@ Settings → Access → Roles & permissions (needs "Manage roles and permissions
 - **A role in use can't be deleted:** "Move its 3 people to another role first".
 - **Changes apply at once** to everyone with the role, without signing out: every request reads the role from the
   database.
-- **Extra access for one person (#60, #61):** Settings → Members → Edit (or Invite) has an **Extra access** box under Departments, for roles without full access. It holds the seven permissions that can be given to a person alone: `contacts.view`, `contacts.edit`, `contacts.delete`, `appointments.view`, `branding.manage` ("Manage branding"), `settings.staff` ("Manage staff directory": the staff list without PINs, for example a receptionist who keeps the extension list and email addresses) and `settings.sharing` ("Manage who calls can be emailed to": the staff directory's **Who calls can be emailed to** setting and nothing else) (anything else is refused with 422). Ticking Add and edit, or Merge and delete, also ticks View. Only permissions the person making the change holds themselves are listed and accepted (the same rule as roles; operators may give all seven), and only people with `members.change_role` can give them, inviting included: an invite with extras from anyone else is refused with 403. Owner and Admin keep none. They're stored in `memberships.extra_caps`, join the role's permissions at once (no sign-out), and are cleared when the person becomes an Owner or Admin. The members list shows "Contacts: view / edit / delete", "Appointments", "Branding", "Staff directory" and "Emailing calls" in the access column, "What they can do" counts them, and the change is on the `user.access_changed` audit line as `extra_caps`, before and after.
+- **Extra access for one person (#60, #61):** Settings → Members → Edit (or Invite) has an **Extra access** box under Departments, for roles without full access. It holds the nine permissions that can be given to a person alone: `contacts.view`, `contacts.edit`, `contacts.delete`, `appointments.view`, `branding.manage` ("Manage branding"), `settings.staff` ("Manage staff directory": the staff list without PINs, for example a receptionist who keeps the extension list and email addresses), `settings.sharing` ("Manage who calls can be emailed to": the staff directory's **Who calls can be emailed to** setting and nothing else), `guide.view` ("About Keevah") and `guide.ask` ("Ask for help", which includes About Keevah) (anything else is refused with 422). Ticking Add and edit, or Merge and delete, also ticks View, and ticking Ask for help also ticks About Keevah. Only permissions the person making the change holds themselves are listed and accepted (the same rule as roles; operators may give all nine), and only people with `members.change_role` can give them, inviting included: an invite with extras from anyone else is refused with 403. Owner and Admin keep none. They're stored in `memberships.extra_caps`, join the role's permissions at once (no sign-out), and are cleared when the person becomes an Owner or Admin. The members list shows "Contacts: view / edit / delete", "Appointments", "Branding", "Staff directory", "Emailing calls" and "Ask for help" (or "About Keevah" when only that is given) in the access column, "What they can do" counts them, and the change is on the `user.access_changed` audit line as `extra_caps`, before and after.
 - **Assigning:** pick the role when inviting someone, or on their Members entry, which shows "What they can do",
   group by group.
 - **Audit:** `role.created`, `role.updated` and `role.deleted` with the permissions before and after;
@@ -274,13 +486,84 @@ Settings → Access → Roles & permissions (needs "Manage roles and permissions
   `memberships.role` is kept in step for older readers (Receptionist and custom roles read "staff" there), but every
   decision comes from the role row.
 
+### Inviting a member
+
+Settings → **Members** (under Access) lists the people who use Keevah for the organisation, with their role, their
+status (**Active**, **Invited**, **Invite failed** or **Switched off**) and when they last signed in. Inviting needs
+"Invite people" (`members.invite`): Owners and Admins.
+
+1. Open **Settings**, then **Members**, and press **Invite someone**.
+2. Type their **Full name**, **Email** and, if you like, **Phone (optional)**.
+3. Choose their **Role**. Only roles you may give are listed, and only an Owner (or a super admin) gives the Owner
+   role; Staff is chosen to start with. The line under the list says what the role is for.
+4. If they will take live calls on their own phone, type their **Extension (optional)**: **Take call** rings it.
+5. For any role but Owner and Admin, choose what they can see: **Can read transcripts**, **Can export call logs**,
+   **Departments** (see Department limits, below) and, if you hold "Change people's roles", **Extra access**:
+   permissions for this person only, on top of their role (see Roles and permissions, above).
+6. Under **How they get in**, choose **Email an invite**, then press **Send invite**. Or choose **Set a password**,
+   type their **Password**, and press **Add**: they can sign in at once, with the password you share with them
+   securely.
+
+**How they get in** shows only when Keevah can send email and knows its own address (`PUBLIC_BASE_URL`). Otherwise
+you set a password for them and press **Add**.
+
+**Set a password is for someone new to Keevah.** For an email that already has a Keevah account, Keevah refuses it:
+"This person already has a Keevah account. Send an invite instead." In the dashboard, someone who already has an
+account always joins from an invite, with the account they have, so adding them needs Keevah's email set up (see How
+they get in, above).
+
+**The invite email.** A new person gets "You're invited to Keevah" with a link to choose a password; someone who
+already has a Keevah account gets "You've been added to … on Keevah" and joins with the account they have. The link
+works once, for 72 hours. What they do with it is in the day-to-day manual, under "Joining from an invite email".
+
+- The person shows as **Invited** until they join. **Invite failed** shows when the email couldn't be sent, and after
+  their address changed or they were switched off and on again: their old link no longer works, so send it again.
+- **Resend invite**, in their row's menu, sends a new link ("Invite sent again to …"); the old one stops working. It
+  can be sent at most once a minute ("Wait a minute before sending another invite.").
+- **Remove**, in the same menu, cancels an invite: "Their invite stops working."
+- **Edit** on their row changes their role, extension and access later. For several people at once, see Uploading
+  lists.
+
+### Department limits
+
+Anyone whose role isn't Owner or Admin can be limited to some departments. It is set on their entry: Settings →
+**Members** → **Edit** (or **Invite someone**) → **Departments**. Untick **All departments** and tick the departments
+they see; at least one must be ticked ("Choose at least one department, or All departments"). Setting it while
+inviting needs "Invite people" (`members.invite`); changing it later needs "Change people's roles"
+(`members.change_role`). Owners and Admins have both.
+
+**What it hides.** They see only the calls offered to or about their departments: a call that tried one of them, a
+call about one of them, or a call put through to one of those departments' extensions. Calls that went to no
+department show only to people who see every department. This applies wherever calls show: Call logs (which says "You see calls for Sales
+only. Calls with no department aren't shown."), Messages to return, the dashboard's figures and live calls, reports
+and the report emails sent to them, and Appointments (only bookings made on calls they can see). The dashboard's
+server status panel isn't shown to them.
+
+**What it takes away.** Whatever their role says, they can't open Departments or Opening hours, or handle caller data
+requests (one caller's calls span every department). They can't open the Staff directory either, unless it was given
+to them as their own extra access. They can't add or change webhooks or create API tokens ("Only someone who sees
+every department's calls can set this up: it sends or reads all of them."). A report template they share can go only
+to their own departments, not to roles or other departments.
+
+**What it never narrows.** Extra access given to the person works in full: someone given **Manage staff directory**
+edits the whole organisation's staff list. Other permissions, such as blocking numbers, editing knowledge or contacts,
+aren't limited by department.
+
+**A department renamed or removed.** It stays ticked for them, shown as "No longer a department: …", until someone
+unticks it. Someone still ticked for the old name keeps seeing the calls recorded under it, but not the department's
+new calls: untick the old name and tick the new one. Someone ticked for the new name doesn't see calls recorded under
+the old name, except calls put through to the department's extension when it kept the same one. While an old name is
+still ticked, any other change to their departments is refused ("There's no
+department called …"), so untick it first.
+
 ### Staff
 
 Settings → Staff directory. The people callers can ask for by name.
 
 **Who:** `settings.staff` (Owners, Admins and Managers, or anyone given **Manage staff directory** as a role permission or as extra access under Settings → Members) opens the page and edits the list, and uploads it (`/api/tenants/{id}/imports/staff/...` take `settings.departments` or `settings.staff`). It never gives dial-out PINs: the key buttons, the PIN filter and `staff_with_pin` in the organisation (empty without `settings.departments` or `dial_out.manage`) belong to `settings.departments`, as do Staff recognition, the Departments page and the PIN routes (`dial_out.manage`). `GET` and `PUT /api/tenants/{id}` accept `settings.view` or `settings.staff`; `staff_directory` takes `settings.departments` or `settings.staff`, every other field keeps its own permission. Renaming someone still removes their PIN. `settings.departments` implies `settings.staff` (`with_implied`, also applied when a stored role is read), so anyone who edits departments can always open this page, custom roles created later included; there is no upgrade step. A department limit does not narrow `settings.staff` given to one person: they edit the whole organisation's staff list. Without `settings.view`, `GET` and `PUT /api/tenants/{id}` return only the staff list and the department names and extensions (`tenant_view`, an allowlist: every other field is blank or its default), and saving a staff list does not rewrite the Asterisk config or record notices. `staff_with_pin` is filled for people with `settings.departments` or `dial_out.manage`. Someone who cannot see PINs gets a note under a renamed person: "Renaming may remove this person's dial-out PIN, if they have one."
 
-**Who calls can be emailed to:** a card on the same page, shown only to people with `settings.sharing` (Owners and Admins, or anyone given **Manage who calls can be emailed to** as a role permission or as extra access; Managers and people with only `settings.staff` don't see it). Three choices, saved with the page's Save: **Nobody on the staff directory** (`off`: calls can be emailed to members only), **Staff at your own domains** (`domains`, the default: an address at a domain an Owner or Admin signs in with, never Gmail, Outlook or another public provider) and **Everyone on the staff directory** (`anyone`: any address at any domain, with the warning "Anyone who can edit the staff directory can then choose where a call goes."). The field is `staff_share_mode` on `PUT /api/tenants/{id}`; `TENANT_FIELD_CAPS` gives it `settings.sharing` alone, so someone with only `settings.staff` gets 403 for it but still saves the list (and may send the setting back unchanged). Any value but `off`, `domains` or `anyone` is a 422. `GET` and `PUT /api/tenants/{id}` also accept `settings.sharing`: without `settings.view` the answer carries `staff_share_mode`, and the staff list and department names only with `settings.staff`. Everyone who can open the page gets `staff_share_mode`. A change is audited on its own line, `tenant.staff_share_mode_changed` with `{field: "staff_share_mode", from, to}`, which the audit log reads as "Changed who calls can be emailed to", for example "Everyone on the staff directory · before: Staff at your own domains". It touches no call, notice or phone wiring, so it doesn't rewrite the Asterisk config. A department limit does not narrow it. Databases and backups from before it get `domains` (`_ensure_column`), so nothing changes until someone switches it. Restoring a backup taken before this release puts every organisation back on **Staff at your own domains**, whatever it had been switched to since. A stored value the API never writes (a hand-edited database) reads, and acts, as `off`.
+**Who calls can be emailed to** is a card on the same page, for people with "Manage who calls can be emailed to": see
+"Who calls can be emailed to" below.
 
 | Field | Rule |
 |---|---|
@@ -301,6 +584,35 @@ Settings → Staff directory. The people callers can ask for by name.
 - **Dashboard:** a call put through to a person counts under their department on the **Put through to staff** tab, and under their name on the **Put through to people** tab, which is shown when anyone was put through by name (up to ten rows, the quietest people together on the last). Both count from the call's own record, so renaming or moving someone later doesn't change past figures.
 - **Upgrade:** people added as departments to get around the old 50-department limit stay departments. Move them to Staff by hand.
 - **Warnings:** under the list, "Check these extensions" names anyone with no extension, an extension that isn't digits only, an extension that isn't the **Extension length** set under Staff recognition, and extensions shared by two or more people (the receptionist then asks which of them is calling). They're warnings: a shared extension still saves.
+
+### Who calls can be emailed to
+
+A card on Settings → Staff directory decides who from the staff directory **Email to a member** offers on a call's
+page. Members of the organisation can always be sent a call; this is only about the staff directory. Choose one, then
+press **Save changes**:
+
+- **Nobody on the staff directory**: calls can be emailed to members only. The dialog then says "Emailing calls to
+  the staff directory is turned off."
+- **Staff at your own domains** (where every organisation starts): someone is offered only when their email address is
+  at a domain that someone who can invite members (Owners and Admins, or a role with "Invite people") already signs in
+  with, and never at Gmail, Outlook or another public email provider. Editing the staff list can't send a call anywhere
+  new.
+- **Everyone on the staff directory**: anyone on it with an email address, at any domain, Gmail and Outlook included.
+  The card warns: "Anyone who can edit the staff directory can then choose where a call goes."
+
+In every mode an address with accented or non-Latin letters isn't offered, and someone whose address is a member's is
+listed under Members instead. Staff-directory people never get the transcript or a link to the call.
+
+**Who can change it:** "Manage who calls can be emailed to": Owners and Admins have it, and they can give it to anyone
+in a role or as extra access under Settings → Members. A department limit doesn't narrow it. Managers, and anyone with
+only "Manage staff directory", don't see the card: being able to edit the staff list isn't enough. Someone with only
+"Manage who calls can be emailed to" sees the card but not the staff list.
+
+**Recorded:** each change is a line in the audit log, "Changed who calls can be emailed to", with the new choice and
+the one before, for example "Everyone on the staff directory · before: Staff at your own domains".
+
+**Restoring a backup** taken before Keevah had this setting puts every organisation back on **Staff at your own
+domains**, whatever it had been switched to since.
 
 ### Find, filter and sort long lists (#52, #53)
 
@@ -433,9 +745,87 @@ Settings → **Blocked numbers** (`calls.block`: Owners, Admins, Managers, Recep
   organisation. It has no allow list; each organisation's allow list, staff and contacts still get through.
 - **The audit log** records `call_block.added`, `call_block.removed`, `call_block.auto_added`,
   `call_block.settings_changed`, `call_block.platform_added` and `call_block.platform_removed`, with the number.
-- **For developers:** `backend/services/call_blocking.py` has `is_blocked(db, tenant_id, number)` for other features
-  that should leave blocked numbers alone. The telephony service asks `POST /internal/calls/screen` at the AGI step;
-  no answer within 2 seconds lets the call through.
+- **If Keevah can't check in time:** a call whose block check gets no answer within 2 seconds is let through.
+
+### Data retention: how long calls are kept
+
+Settings → **Data retention** (under Alerts and records). Changing it needs "Edit reception settings"
+(`settings.reception`): Owners and Admins.
+
+1. Open **Settings**, then **Data retention**.
+2. Under **Keep call history for**, choose **Forever** (the default), **30 days**, **90 days**, **6 months**, **1
+   year**, **2 years** or **7 years**.
+3. Press **Save changes**.
+
+- Keevah checks once an hour and deletes calls older than the period: the call logs, with their transcripts, AI
+  summaries and messages. Deleted calls can't be recovered. Choosing a shorter period than before warns first: "After
+  you save, calls older than 30 days are deleted within the hour."
+- Contacts saved from calls go too, once their caller hasn't called within the period (see Returning callers). Contacts
+  an admin added or staff dialled stay.
+- Each deletion is recorded in the audit log, and the audit log itself is kept whatever the period.
+- A report download that covered the deleted days is prepared again, or expires.
+- Retention deletes calls, and contacts saved from calls, only. Appointments (with the caller's name, number, email
+  and notes), Couldn't answer questions and the dashboard's call counts stay (except for someone limited to some
+  departments, whose dashboard is worked out from the calls themselves), and earlier backups keep a copy until
+  they're replaced. To remove one caller's data everywhere, use Caller data requests, below.
+- Super admins also have a **Danger zone** at the foot of this page, with **Clear history** and **Remove
+  organisation**.
+
+### Webhooks
+
+Settings → **Webhooks** (under Integrations) sends call events to another system, such as a CRM, a helpdesk, Zapier
+or Make, as they happen. It needs "Manage webhooks and API tokens": Owners and Admins have it, and a custom role can
+include it. Someone limited to some departments can't add a webhook or change one, switching it on or off included
+("Only someone who sees every department's calls can set this up: it sends or reads all of them.").
+
+- **Add webhook:** the **Address**, a **Name (optional)**, and **Send when**: A call starts, A call ends, A caller
+  leaves a message, A call is put through to staff, An appointment is booked, An appointment is moved, An
+  appointment is cancelled. On a normal install Keevah only accepts a public `https://` address: never `localhost`
+  or a private network address, also checked again each time it sends. The person who runs the server can allow
+  private addresses in its settings file, which is meant for trying a webhook out on a development machine (where
+  `http://` is accepted too). **Include transcript** sends word for word what was said; only someone who can read
+  transcripts can turn it on. Up to 10 webhooks per organisation.
+- **The signing secret** is shown once, when the webhook is added: give it to whoever looks after the other system,
+  which checks each request's signature with it. You won't see it again. **New signing secret**, in the webhook's
+  menu, makes a new one, and the old one stops working at once.
+- **Send test** sends a sample event; its result shows in the delivery log within a few seconds. **Show delivery
+  log** lists the last deliveries and how each went, and **Resend** sends one again. The log keeps 30 days.
+- **When a request fails** (no answer within 10 seconds, or an answer that isn't a success), Keevah tries again for
+  about a day (ten tries in all). A webhook whose requests have all failed for more than a day, at least 50 tries in
+  a row, is switched off, and the organisation's Owners are emailed. Fix the other system, switch the webhook back on,
+  and resend what you need from the log.
+- **Edit**, **Switch off** (or **Switch on**) and **Delete** are in the webhook's menu. Deleting it deletes its
+  delivery log too.
+- Adding, changing, switching off and deleting a webhook, and a new signing secret, are in the audit log; the secret
+  never is.
+
+What each request carries and how to check its signature is in Keevah's API guide (docs/api.md).
+
+### API tokens
+
+Settings → **API tokens** (under Integrations) lets another system read the organisation's calls and messages
+through Keevah's API. It needs "Manage webhooks and API tokens", like Webhooks, and someone limited to some
+departments can't make a token.
+
+1. Press **Create token**.
+2. Give it a **Name**, like the system that uses it.
+3. Under **It can**, tick only what that system needs: **Read calls** (calls with their summaries and action items),
+   **Read messages** (messages callers left, waiting or returned) or **Mark messages returned**.
+4. Choose when it **Expires**: in 30 days, in 90 days (the default), in a year, or never.
+5. Press **Create token**, then copy the token from **Copy your API token**. Keep it as safe as a password:
+   it's shown this once, and Keevah keeps only a scrambled copy (a hash) it can check against.
+
+- A token reaches only this organisation, and only what was ticked. Nobody can give a token more than they can do
+  themselves: reading calls and messages needs "View call logs and messages", and marking messages returned needs
+  "Mark messages as returned".
+- The list shows what each token can do, when it expires, when it was last used, and whether it's Active, Expired or
+  Revoked.
+- **Revoke** stops a token at once, and it can't be switched back on: anything using it needs a new token. A lost
+  token is revoked and replaced the same way.
+- Up to 25 tokens per organisation that are neither revoked nor expired.
+- Making and revoking a token are in the audit log; the token itself never is.
+
+How another system uses a token is in Keevah's API guide (docs/api.md).
 
 ### Caller data requests (issue #37)
 
@@ -474,24 +864,30 @@ adviser.*
 - **Don't record or transcribe this number** (on its own, or ticked when erasing): calls from that number (and its
   merged numbers) keep only when they were, how long, how they ended, the kind of call (such as billing) and where they
   went, and the number, so a message can still be returned. No transcript, summary, message text, name, company, reference or notes are kept, its
-  questions don't go to Couldn't answer, and it's never saved as a contact. Keevah has no call recording yet (#32); when
-  it does, the same switch covers it. Only a keyed hash of the number is stored (HMAC with the server's
-  `DB_ENCRYPT_KEY`), so the list can't be read back: the page shows how many numbers are on it, and typing a number shows
-  whether it is. Changing `DB_ENCRYPT_KEY` loses the list.
+  questions don't go to Couldn't answer, and it's never saved as a contact. Keevah keeps no recording of
+  any call's audio. Only a scrambled form of the number is stored, made with the server's
+  encryption key (`DB_ENCRYPT_KEY`), so the list can't be read back: the page shows how many numbers are on it, and typing a number shows
+  whether it is. Changing that key loses the list.
 - **The audit log** records `caller_data.searched`, `caller_data.exported`, `caller_data.erased`,
   `caller_data.opt_out_added` and `caller_data.opt_out_removed`, each with a request id, who, when and counts, and never
   the number or the name: only `caller_ref`, a keyed hash of the number, so requests about the same caller can be
   matched up. The download's file carries the same request id. Search is limited to 30 a minute; export, erase and the
   switch to 10.
-- **For developers:** `backend/services/caller_data.py` lists every place a caller's data can be as `FINDERS`: what the
-  page shows, what the export holds and what Erase does (appointments are one). Call recordings (#32) will add one
-  `Finder` there; the page shows whatever the API sends.
 
 ### Caller numbers in reports
 
-The call table has a `caller_e164` column: the caller ID in standard form, using the organisation's country code ("+971…" and "0…" are one caller). Calls get it when they are saved. A caller ID that isn't a number ("anonymous", an extension) is left empty and never grouped as one caller. `services/caller_numbers.py` holds the one function that makes it (`normalise`). Older calls are filled by the `caller_numbers` job, which runs every minute and reads 500 calls at a time; its progress is the `caller_numbers_backfill` state, so a restart carries on. The index on the column is built when the job finishes, never at upgrade or start-up. Until then, reports that group callers, and any run with a list of caller numbers, answer "Preparing caller numbers…" (a download answers 409). Changing an organisation's country code restarts the job, and it re-reads every organisation's calls.
+Reports that group calls by caller treat a number as one caller however it was written: with the organisation's
+country code, "+971…" and "0…" are the same caller. A caller ID that isn't a number ("anonymous", an extension) is
+never grouped as one caller. Each call gets this form when it is saved.
 
-Known limits: Caller history matches one number exactly and doesn't add numbers merged into the same contact (Settings → Privacy "Find a caller" does), and its templates can't be cloned, because the caller number isn't copied. Report requests under `/api/reports` that carry a body must send a `Content-Length`: a chunked body is refused with 411, even with a length, and a body over 1 MB with 413 (`middleware/body_limit.py`). Building the index holds SQLite's write lock for a few seconds. A background download of a caller report built while the job re-reads numbers after a country-code change may count a caller under both forms.
+Calls saved before Keevah did this are worked out in the background, 500 calls a minute, carrying on after a
+restart. Until that has finished, the reports that group callers, and any report run with a list of caller numbers,
+say "Preparing caller numbers…", and downloading them is refused. Changing an organisation's country code starts the
+work again for every organisation's calls; a background download of a caller report made meanwhile may count a caller
+under both forms.
+
+Known limits: Caller history matches one number exactly and doesn't add numbers merged into the same contact (Settings
+→ Privacy "Find a caller" does), and its templates can't be cloned, because the caller number isn't copied.
 
 ### Scheduled report emails
 
@@ -545,8 +941,12 @@ made from the template's page, and its owner sees, pauses, resumes, sends now an
 ### Appointment booking
 
 Issue #39. The receptionist books, moves and cancels appointments in Google Calendar or Microsoft 365 during calls.
+It is set up under Settings → Calendar apps (super admins) and Settings → Appointments (Owners and Admins), the
+sections below; what happens on a call, and the Appointments page, are under Appointments on a call.
 
-#### Settings → Calendar apps (super admins, once per server)
+### Settings → Calendar apps
+
+For appointment booking. Super admins, once per server.
 
 Keevah is self-hosted, so each server uses its own OAuth apps. The page (Settings → Platform → Calendar apps) shows the **Redirect URI** to register:
 `<PUBLIC_BASE_URL>/calendar/callback` (without `PUBLIC_BASE_URL`, the address the page was opened on; set it so the
@@ -578,7 +978,10 @@ moving to a new server. Changes are audited as `calendar.apps_updated`, never wi
 4. From **Overview**, copy the **Application (client) ID**, and the **Directory (tenant) ID** for a single-tenant
    app (otherwise leave **Directory** as `common`, or `organizations`). Enter them with the secret and save.
 
-#### Settings → Branding (Owners and Admins: `branding.manage`)
+### Settings → Branding
+
+Owners and Admins: `branding.manage`. The organisation's theme, colours, typeface, email footer and logos (not part of
+appointment booking).
 
 Needs a super admin to tick **Allow branding** for the organisation first (Settings → Phone system → Organisation; super admins only, audited as `tenant.branding_allowed`). Until then the page says "A super admin needs to allow branding for this organisation." and shows no form, the API answers 403 with the same words, and nothing branded shows anywhere. What was set is kept, and comes back when branding is allowed again.
 
@@ -615,7 +1018,9 @@ The page has Theme, Colours, Typeface, Email footer and Logos, with a preview be
 - **Backups**: organisation exports and backups carry the theme, colours, typeface and font files, as they carry logos. An organisation restored from a backup made before themes starts on the Keevah theme with Fira Sans.
 - **Who**: `branding.manage` ("Manage branding") is held by Owners and Admins, and can be given to one person as extra access (Settings → Members).
 
-#### Settings → Appointments (Owners and Admins: `appointments.manage`)
+### Settings → Appointments
+
+For appointment booking. Owners and Admins: `appointments.manage`.
 
 - **Calendars**: **Connect a calendar** picks Google or Microsoft 365 (only those set up on the server) and whose
   calendar it is: the organisation's, a department's or a person's on the staff list. The browser goes to Google or
@@ -628,7 +1033,7 @@ The page has Theme, Colours, Typeface, Email footer and Logos, with a preview be
   leaves the types that used it without a calendar. Up to 50 calendars per organisation.
 - **Appointment types** (up to 20): name, length (5–480 minutes), buffer before and after (0–240 minutes; the buffers
   must be clear in the calendar but may run outside the bookable hours), and which calendar it books into.
-- **Bookable hours**: up to three periods a day, in the organisation's time zone (Voice and greeting → Time zone). An
+- **Bookable hours**: up to three periods a day, in the organisation's time zone (Settings → Opening hours → Time zone). An
   appointment must fit inside a period. Daylight saving changes are handled: a start the clocks skip is never offered.
 - **Booking rules**: how far ahead (1–365 days), the minimum notice, and start times every 15, 30 or 60 minutes.
 - **Let Keevah book appointments on calls**: booking is offered to callers only when this is on, a calendar is
@@ -638,7 +1043,7 @@ Audited: `calendar.connected`, `calendar.reconnected`, `calendar.disconnected`, 
 `calendar.needs_reconnect`, `appointments.settings_updated`, and each `appointment.booked`, `appointment.rescheduled`
 and `appointment.cancelled` (type, start, caller name, call), plus `appointment.email_failed`.
 
-#### On a call
+### Appointments on a call
 
 The receptionist gets four tools only when booking is ready: find free times (by type, day and preferred time),
 book, reschedule and cancel. She offers two or three times, reads back the type, day, date, time, name and number,
@@ -656,12 +1061,54 @@ call's page shows the bookings made, moved or cancelled on it (also with `appoin
 **The organisation switch.** Operators turn Appointments on or off for an organisation with **Appointments for this organisation** (Settings → Phone system → Organisation; operators only). Off, the sidebar entry, Settings → Appointments and the bookings on calls disappear for everyone there, operators included, the API answers "Appointments isn't turned on for this organisation." (403), and the receptionist doesn't offer booking. Nothing is deleted. **Settings → Calendar apps → New organisations get Appointments** sets what an organisation created from now on starts with (on by default); organisations that exist keep their own setting. The change is audited as `platform.defaults_updated`. Someone limited to some departments sees only bookings
 made on calls they can see.
 
+### About Keevah and Ask for help
+
+**About Keevah** (in the menu under Manage; under More on a phone) is a page about Keevah itself: the first things to
+do (**Start here**), what each page is for (**What you can do**) and what changed in each release (**What's new**).
+Steps and cards for pages you can't open are left out. **Read the manuals**, at the top of the page, opens this manual
+and "Using Keevah day to day", section by section.
+
+**Who can use it.** Two permissions, in the **Help** group under Settings → Roles & permissions:
+
+- **About Keevah** (`guide.view`): the page and the manuals.
+- **Ask for help** (`guide.ask`): the **Ask for help** button on the page. It includes About Keevah.
+
+Every built-in role has both. Roles your organisation made before this version were given both once, when Keevah was
+updated; untick them on a role to take them away, and they don't come back. Either can also be given to one person as
+**Extra access** (see Roles and permissions). A department limit doesn't narrow them, and super admins have both.
+
+**Asking a question.** Press **Ask for help**, type a question about using Keevah (up to 500 characters) and press
+**Send**. Ask for help reads only the two manuals, never your calls, callers, members or settings. It answers in a few
+short paragraphs, with numbered steps where the manual has them. Under the answer, **From the manual:** links to the
+sections it came from, each opening in a new tab so the conversation stays as it is, and a button opens each page it
+points to that you can open. When the manuals don't cover the question, it says "The guide doesn't cover that." rather
+than guessing, and names the closest section when there is one. You can ask a follow-up: it sees the last few
+questions and answers, and a short follow-up such as "Who can do that?" is matched to the manuals together with your
+last full question (not another follow-up). A follow-up about something the manuals don't cover still gets "The
+guide doesn't cover that." **New conversation** starts again.
+
+**What is sent, and what is kept.** Your question, and the last few questions and answers, are sent to Google's Gemini
+with the parts of the manuals that match it, using the same Gemini key as calls (Settings → AI models). If that key is
+on Google's free tier, Google may use what is sent to improve its products. So, as the panel says, don't type caller
+names, phone numbers or other personal details. Keevah doesn't store questions or answers: they aren't saved, logged or
+put in the audit log, and the conversation is gone when you leave the page.
+
+**When it can't answer**, the panel says why:
+
+- No Gemini key: "AI help isn't set up. Ask your administrator to add a Gemini key in Settings → AI models." A super
+  admin adds it there.
+- Each person can ask 20 questions an hour. After that: "You've asked a lot of questions. Try again in a few minutes."
+- Many people asking at once: "Help is busy right now. Try again in a moment."
+- Gemini not answering, or no connection: "Help isn't available right now. Try again in a moment."
+- A conversation too long to send: "That conversation is too long to send. Start a new conversation."
+- Ask for help taken away from you while the panel is open: "You don't have access to Ask for help."
+- An answer that ran out of room says "The answer was cut short; ask a narrower question."
+
 ## 4. Permission matrix (enforced by the API)
 
-Each organisation route needs a capability (`org_scope(Cap…)` in `backend/dependencies.py`); platform routes need
-an operator (`platform_operator`). The roles' capabilities are `ROLE_CAPS` in `backend/permissions.py`, and
-`tests/test_permission_matrix.py` pins every route for every kind of person. Naming an organisation you can't use
-answers 404 "Organisation not found"; a missing capability answers 403.
+Everything an organisation uses needs a permission (a capability, named below as `calls.view` and so on), and the
+platform pages need a super admin. Keevah checks it on every request, not only by hiding what you can't use. Naming
+an organisation you can't use gives "Organisation not found", and a missing permission is refused.
 
 | Capability (what it covers) | Owner | Admin | Manager | Receptionist | Staff |
 |---|:-:|:-:|:-:|:-:|:-:|
@@ -700,7 +1147,10 @@ answers 404 "Organisation not found"; a missing capability answers 403.
 | `members.change_role`: change people's role, switches and extension, switch them off, remove them, and (for people only here) their sign-in details | ✓ | ✓ | | | |
 | `roles.manage`: Settings → Roles & permissions | ✓ | ✓ | | | |
 | `usage.view`, `setup.run` (Setup checklist, test calls), `audit.view` | ✓ | ✓ | | | |
+| `integrations.manage`: Settings → Webhooks and Settings → API tokens: add, change, test, switch off and delete webhooks, their delivery logs and signing secrets; make and revoke API tokens (never with more than the maker can do). Someone limited to some departments can't add or change a webhook or make a token | ✓ | ✓ | | | |
 | `callers.data_requests`: Settings → Privacy → Caller data requests (find, export, erase, don't record); never for department-limited people | ✓ | ✓ | | | |
+| `guide.view`: the About Keevah page and the manuals | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `guide.ask`: Ask for help, answered from the manuals by Google's Gemini, 20 questions an hour per person (includes `guide.view`) | ✓ | ✓ | ✓ | ✓ | ✓ |
 
 **Report downloads.** A download of 5,000 rows or more (ready-made reports and templates alike) becomes a background job, and people with Download reports (`reports.export`) see their own under Downloads on the Reports page. The all-organisations view never creates one: over 5,000 rows (5,000 calls for a summary report, which has no long table) it asks for one organisation. Only the person who asked can download the file, while their access is unchanged, for 24 hours. The "ready" email goes to them alone, with no caller data and no attachment, only when the email server uses TLS; it links to Downloads when the public address is set, and otherwise says where to find it. The files are in `<data folder>/report-exports/<organisation id>/` (mode 700) and are never in an organisation backup. A caller erase deletes the downloads that name the caller (directly or through a template) and bumps the organisation's erase marker: every other ready download expires, and builds in progress are discarded and rebuilt. Clear history deletes every download of the organisation, and bumps the marker too, so a build in progress is never marked ready. Removing the member who asked, permanently deleting their account and Remove organisation delete the downloads concerned. Data retention expires the downloads whose dates reach into the days it purges; it doesn't bump the erase marker, so other downloads keep their 24 hours. Deleting a template fails its waiting or running downloads; a finished file stays until its 24 hours end. A job still waiting or being prepared 7 days after it was asked for (as after a backup restore) fails at the hourly sweep, so it never builds or emails anyone. Caps: 2 being prepared per person, 5 per organisation and 20 on the server. Background Excel and CSV stop at 100,000 rows and PDF at 5,000. The work runs in one separate process, one build at a time, started by the process that runs the timed jobs; it runs at lowered priority except on Windows, which has no such setting there (nor the no-follow file open used elsewhere). In a streamed Excel file, column widths come from the first 1,000 rows. There are no new permissions.
 
@@ -724,6 +1174,8 @@ An organisation's admins change a person's sign-in details (email, password, two
 belongs to no other organisation. Otherwise only the person (My account) or a super admin can.
 
 - **Upgrade:** the built-in Manager now holds `reports.build`, so a custom role with `members.change_role` but without `reports.build` can no longer give or manage Managers; tick Build and save reports on that role to restore it.
+- **Upgrade:** the organisation's own roles were given `guide.view` and `guide.ask` once, when Keevah was updated to the version with About Keevah. A role that unticks them afterwards keeps them off.
+- **Rolling back:** a Keevah version from before About Keevah doesn't know **About Keevah**, **Ask for help** or **Manage who calls can be emailed to**. If Keevah is rolled back to one with today's data kept, changing a custom role's permissions there, or changing anything on someone's entry under Settings → Members, removes them from that role or person, and updating Keevah again doesn't give them back: tick them again on the role (Settings → Roles & permissions) or under the person's **Extra access**. Built-in roles, Owners and Admins keep them.
 
 The table below is the earlier, per-feature view; where it says "Admin" read Owner and Admin, and "Viewer" Staff.
 
@@ -758,14 +1210,14 @@ The table below is the earlier, per-feature view; where it says "Admin" read Own
 | Invite people by email, resend an invite (audited); an existing account just joins | ✓ (any role) | own org, roles they may give | |
 | Backups: status, Back up now with its choices, downloads, Keep and Unpin (all audited); outage alerts: incidents, Send test alert (audited) | ✓ | | |
 | Clear history, Remove organisation (audited) | ✓ | | |
-| `/internal/*` (telephony) | loopback address + shared secret only | | |
 
-Safeguards checked in this round: admins can't create or promote super admins, can't see or edit users
+Safeguards: admins can't create or promote super admins, can't see or edit users
 outside their organisation, and nobody can change their own role or deactivate themselves. Since the
 person acting is always an active super admin and can't deactivate themselves, the last active super
 admin can't be deactivated through the API.
 
 ## 5. What changed in this round
+<!-- guide:skip -->
 
 Backend:
 - `backend/models/audit.py`: `audit_events` table. Updates and deletes are refused at ORM level.
@@ -797,7 +1249,7 @@ Backend:
 - `backend/config.py`: production refuses the `.env.example` secrets; `DB_ENCRYPT_KEY` must be a Fernet key.
 - New columns are added to existing databases at start-up (`backend/database.py`).
 
-Telephony: `telephony/hours.py` decides whether the office is open, in the organisation's time zone, and when it reopens. `telephony/server.py` tells the AI the local time and leaves out transfers while closed.
+Telephony: `telephony/hours.py` decides whether the office is open, in the organisation's time zone, and when it reopens. `telephony/server.py` tells the AI the local time and leaves out transfers to departments and staff while closed.
 
 Email (finished from the other session's work):
 - `backend/services/email_settings.py` and `/api/system/email-settings`: the platform email server.
@@ -959,6 +1411,7 @@ Spec: `docs/superpowers/specs/2026-10-27-people-and-permissions-design.md`; plan
 - **Health, backups, removal:** System health → Waiting audio; `waiting_audio/` in whole-server and one-organisation backups (`waiting_audio_files` in `ORG_ROWS`); Remove organisation deletes the folder.
 
 ## 6. Verification
+<!-- guide:skip -->
 
 Run on 2026-10-23:
 - Backend: `pytest` gave **359 passed**. 47 of these are new: audit log, lockout, My account, System, rate limit, FastAGI health.
@@ -990,6 +1443,7 @@ Second round, run on 2026-10-24 against exactly what was committed (other work i
   - the retention warning shown before saving a shorter period.
 
 ## 7. Deploying
+<!-- guide:skip -->
 
 1. `pip install -r requirements.txt`. This adds `numpy`, which is used by the new audio resampler, and `tzdata`.
 2. Restart the backend. New tables and columns are added automatically at start-up, and existing data is untouched. Organisations start on UTC, always open, keeping call history forever, so nothing changes until an admin sets them.
@@ -1004,6 +1458,7 @@ For the commercial launch pack (2026-10-26): `pip install -r requirements.txt` a
 To roll back, deploy the previous code. The two new tables are simply ignored, and you can drop `audit_events` and `system_settings` if you want them gone.
 
 ## 8. Still missing, most important first
+<!-- guide:skip -->
 
 1. ~~Organisation changes aren't audited~~. Done: changes, connection tests and deactivation are now recorded.
 2. ~~No data retention~~. Done: per-organisation retention with an hourly purge. The audit log is still kept forever.
