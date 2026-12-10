@@ -137,21 +137,24 @@ export const NO_DEPARTMENTS = "Choose at least one department, or All department
 /** An extension as the phone system dials it (backend schemas Extension). */
 export const EXTENSION_RE = /^[0-9]{1,15}$/;
 
-/** The capabilities a role gives once the switches apply (backend/permissions.py effective_caps). */
+/** What the Export switch takes away, and what a department limit takes away (backend/permissions.py effective_caps). */
+const EXPORT_CAPS: readonly Capability[] = ["calls.export", "reports.export", "reports.schedule"];
+// Caller data requests span every department, so they go with the organisation-wide pages.
+const WHOLE_ORGANISATION_CAPS: readonly Capability[] = ["settings.departments", "settings.hours", "callers.data_requests"];
+
+/** The capabilities a role gives once the switches apply, as backend/permissions.py effective_caps works them out. */
 export function effectiveCaps(
   caps: readonly Capability[],
   fullAccess: boolean,
   access: { can_read_transcripts: boolean; can_export: boolean; departments: string[] | null; extra_caps?: readonly Capability[] },
 ): Set<Capability> {
-  const out = new Set(caps);
+  if (fullAccess) return new Set(caps);
+  const out = new Set(withImpliedView([...caps, ...(access.extra_caps ?? []).filter((cap) => EXTRA_CAPS.has(cap))]));
   if (out.has("settings.departments")) out.add("settings.staff"); // editing departments always brings the staff list
-  if (fullAccess) return out;
-  for (const cap of withImpliedView(access.extra_caps ?? [])) if (EXTRA_CAPS.has(cap)) out.add(cap);
   if (!access.can_read_transcripts) out.delete("calls.transcripts");
-  if (!access.can_export) out.delete("calls.export");
+  if (!access.can_export) for (const cap of EXPORT_CAPS) out.delete(cap);
   if (access.departments !== null) {
-    out.delete("settings.departments");
-    out.delete("settings.hours");
+    for (const cap of WHOLE_ORGANISATION_CAPS) out.delete(cap);
     if (!(access.extra_caps ?? []).includes("settings.staff")) out.delete("settings.staff"); // the role's, not one given to the person
   }
   return out;

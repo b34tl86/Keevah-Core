@@ -111,3 +111,27 @@ describe("effectiveCaps: the staff list", () => {
     expect(effectiveCaps(["calls.view"], false, own).has("settings.staff")).toBe(true);
   });
 });
+
+// backend/permissions.py effective_caps: the What they can do panel must never claim more than the server allows.
+describe("effectiveCaps: the switches, as the server applies them", () => {
+  const all = { can_read_transcripts: true, can_export: true, departments: null };
+  const role = ["calls.view", "calls.export", "reports.view", "reports.export", "reports.schedule", "callers.data_requests"] as const;
+
+  it("takes caller data requests away with a department limit, since they span every department", () => {
+    expect(effectiveCaps(role, false, all).has("callers.data_requests")).toBe(true);
+    expect(effectiveCaps(role, false, { ...all, departments: ["sales"] }).has("callers.data_requests")).toBe(false);
+  });
+
+  it("takes report exports and schedules away with export off, not only call exports", () => {
+    const held = effectiveCaps(role, false, { ...all, can_export: false });
+    expect(held.has("calls.export")).toBe(false);
+    expect(held.has("reports.export")).toBe(false);
+    expect(held.has("reports.schedule")).toBe(false);
+    expect(held.has("reports.view")).toBe(true);
+  });
+
+  it("leaves Owners and Admins every capability their role has, whatever the switches say", () => {
+    const held = effectiveCaps(role, true, { can_read_transcripts: false, can_export: false, departments: ["sales"] });
+    expect([...held].sort()).toEqual([...role].sort());
+  });
+});
