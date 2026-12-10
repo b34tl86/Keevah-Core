@@ -1,5 +1,6 @@
 import {
   ActivityIcon,
+  BookOpenIcon,
   CalendarCheckIcon,
   ChartColumnIcon,
   LayoutDashboardIcon,
@@ -65,6 +66,7 @@ export const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
       { to: "/settings", label: "Settings", icon: SlidersHorizontalIcon, cap: SETTINGS_CAPS },
       { to: "/audit", label: "Audit log", icon: ScrollTextIcon, cap: "audit.view" },
       { to: "/system", label: "System health", icon: ActivityIcon, superOnly: true },
+      { to: "/about", label: "About Keevah", icon: BookOpenIcon, cap: "guide.view" },
     ],
   },
 ];

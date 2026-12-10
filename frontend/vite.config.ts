@@ -1,4 +1,5 @@
 /// <reference types="vitest/config" />
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
@@ -8,8 +9,13 @@ import { defineConfig } from "vite";
 // cookies, CSRF cookie and SSE stream work unchanged. In dev, Vite proxies to it instead.
 const BACKEND = process.env.BACKEND_URL ?? "http://127.0.0.1:8000";
 
+// The dashboard's own version, shown on About Keevah (src/app-version.d.ts). The server is released with the same
+// number, so this is the installed version without asking the server.
+const APP_VERSION = (JSON.parse(readFileSync(path.resolve(__dirname, "package.json"), "utf8")) as { version: string }).version;
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  define: { __APP_VERSION__: JSON.stringify(APP_VERSION) },
   resolve: {
     alias: { "@": path.resolve(__dirname, "src") },
   },
