@@ -31,6 +31,8 @@ ADMIN_QUESTIONS = [
     ("whats the difference between a warm and cold transfer", [("admin", "Departments and transfers")]),
     ("a caller wants us to erase their data", [("admin", "Caller data requests")]),
     ("can we put our logo on the dashboard", [("admin", "Settings → Branding")]),
+    ("what music do callers hear while they wait", [("admin", "Waiting audio")]),
+    ("upload our own hold music", [("admin", "Waiting audio")]),
 ]
 
 USING_QUESTIONS = [
@@ -51,9 +53,8 @@ USING_QUESTIONS = [
     ("i got an invite email, what do i do", [("using", "Joining from an invite email")]),
     ("how do I forward a call by e-mail", [("using", "Emailing a call to a colleague"), ("using", "Send a call")]),
     ("how do I e-mail a call to a colleague", [("using", "Emailing a call to a colleague"), ("using", "Send a call")]),
-    # No "Signing in" section: these three are where the manual describes signing in.
-    ("how do I log in", [("using", "Joining from an invite email"), ("using", "If you forget your password"),
-                         ("using", "Two-step sign-in")]),
+    ("how do I log in", [("using", "Signing in")]),
+    ("i cant sign in, it says my email and password dont match", [("using", "Signing in")]),
 ]
 
 OFF_TOPIC = [

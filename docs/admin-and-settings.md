@@ -1,10 +1,14 @@
 # Administration and settings
 
-What Keevah lets administrators configure, who may do what, and what is still missing. Written
-2026-10-23 after an audit of the backend, dashboard and telephony service, and updated on 2026-10-24
-after a second round, and on 2026-10-26 for the commercial launch pack (section 5, fifth round). Two Claude
-sessions worked on the first two rounds at the same time; this document covers both, and says which parts
-are still in progress.
+How to set Keevah up and run it for an organisation: every setting, who may change it, and where it lives in the
+dashboard. It is written for Owners and Admins, and for super admins, who run Keevah for every organisation.
+Everyday work (messages, call logs, live calls and your own account) is in the other manual, "Using Keevah day to
+day".
+
+It has four parts. Section 1 says what Keevah is and who may do what. Section 2 lists every setting in one table.
+Section 3 goes through the dashboard page by page, with a section for each feature: how to use it, and who can.
+Section 4 is the permission matrix: which role may use each part of Keevah. Sections 5 to 8 are notes for the people
+who build and deploy Keevah.
 
 ## 1. What the app is
 
@@ -60,7 +64,7 @@ read-only where useful).
 | Notifications | Email a call to members of its organisation from its page in Call logs: pick the people (no typed addresses) and what to include (caller details, summary, transcript). The dropdown lists the members, then a **Staff directory** group. A staff-directory person is listed only when their address is one plain (ASCII) address on a domain that an active Owner or Admin of the organisation (anyone with `members.invite`) already signs in with, and never at a public email provider: `backend/services/email_domains.py` lists the common public email, internet-provider and relay domains (Gmail, Outlook, Yahoo, iCloud, Proton, BT, Comcast, Orange, Duck…), and a domain counts as public when it is one of them or any part of one (x.gmail.com). The list can't cover every provider. So editing the staff list, or a member changing their own sign-in email, can't open a new domain: the staff path reaches nobody an Owner or Admin couldn't already invite. People left out for a public provider are counted, and the dropdown says "Staff with a personal address (Gmail, Outlook…) aren't listed. Invite them as a member to send them calls." Anyone already a member (same address) shows once, as a member. Staff-directory people get the caller details and summary only, never the transcript (they have no Keevah account: picking one turns Transcript off, and the server refuses it with 422) and no "View in Keevah" link. The request takes only its own fields (`user_ids`, `staff`, `details`, `summary`, `transcript`; anything else is a 422) and names a staff-directory person by key (their name, spaces collapsed, any case) with the address the dialog showed, as a check only: the server looks them up in the call's own organisation's staff list, runs the same checks again when sending (422 saying why), and answers 409 "{name}'s email address changed: check and send again." if the address isn't the one shown; the dialog then unticks whoever's address changed (everyone else stays picked), so they are picked again from the list, which shows the new address. The call only ever goes to the staff list's address (`GET /api/call-logs/{id}/staff-recipients` returns `people` and `hidden_public`). The transcript only goes to members who may read transcripts. At most 10 people in all; it is sent only when the email server uses encryption (TLS), one email per person, and is audited as `call_logs.shared` (`to`: every address sent, `parts`, and `staff`: the staff-directory addresses among them) (owners, admins and super admins) | Per call | Added |
 | Notifications | Email server (host, port, login, From address), test email to yourself | Platform (super admin, Settings → Email server) | Added |
 | Notifications | Failed emails in the audit log, on the dashboard's server status and in System health | Per organisation / platform | Added |
-| Call handling | Opening hours: no transfers when closed, caller told when it reopens | Per organisation | Added |
+| Call handling | Opening hours: when closed, the receptionist doesn't put callers through to departments or staff by name and tells them when it reopens (pressing 0, return calls and staff taking a live call still work) | Per organisation | Added |
 | Call handling | Press 0 for the fallback extension | Per organisation (its fallback extension) | Added |
 | Call handling | Agent ring time (25 s), longest call (30 min), silent-caller check-in (15 s) and hang-up (30 s more) | Per organisation | Added (Settings → Call timing) |
 | Users | Add, edit, role, deactivate, reactivate, reset password | Per organisation | Working (now audited) |
@@ -168,7 +172,8 @@ Settings → **Voice and greeting** (under Receptionist). Changing it needs "Edi
 1. Open **Settings**, then **Voice and greeting**.
 2. Under **Receptionist name**, type the name the receptionist uses, for example Sarah, or leave it empty for no name.
    She introduces herself with it ("Acme, this is Sarah speaking"), and still tells callers she's an AI assistant if
-   they ask. Up to 40 characters: letters in any language, spaces, apostrophes, hyphens and full stops.
+   they ask. Up to 40 characters, starting with a letter: letters in any language, spaces, apostrophes, hyphens and
+   full stops.
 3. Choose a **Receptionist voice**. There are ten, five female and five male, each with a style; Aoede is the default.
    The line under the list describes the voice you picked.
 4. Press **Preview** to hear a sample of the picked voice (**Stop** ends it). Nothing is saved yet: until you save,
@@ -196,15 +201,18 @@ To use your own wording:
    - fit on one line, up to 240 characters (a `{receptionist_name}` counts as 40, the longest name allowed);
    - say the caller is speaking with an AI (the word "AI");
    - say the call is transcribed or recorded;
-   - fill in only `{receptionist_name}` and `{organisation}`. A wording with `{receptionist_name}` needs a receptionist
-     name, set on Voice and greeting.
+   - fill in only `{receptionist_name}` and `{organisation}`.
 3. Press **Listen** to hear it in the saved voice and receptionist name. Nothing is saved.
 4. Press **Save changes**.
 
-**Reset to default** empties the box, so the standard wording is used again. Under the box, **Callers hear now** shows
-the notice in use, whether it is **Your wording** or the **Standard wording**, and whether it is **Recorded**. Until
-it is recorded, the receptionist reads it out at the start of each call. It is recorded again in the background
-whenever the wording, the receptionist's name, the organisation's name or the voice changes.
+A wording with `{receptionist_name}` can be saved without a receptionist name, but until one is set on Voice and
+greeting, callers hear the standard wording without a name.
+
+**Reset to default** empties the box; once you save, the standard wording is used again. Under the box, **Callers
+hear now** shows the notice in use, whether it is **Your wording** or the **Standard wording**, and whether it is
+**Recorded**. Until it is recorded, the receptionist reads it out at the start of each call. It is recorded again in
+the background whenever the wording, the receptionist's name, the organisation's name, the voice or the live AI model
+changes.
 
 **Play this notice on calls** is on by default. Unticked, calls open straight into the receptionist with no AI or
 recording disclosure. That is the organisation's own compliance decision: in many places telling callers they're
@@ -221,7 +229,8 @@ be changed by an Owner or Admin.
 3. Tick **Set opening hours**. Unticked, Keevah is always open: calls can be transferred at any time.
 4. For each day, tick the day to open on it and set the time it opens and the time it closes (one period a day). An
    unticked day shows **Closed**.
-5. Press **Save changes**. A day that closes before it opens is refused ("Monday must open before it closes.").
+5. Press **Save changes**. A day must open before it closes, so the same time twice is refused too ("Monday must open
+   before it closes."), and a day's hours can't run past midnight.
 
 **What happens to calls while you're closed.** Outside opening hours, and on closed days, the receptionist still
 answers calls, but:
@@ -230,9 +239,57 @@ answers calls, but:
   tells the caller when you reopen, for example "tomorrow at 09:00";
 - a caller who presses 0 still rings the fallback extension;
 - a colleague calling from their own extension is still greeted by name, and a caller returning a colleague's missed
-  call is still put through (see Return calls).
+  call is still put through (see Return calls);
+- staff can still take a call in progress to their own phone, or send it to the fallback, from the dashboard.
 
 There are no holiday dates: only the weekly days above.
+
+### Waiting audio
+
+Settings → **Waiting audio** (under Receptionist): what callers hear while they wait for a person, that is while the
+receptionist checks with a colleague on a warm transfer, and while staff take the call or send it to the fallback.
+Changing it needs "Edit reception settings" (`settings.reception`): Owners and Admins.
+
+1. Open **Settings**, then **Waiting audio**.
+2. Under **What callers hear**, choose one:
+   - **Hold tone** (the default): a soft tone every few seconds, so callers know the line is still open. **Play**
+     plays it.
+   - **Built-in music**: calm music made by Keevah for phone lines. Choose a track (**Calm piano**, **Soft acoustic**,
+     **Light corporate** or **Ambient**); each has its own **Play** button.
+   - **Your own audio**: music you uploaded (see Uploads, below). Choose one of your uploads.
+   - **Silence**: not recommended, as callers may think they've been cut off and hang up.
+3. If you like, add **Waiting messages**: short messages played between the music, such as "Thanks for waiting,
+   we'll be with you shortly." Press **Add a typed message** and type it (one line, up to 200 characters), or **Add a
+   recording** and choose an uploaded message. Up to 5 messages, which take turns. Set **Play a message every**, from
+   15 to 300 seconds of music between messages (45 to start with).
+4. Press **Save changes**.
+
+A typed message is spoken in the receptionist's voice. It is recorded in the background after you save, and until it
+is ready it is left out of calls ("Being recorded in the receptionist's voice…").
+
+**Uploads**, on the same page, take effect at once, not with Save changes:
+
+1. Under **File**, choose an MP3, WAV, M4A or OGG file, up to 20 MB and 10 minutes. (A server without the ffmpeg
+   converter takes WAV only, and the page says so.)
+2. Under **It's**, choose **Music, to play on a loop** or **A message, to play between the music (up to a minute)**.
+3. Tick **I have the rights to use this audio on calls**, then press **Upload**. Keevah converts the file for phone
+   lines ("Converting…"): one channel, the volume evened out and the silence at either end trimmed.
+
+An organisation can keep up to 20 uploads. The bin button beside an upload deletes it, for good. An upload in use
+can't be deleted: choose something else in its place and save first.
+
+**Test call**, also on the page: type an **Extension to ring**, choose what to **Play** (the organisation's waiting
+audio or a department's), and press **Ring**. Keevah rings the extension, plays the saved waiting audio with a message
+if there is one, and hangs up. It plays what is saved, so save your changes first.
+
+**Each department's own.** On Settings → **Departments**, **Waiting audio by department** lets a department play
+something else: **The organisation's waiting audio** (the default), **Hold tone**, one of the built-in tracks, one of
+your uploads, or **Silence (not recommended)**. When a department has its own, **Play the waiting messages between it**
+says whether the organisation's waiting messages play there too. The same permission applies.
+
+When the phone system itself has the call (a cold transfer, a caller pressing 0, or the way to the fallback), callers
+hear the same choice, where Keevah looks after the phone system's music-on-hold settings. Silence with no messages
+gives ringing there, and staff dialling out to an outside number always hear ringing.
 
 ### Departments and transfers
 
@@ -337,7 +394,7 @@ Settings → Access → Roles & permissions (needs "Manage roles and permissions
 - **A role in use can't be deleted:** "Move its 3 people to another role first".
 - **Changes apply at once** to everyone with the role, without signing out: every request reads the role from the
   database.
-- **Extra access for one person (#60, #61):** Settings → Members → Edit (or Invite) has an **Extra access** box under Departments, for roles without full access. It holds the eight permissions that can be given to a person alone: `contacts.view`, `contacts.edit`, `contacts.delete`, `appointments.view`, `branding.manage` ("Manage branding"), `settings.staff` ("Manage staff directory": the staff list without PINs, for example a receptionist who keeps the extension list and email addresses), `guide.view` ("About Keevah") and `guide.ask` ("Ask for help", which includes About Keevah) (anything else is refused with 422). Ticking Add and edit, or Merge and delete, also ticks View. Only permissions the person making the change holds themselves are listed and accepted (the same rule as roles; operators may give all eight), and only people with `members.change_role` can give them, inviting included: an invite with extras from anyone else is refused with 403. Owner and Admin keep none. They're stored in `memberships.extra_caps`, join the role's permissions at once (no sign-out), and are cleared when the person becomes an Owner or Admin. The members list shows "Contacts: view / edit / delete", "Appointments", "Branding" and "Staff directory" in the access column, "What they can do" counts them, and the change is on the `user.access_changed` audit line as `extra_caps`, before and after.
+- **Extra access for one person (#60, #61):** Settings → Members → Edit (or Invite) has an **Extra access** box under Departments, for roles without full access. It holds the eight permissions that can be given to a person alone: `contacts.view`, `contacts.edit`, `contacts.delete`, `appointments.view`, `branding.manage` ("Manage branding"), `settings.staff` ("Manage staff directory": the staff list without PINs, for example a receptionist who keeps the extension list and email addresses), `guide.view` ("About Keevah") and `guide.ask` ("Ask for help", which includes About Keevah) (anything else is refused with 422). Ticking Add and edit, or Merge and delete, also ticks View, and ticking Ask for help also ticks About Keevah. Only permissions the person making the change holds themselves are listed and accepted (the same rule as roles; operators may give all eight), and only people with `members.change_role` can give them, inviting included: an invite with extras from anyone else is refused with 403. Owner and Admin keep none. They're stored in `memberships.extra_caps`, join the role's permissions at once (no sign-out), and are cleared when the person becomes an Owner or Admin. The members list shows "Contacts: view / edit / delete", "Appointments", "Branding", "Staff directory" and "Ask for help" (or "About Keevah" when only that is given) in the access column, "What they can do" counts them, and the change is on the `user.access_changed` audit line as `extra_caps`, before and after.
 - **Assigning:** pick the role when inviting someone, or on their Members entry, which shows "What they can do",
   group by group.
 - **Audit:** `role.created`, `role.updated` and `role.deleted` with the permissions before and after;
@@ -356,24 +413,31 @@ status (**Active**, **Invited**, **Invite failed** or **Switched off**) and when
 
 1. Open **Settings**, then **Members**, and press **Invite someone**.
 2. Type their **Full name**, **Email** and, if you like, **Phone (optional)**.
-3. Choose their **Role**. Only roles you may give are listed, and only an Owner gives the Owner role; Staff is chosen
-   to start with. The line under the list says what the role is for.
+3. Choose their **Role**. Only roles you may give are listed, and only an Owner (or a super admin) gives the Owner
+   role; Staff is chosen to start with. The line under the list says what the role is for.
 4. If they will take live calls on their own phone, type their **Extension (optional)**: **Take call** rings it.
 5. For any role but Owner and Admin, choose what they can see: **Can read transcripts**, **Can export call logs**,
    **Departments** (see Department limits, below) and, if you hold "Change people's roles", **Extra access**:
    permissions for this person only, on top of their role (see Roles and permissions, above).
-6. Under **How they get in**, choose **Email an invite** or **Set a password**, then press **Send invite** (or
-   **Add**).
+6. Under **How they get in**, choose **Email an invite**, then press **Send invite**. Or choose **Set a password**,
+   type their **Password**, and press **Add**: they can sign in at once, with the password you share with them
+   securely.
 
 **How they get in** shows only when Keevah can send email and knows its own address (`PUBLIC_BASE_URL`). Otherwise
-you set a password for them, press **Add**, and share the password with them securely: they can sign in at once.
+you set a password for them and press **Add**.
+
+**Set a password is for someone new to Keevah.** For an email that already has a Keevah account, Keevah refuses it:
+"This person already has a Keevah account. Send an invite instead." They join from an invite with the account they
+have. Only a super admin can add an existing account directly.
 
 **The invite email.** A new person gets "You're invited to Keevah" with a link to choose a password; someone who
 already has a Keevah account gets "You've been added to … on Keevah" and joins with the account they have. The link
 works once, for 72 hours. What they do with it is in the day-to-day manual, under "Joining from an invite email".
 
-- The person shows as **Invited** until they join, and **Invite failed** when the email couldn't be sent.
-- **Resend invite**, in their row's menu, sends the email again ("Invite sent again to …").
+- The person shows as **Invited** until they join. **Invite failed** shows when the email couldn't be sent, and after
+  their address changed or they were switched off and on again: their old link no longer works, so send it again.
+- **Resend invite**, in their row's menu, sends a new link ("Invite sent again to …"); the old one stops working. It
+  can be sent at most once a minute ("Wait a minute before sending another invite.").
 - **Remove**, in the same menu, cancels an invite: "Their invite stops working."
 - **Edit** on their row changes their role, extension and access later. For several people at once, see Uploading
   lists.
@@ -382,26 +446,32 @@ works once, for 72 hours. What they do with it is in the day-to-day manual, unde
 
 Anyone whose role isn't Owner or Admin can be limited to some departments. It is set on their entry: Settings →
 **Members** → **Edit** (or **Invite someone**) → **Departments**. Untick **All departments** and tick the departments
-they see; at least one must be ticked ("Choose at least one department, or All departments"). Changing it needs
-"Change people's roles" (`members.change_role`): Owners and Admins.
+they see; at least one must be ticked ("Choose at least one department, or All departments"). Setting it while
+inviting needs "Invite people" (`members.invite`); changing it later needs "Change people's roles"
+(`members.change_role`). Owners and Admins have both.
 
 **What it hides.** They see only the calls offered to or about their departments: a call that tried one of them, a
-call about one of them, or a call put through to one of their extensions. Calls that went to no department show only
-to people who see every department. This applies wherever calls show: Call logs (which says "You see calls for Sales
+call about one of them, or a call put through to one of those departments' extensions. Calls that went to no
+department show only to people who see every department. This applies wherever calls show: Call logs (which says "You see calls for Sales
 only. Calls with no department aren't shown."), Messages to return, the dashboard's figures and live calls, reports
 and the report emails sent to them, and Appointments (only bookings made on calls they can see). The dashboard's
 server status panel isn't shown to them.
 
 **What it takes away.** Whatever their role says, they can't open Departments or Opening hours, or handle caller data
 requests (one caller's calls span every department). They can't open the Staff directory either, unless it was given
-to them as their own extra access.
+to them as their own extra access. They can't add or change webhooks or create API tokens ("Only someone who sees
+every department's calls can set this up: it sends or reads all of them."). A report template they share can go only
+to their own departments, not to roles or other departments.
 
 **What it never narrows.** Extra access given to the person works in full: someone given **Manage staff directory**
-edits the whole organisation's staff list. The role's other permissions, such as blocking numbers or editing
-knowledge, aren't limited by department.
+edits the whole organisation's staff list. Other permissions, such as blocking numbers, editing knowledge or contacts,
+aren't limited by department.
 
-A department that is later renamed or removed stays ticked for them, shown as "No longer a department: …", until
-someone unticks it. Calls recorded under the old name still count as that department's.
+**A department renamed or removed.** It stays ticked for them, shown as "No longer a department: …", until someone
+unticks it. Someone still ticked for the old name keeps seeing the calls recorded under it, but not the department's
+new calls: untick the old name and tick the new one. Someone ticked for the new name doesn't see calls recorded under
+the old name. While an old name is still ticked, any other change to their departments is refused ("There's no
+department called …"), so untick it first.
 
 ### Staff
 
@@ -581,8 +651,11 @@ Settings → **Data retention** (under Alerts and records). Changing it needs "E
   an admin added or staff dialled stay.
 - Each deletion is recorded in the audit log, and the audit log itself is kept whatever the period.
 - A report download that covered the deleted days is prepared again, or expires.
-- To erase one caller's calls and data now, whatever the period, use Caller data requests, below. Super admins also
-  have a **Danger zone** at the foot of this page, with **Clear history** and **Remove organisation**.
+- Retention deletes calls, and contacts saved from calls, only. Appointments (with the caller's name, number, email
+  and notes), Couldn't answer questions and the dashboard's call counts stay, and earlier backups keep a copy until
+  they're replaced. To remove one caller's data everywhere, use Caller data requests, below.
+- Super admins also have a **Danger zone** at the foot of this page, with **Clear history** and **Remove
+  organisation**.
 
 ### Caller data requests (issue #37)
 
@@ -784,7 +857,7 @@ For appointment booking. Owners and Admins: `appointments.manage`.
   leaves the types that used it without a calendar. Up to 50 calendars per organisation.
 - **Appointment types** (up to 20): name, length (5–480 minutes), buffer before and after (0–240 minutes; the buffers
   must be clear in the calendar but may run outside the bookable hours), and which calendar it books into.
-- **Bookable hours**: up to three periods a day, in the organisation's time zone (Voice and greeting → Time zone). An
+- **Bookable hours**: up to three periods a day, in the organisation's time zone (Settings → Opening hours → Time zone). An
   appointment must fit inside a period. Daylight saving changes are handled: a start the clocks skip is never offered.
 - **Booking rules**: how far ahead (1–365 days), the minimum notice, and start times every 15, 30 or 60 minutes.
 - **Let Keevah book appointments on calls**: booking is offered to callers only when this is on, a calendar is
@@ -953,7 +1026,7 @@ Backend:
 - `backend/config.py`: production refuses the `.env.example` secrets; `DB_ENCRYPT_KEY` must be a Fernet key.
 - New columns are added to existing databases at start-up (`backend/database.py`).
 
-Telephony: `telephony/hours.py` decides whether the office is open, in the organisation's time zone, and when it reopens. `telephony/server.py` tells the AI the local time and leaves out transfers while closed.
+Telephony: `telephony/hours.py` decides whether the office is open, in the organisation's time zone, and when it reopens. `telephony/server.py` tells the AI the local time and leaves out transfers to departments and staff while closed.
 
 Email (finished from the other session's work):
 - `backend/services/email_settings.py` and `/api/system/email-settings`: the platform email server.

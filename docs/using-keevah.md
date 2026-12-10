@@ -408,17 +408,45 @@ it). It holds your details, your password and how you sign in.
 
 ### Joining from an invite email
 
-When someone invites you to their organisation, Keevah emails you a link. If you're new to Keevah the email is "You're invited to
-Keevah"; if you already use Keevah, it says "You've been added to … on Keevah". The link works once, for 72 hours.
+When someone invites you to their organisation, Keevah emails you a link. If you're new to Keevah the email is
+"You're invited to Keevah"; if you already use Keevah, it says "You've been added to … on Keevah". The link works
+once, for 72 hours.
 
 1. Open the link in the email.
 2. New to Keevah: type a **New password**, and again under **Confirm new password**, then press **Set password and
    join**. Already using Keevah: press **Join …** (your organisation's name).
-3. Sign in with your work email and password.
+3. Sign in with the email address the invite was sent to, and your password.
 
 If you were signed in already, the page says the organisation "is now in your list of organisations", and **Switch to
-…** opens it. If the link has expired or was used, the page says "This link has expired or was already used.": ask
-whoever invited you to send a new invite.
+…** opens it. If you were signed in as someone else, it says "This invite is for …": the invited account has joined,
+and nothing changes for the account you're signed in with.
+
+If the page says "This link has expired or was already used.", ask whoever invited you to send a new invite. It also
+says so when the invite was cancelled, or sent again (only the newest link works).
+
+### Signing in
+
+1. Open Keevah's address in your browser. The **Sign in** page opens.
+2. Type your **Work email** and **Password**, and press **Sign in**.
+3. If two-step sign-in is on for you, Keevah asks for the **6-digit code** from your authenticator app: type it and
+   press **Sign in**. Without your phone, press **Use a recovery code instead**.
+
+Keevah then opens the Overview, your organisation's dashboard. If your session had ended while you were working, the
+page says "Sign in to continue where you left off.", and you go back to the page you were on. If you belong to more
+than one organisation, choose the one you want in the top bar.
+
+If your role must use two-step sign-in and you haven't set it up, Keevah asks you to now (**Set up two-step
+sign-in**): scan the code with an authenticator app, type the code, press **Turn on two-step sign-in**, save your
+recovery codes and press **Continue**.
+
+When signing in doesn't work:
+
+- "That email and password don't match an active account." Check both and try again. Forgotten the password: see
+  "If you forget your password" below. If they're right, your account, or your place in the organisation, may be
+  switched off: ask an Owner or Admin.
+- "Too many failed sign-in attempts. Try again in 10 minutes." (or however long): after too many wrong passwords the
+  account is locked for a while. Wait, then try again.
+- "Your sign-in form expired. Reload the page and try again." Reload the page and sign in again.
 
 ### Your details
 
