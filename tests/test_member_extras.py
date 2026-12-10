@@ -19,7 +19,7 @@ from tests.conftest import authenticate, make_member
 
 H = {"X-CSRF-Token": "test-csrf-token"}
 ALL_FOUR = ["appointments.view", "branding.manage", "contacts.delete", "contacts.edit", "contacts.view",
-            "settings.staff"]  # all the grantable ones
+            "settings.sharing", "settings.staff"]  # all the grantable ones
 
 
 def membership(db, user, tenant) -> Membership:

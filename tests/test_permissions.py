@@ -175,7 +175,7 @@ def test_contacts_and_appointments_view_are_explained():
 
 def test_person_grantable_is_the_extras_and_no_limited_built_in_has_them():
     assert PERSON_GRANTABLE == (Cap.CONTACTS_VIEW, Cap.CONTACTS_EDIT, Cap.CONTACTS_DELETE, Cap.APPOINTMENTS_VIEW,
-                                Cap.BRANDING_MANAGE, Cap.SETTINGS_STAFF)
+                                Cap.BRANDING_MANAGE, Cap.SETTINGS_STAFF, Cap.SETTINGS_SHARING)
     assert ROLE_CAPS["manager"] & set(PERSON_GRANTABLE) == {Cap.SETTINGS_STAFF}  # Managers already edit staff
     for key in ("receptionist", "staff"):
         assert not ROLE_CAPS[key] & set(PERSON_GRANTABLE)

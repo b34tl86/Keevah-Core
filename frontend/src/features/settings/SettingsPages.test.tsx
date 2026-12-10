@@ -200,6 +200,15 @@ describe("on phones", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Staff directory" })).toBeInTheDocument();
   });
 
+  it("opens the Staff page for someone who may only choose who calls can be emailed to", async () => {
+    mockApi();
+    const me = withCaps(makeMe("viewer"), { add: ["settings.sharing"] });
+    expect(settingsPages(me).map((p) => p.path)).toEqual(["/settings/staff"]);
+    renderRoutes(routes, { me, path: "/settings/staff" });
+
+    expect(await screen.findByRole("region", { name: "Who calls can be emailed to" })).toBeInTheDocument();
+  });
+
   it("keeps a super admin's organisation on the list and on the way back", async () => {
     mockApi();
     const { user } = renderRoutes(homeRoutes, { me: makeMe("super_admin"), path: "/settings?tenant_id=7" });

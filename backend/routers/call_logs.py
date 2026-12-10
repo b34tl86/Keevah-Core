@@ -41,6 +41,7 @@ RESEND_LIMIT = "10/minute"
 SHARE_LIMIT = "10/minute"
 NOT_A_MEMBER = "Someone you picked isn't a member of this organisation. Only its members can receive a call."
 NOT_ON_STAFF_LIST = "Someone you picked isn't in this organisation's staff list."
+STAFF_SHARING_OFF = "Emailing calls to the staff directory is turned off for this organisation."
 SHARE_MAX = 10  # people per email, members and staff-directory people together
 CALL_NOT_FOUND = "Call not found"
 CSV_COLUMNS = [
@@ -228,16 +229,27 @@ _STAFF_PROBLEMS = {
     "public": "{name}'s address is at a public email provider, so a call can't go there. Invite them as a member "
               "instead.",
     "domain": "{name}'s email address isn't at one of this organisation's domains, so the call can't go there.",
+    "off": STAFF_SHARING_OFF,
 }
+# Every reason, in the order the staff-recipients route counts them (hidden).
+STAFF_REASONS = ("no_email", "domain", "public", "member", "not_ascii", "off")
+STAFF_SHARE_MODES = ("off", "domains", "anyone")
 
 
 class _StaffGate:
-    """Who on the staff list a call may be emailed to. The staff path gives nobody reach they didn't already have:
-    the address must be one plain (ASCII) address at a domain that someone who can invite members (an Owner or Admin)
-    already signs in with, and never at a public email provider. So neither editing the staff list nor a member
-    changing their own sign-in email opens a domain. A member's own address is picked as a member instead."""
+    """Who on the staff list a call may be emailed to, by the organisation's staff_share_mode (settings.sharing):
 
-    def __init__(self, db: Session, members: list[tuple[Membership, User]]):
+    - "domains" (the default): the staff path gives nobody reach they didn't already have. The address must be at a
+      domain that someone who can invite members (an Owner or Admin) already signs in with, and never at a public
+      email provider. So neither editing the staff list nor a member changing their own sign-in email opens a domain.
+    - "anyone": any domain, public providers included. Whoever edits the staff list then chooses where a call can go,
+      which is why only settings.sharing switches it on.
+    - "off", or anything else stored there: nobody.
+
+    In every mode it is one plain (ASCII) address, and a member's own address is picked as a member instead."""
+
+    def __init__(self, db: Session, members: list[tuple[Membership, User]], mode: str | None = "domains"):
+        self.mode = mode if mode in STAFF_SHARE_MODES else "off"  # fail closed
         inviters = {_domain(u.email) for m, u in members if Cap.MEMBERS_INVITE in roles.member_caps(db, m)}
         self.domains = {d for d in inviters if not is_public_domain(d)}
         self.member_emails = {u.email.lower() for _, u in members}  # every member, whatever they can do
@@ -258,6 +270,8 @@ class _StaffGate:
 
     def reason(self, person: dict) -> str | None:
         """Why this person can't be sent a call (a key of _STAFF_PROBLEMS); None when they can."""
+        if self.mode == "off":
+            return "off"
         checked = self._checked(person)
         if checked is None:
             return "no_email"
@@ -265,6 +279,8 @@ class _StaffGate:
             return "not_ascii"
         if checked.lower() in self.member_emails:
             return "member"
+        if self.mode == "anyone":
+            return None
         if is_public_domain(_domain(checked)):
             return "public"
         if _domain(checked) not in self.domains:
@@ -329,27 +345,32 @@ def share_staff_recipients(
     call_id: int, db: Session = Depends(get_db),
     scope: OrgScope = Depends(org_scope(Cap.CALLS_RESEND_EMAIL, allow_platform=True)),
 ):
-    """The people on the call's own organisation's staff list a call can be emailed to (see _StaffGate), and how many
-    were left out for an address at a public email provider (they can be invited as members instead). They have no
-    Keevah account, so they get no transcript and no link."""
+    """The people on the call's own organisation's staff list a call can be emailed to (see _StaffGate), the
+    organisation's mode, and how many were left out, by why (hidden: each of STAFF_REASONS; with people, they add up
+    to the staff list). hidden_public is hidden["public"], kept for older dashboards. They have no Keevah account, so
+    they get no transcript and no link."""
     call = _call_in_scope(db, scope, call_id)
-    gate = _StaffGate(db, _members(db, call.tenant_id))
+    tenant = db.get(Tenant, call.tenant_id)
+    gate = _StaffGate(db, _members(db, call.tenant_id), tenant.staff_share_mode)
     people: list[dict] = []
-    hidden_public = 0
-    for key, person in _staff_by_key(db.get(Tenant, call.tenant_id)).items():
+    hidden = dict.fromkeys(STAFF_REASONS, 0)
+    for key, person in _staff_by_key(tenant).items():
         reason = gate.reason(person)
         if reason is None:
             people.append({"key": key, "name": person["name"], "email": gate.address(person)})
-        elif reason == "public":
-            hidden_public += 1
-    return {"people": sorted(people, key=lambda p: (p["name"].casefold(), p["key"])), "hidden_public": hidden_public}
+        else:
+            hidden[reason] += 1
+    return {"people": sorted(people, key=lambda p: (p["name"].casefold(), p["key"])),
+            "hidden_public": hidden["public"], "mode": gate.mode, "hidden": hidden}
 
 
 def _picked_staff(tenant: Tenant, picks: list[StaffPick], gate: _StaffGate) -> list[tuple[str, str]]:
     """(name, address) of each staff-list person picked, checked again now: the list or the members may have changed
     since the dialog opened. 422 for a key that isn't on this organisation's list, or a person who can't be sent the
     call; 409 when their address isn't the one the dialog showed, so a call never goes to an address the sender
-    didn't see. The address is always the staff list's, never the request's."""
+    didn't see. The address is always the staff list's, never the request's. Turned off, any pick is a 422."""
+    if picks and gate.mode == "off":
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, STAFF_SHARING_OFF)
     staff = _staff_by_key(tenant)
     picked = [(staff_key(pick.key), pick.email) for pick in picks]
     if any(key not in staff for key, _ in picked):
@@ -382,7 +403,7 @@ def share_call(
     picked = list(dict.fromkeys(body.user_ids))
     if any(uid not in members for uid in picked):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, NOT_A_MEMBER)
-    staff = _picked_staff(tenant, body.staff, _StaffGate(db, member_rows))
+    staff = _picked_staff(tenant, body.staff, _StaffGate(db, member_rows, tenant.staff_share_mode))
     if body.transcript:
         if not scope.can(Cap.CALLS_TRANSCRIPTS):
             raise HTTPException(status.HTTP_403_FORBIDDEN, "You can't read transcripts, so you can't send one")

@@ -26,6 +26,8 @@ import {
   type SharePart,
   type ShareRecipient,
   type ShareStaffRecipient,
+  type ShareStaffRecipients,
+  type StaffHiddenReason,
 } from "./api";
 import { MemberPicker } from "./MemberPicker";
 
@@ -37,8 +39,26 @@ const PARTS: { key: SharePart; label: string; hint: string }[] = [
 
 const sentLine = (sent: string[]) => (sent.length === 1 ? `Sent to ${sent[0]}` : `Sent to ${sent.length} people`);
 
-const PERSONAL_ADDRESSES =
-  "Staff with a personal address (Gmail, Outlook…) aren't listed. Invite them as a member to send them calls.";
+/** Why staff-directory people weren't listed, in the order the line names them. */
+const LEFT_OUT: ReadonlyArray<readonly [StaffHiddenReason, string]> = [
+  ["no_email", "no email address"],
+  ["domain", "an address at a domain no Owner or Admin signs in with"],
+  ["public", "a personal address (Gmail, Outlook…)"],
+  ["not_ascii", "an address with accented or non-Latin letters"],
+  ["member", "already a member, so listed under Members"],
+];
+
+/** One line on who from the staff directory isn't listed and why, by the organisation's setting; none when nobody was
+ * left out. */
+function leftOutLine(staff: ShareStaffRecipients | undefined): string | undefined {
+  if (!staff) return undefined;
+  if (staff.mode === "off") return "Emailing calls to the staff directory is turned off.";
+  const reasons = LEFT_OUT.filter(([key]) => staff.hidden[key] > 0);
+  const total = reasons.reduce((n, [key]) => n + staff.hidden[key], 0);
+  if (total === 0) return undefined;
+  if (total === 1) return `1 staff person isn't listed: ${reasons[0]![1]}.`;
+  return `${total} staff aren't listed: ${reasons.map(([key, words]) => `${words} (${staff.hidden[key]})`).join(", ")}.`;
+}
 
 /** Picker ids: one list holds both kinds of people. */
 const memberPick = (p: ShareRecipient) => `member:${p.user_id}`;
@@ -52,8 +72,9 @@ const notMembersHint = (names: string[]) =>
 
 /**
  * Emails this call to members of its organisation and people on its staff directory. The server takes members'
- * addresses from their accounts and staff addresses from its own staff list (only at the organisation's own domains),
- * and sends over an encrypted connection only. Mounted inside DialogContent, so it starts fresh.
+ * addresses from their accounts and staff addresses from its own staff list (which of them, the organisation's
+ * setting decides: nobody, its own domains, or everyone), and sends over an encrypted connection only. Mounted inside
+ * DialogContent, so it starts fresh.
  */
 export function ShareCallDialog({
   callId,
@@ -92,7 +113,8 @@ function ShareCallForm({ callId, onSent }: { callId: number; onSent: (line: stri
 
   const people = useMemo(() => recipients.data ?? [], [recipients.data]);
   const staff = useMemo(() => staffRecipients.data?.people ?? [], [staffRecipients.data]);
-  const hiddenPublic = staffRecipients.data?.hidden_public ?? 0;
+  const leftOut = leftOutLine(staffRecipients.data);
+  const staffOff = staffRecipients.data?.mode === "off";
   const groups = useMemo(
     () => [
       { label: "Members", people: people.map((p) => ({ id: memberPick(p), name: p.name, email: p.email })) },
@@ -153,8 +175,9 @@ function ShareCallForm({ callId, onSent }: { callId: number; onSent: (line: stri
       <DialogHeader>
         <DialogTitle>Email this call to a member</DialogTitle>
         <DialogDescription>
-          Only members of this organisation and people on its staff directory can receive it. Each person gets their own
-          email, at the address on their Keevah account or in the staff directory.
+          {staffOff
+            ? "Only members of this organisation can receive it. Each person gets their own email, at the address on their Keevah account."
+            : "Only members of this organisation and people on its staff directory can receive it. Each person gets their own email, at the address on their Keevah account or in the staff directory."}
         </DialogDescription>
       </DialogHeader>
 
@@ -175,7 +198,7 @@ function ShareCallForm({ callId, onSent }: { callId: number; onSent: (line: stri
             picked={picked}
             onChange={setPicked}
             labelId={`${id}-send-to`}
-            note={hiddenPublic > 0 ? PERSONAL_ADDRESSES : undefined}
+            note={leftOut}
           />
         )}
         {!loading && staffRecipients.isError && (

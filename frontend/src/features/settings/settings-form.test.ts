@@ -92,7 +92,7 @@ describe("visibleSections", () => {
 
   it("gives Staff nothing and an Owner every card", () => {
     expect(visibleSections(makeMe("staff"))).toEqual([]);
-    expect(visibleSections(makeMe("owner"))).toHaveLength(17);
+    expect(visibleSections(makeMe("owner"))).toHaveLength(18);
   });
 });
 
@@ -169,6 +169,7 @@ describe("buildPayload", () => {
       staff_extension_length: null,
       staff_strip_prefixes: [],
       staff_match_caller_name: false,
+      staff_share_mode: "domains", // as it is: unchanged, it needs no permission
       waiting_audio: { default: { source: "tone", track: null, file_id: null, messages: [], message_every: 45 }, departments: {} },
     });
   });

@@ -122,6 +122,8 @@ def staff_directory_problem(staff: list[dict], departments: dict[str, str]) -> s
 
 
 EmailTrigger =Literal["all", "action_required"]
+# Who on the staff directory a call can be emailed to (models/tenant.py staff_share_mode).
+StaffShareMode = Literal["off", "domains", "anyone"]
 # What Keeva does when she notices a frustrated caller (issue #42): offer a person, or put them through at once.
 FrustrationAction = Literal["offer", "transfer"]
 RECEPTIONIST_NAME_MAX = 40
@@ -310,6 +312,7 @@ class TenantUpdate(BaseModel):
     staff_extension_length: StaffExtensionLength | None = None  # null: the caller ID must be the extension itself
     staff_strip_prefixes: StaffPrefixes | None = None
     staff_match_caller_name: bool | None = None
+    staff_share_mode: StaffShareMode | None = None  # settings.sharing; audited on its own
     dial_out_enabled: bool | None = None
     allow_live_transfer: bool | None = None
     return_calls_enabled: bool | None = None
@@ -402,6 +405,7 @@ class TenantOut(BaseModel):
     staff_extension_length: int | None = None
     staff_strip_prefixes: list[str] = Field(default_factory=list)
     staff_match_caller_name: bool = False
+    staff_share_mode: str = "domains"  # who on the staff list a call can be emailed to
     dial_out_enabled: bool = False
     # Staff may send a call in progress to the fallback extension from the dashboard (issue #16).
     allow_live_transfer: bool = False

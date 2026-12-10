@@ -7,7 +7,7 @@ import { withCaps } from "@/test/caps";
 import { makeCallLog, makeCallLogDetail, makeMe, makeTenant, renderRoutes } from "@/test/render";
 import type { Me } from "@/types/api";
 import { makeAppointment } from "@/features/appointments/test-utils";
-import type { ShareRecipient, ShareStaffRecipient } from "./api";
+import type { ShareRecipient, ShareStaffRecipient, ShareStaffRecipients, StaffHiddenReason, StaffShareMode } from "./api";
 import { CallDetailRoute } from "./CallDetailSheet";
 import { TRANSCRIPT_HIDDEN } from "./copy";
 import { CallLogsPage } from "./CallLogsPage";
@@ -510,13 +510,19 @@ describe("CallDetailRoute", () => {
     { key: "bob lee", name: "Bob Lee", email: "bob@acme.example.com" },
     { key: "cy ray", name: "Cy Ray", email: "cy@acme.example.com" },
   ];
+  type StaffOptions = { hidden?: Partial<Record<StaffHiddenReason, number>>; mode?: StaffShareMode };
+  /** The staff-recipients answer: these people, who was left out and why, and the organisation's mode. */
+  const staffBody = (people: ShareStaffRecipient[], { hidden = {}, mode = "domains" }: StaffOptions = {}): ShareStaffRecipients => {
+    const counts = { no_email: 0, domain: 0, public: 0, member: 0, not_ascii: 0, off: 0, ...hidden };
+    return { people, hidden_public: counts.public, mode, hidden: counts };
+  };
   /** Who a call can be emailed to: the organisation's members and, by default, nobody from its staff directory. */
-  const shareRecipientHandlers = (members: ShareRecipient[] = MEMBERS, staff: ShareStaffRecipient[] = [], hidden_public = 0) => [
+  const shareRecipientHandlers = (members: ShareRecipient[] = MEMBERS, staff: ShareStaffRecipient[] = [], options?: StaffOptions) => [
     http.get("/api/call-logs/:id/recipients", () => HttpResponse.json(members)),
-    http.get("/api/call-logs/:id/staff-recipients", () => HttpResponse.json({ people: staff, hidden_public })),
+    http.get("/api/call-logs/:id/staff-recipients", () => HttpResponse.json(staffBody(staff, options))),
   ];
-  const mockShareRecipients = (members?: ShareRecipient[], staff?: ShareStaffRecipient[], hidden_public?: number) =>
-    server.use(...shareRecipientHandlers(members, staff, hidden_public));
+  const mockShareRecipients = (members?: ShareRecipient[], staff?: ShareStaffRecipient[], options?: StaffOptions) =>
+    server.use(...shareRecipientHandlers(members, staff, options));
   const openShareDialog = async (user: ReturnType<typeof userEvent.setup>) => {
     const sheet = await screen.findByRole("dialog", { name: "Alice Wong" });
     await user.click(within(sheet).getByRole("button", { name: "Email to a member" }));
@@ -714,7 +720,7 @@ describe("CallDetailRoute", () => {
     server.use(
       http.get("/api/call-logs/:id/recipients", () => HttpResponse.json(MEMBERS)),
       http.get("/api/call-logs/:id/staff-recipients", () =>
-        fail ? HttpResponse.json({ detail: "Server error" }, { status: 500 }) : HttpResponse.json({ people: STAFF, hidden_public: 0 }),
+        fail ? HttpResponse.json({ detail: "Server error" }, { status: 500 }) : HttpResponse.json(staffBody(STAFF)),
       ),
     );
     const { user } = renderCallLogs("/call-logs/101");
@@ -753,27 +759,65 @@ describe("CallDetailRoute", () => {
     expect(bodies).toEqual([]);
   });
 
-  const PERSONAL = "Staff with a personal address (Gmail, Outlook…) aren't listed. Invite them as a member to send them calls.";
-
-  it("says when staff with a personal address were left out", async () => {
+  /** The dialog's list, opened: the line under it says who on the staff directory was left out, and why. */
+  const openPicker = async (options: StaffOptions, staff: ShareStaffRecipient[] = STAFF) => {
     mockCallLogList();
     mockCallLogDetail();
-    mockShareRecipients(MEMBERS, STAFF, 2);
+    mockShareRecipients(MEMBERS, staff, options);
     const { user } = renderCallLogs("/call-logs/101");
     const dialog = await openShareDialog(user);
     await user.click(await within(dialog).findByRole("combobox", { name: /Send to/ }));
-    expect(await screen.findByText(PERSONAL)).toBeInTheDocument();
+    await screen.findByRole("list", { name: "Members" });
+    return dialog;
+  };
+  const LEFT_OUT = /aren't listed|isn't listed|turned off/;
+
+  it("says in one line how many staff were left out and why", async () => {
+    await openPicker({ hidden: { no_email: 1, domain: 2 } });
+    expect(screen.getByText(LEFT_OUT)).toHaveTextContent(
+      "3 staff aren't listed: no email address (1), an address at a domain no Owner or Admin signs in with (2).",
+    );
   });
 
-  it("doesn't mention personal addresses when none were left out", async () => {
-    mockCallLogList();
-    mockCallLogDetail();
-    mockShareRecipients(MEMBERS, STAFF, 0);
-    const { user } = renderCallLogs("/call-logs/101");
-    const dialog = await openShareDialog(user);
-    await user.click(await within(dialog).findByRole("combobox", { name: /Send to/ }));
-    await screen.findByRole("list", { name: "Staff directory" });
-    expect(screen.queryByText(PERSONAL)).not.toBeInTheDocument();
+  it.each([
+    ["no_email", "no email address"],
+    ["domain", "an address at a domain no Owner or Admin signs in with"],
+    ["public", "a personal address (Gmail, Outlook…)"],
+    ["not_ascii", "an address with accented or non-Latin letters"],
+    ["member", "already a member, so listed under Members"],
+  ] as const)("names why one person was left out: %s", async (reason, words) => {
+    await openPicker({ hidden: { [reason]: 1 } });
+    expect(screen.getByText(LEFT_OUT)).toHaveTextContent(`1 staff person isn't listed: ${words}.`);
+  });
+
+  it("lists every reason with its count, in a fixed order", async () => {
+    await openPicker({ hidden: { member: 1, public: 4, not_ascii: 2, domain: 1, no_email: 3 } });
+    expect(screen.getByText(LEFT_OUT)).toHaveTextContent(
+      "11 staff aren't listed: no email address (3), an address at a domain no Owner or Admin signs in with (1), " +
+        "a personal address (Gmail, Outlook…) (4), an address with accented or non-Latin letters (2), " +
+        "already a member, so listed under Members (1).",
+    );
+  });
+
+  it("says nothing about the staff directory when nobody was left out", async () => {
+    await openPicker({});
+    expect(screen.getByRole("list", { name: "Staff directory" })).toBeInTheDocument();
+    expect(screen.queryByText(LEFT_OUT)).not.toBeInTheDocument();
+  });
+
+  it("when emailing staff is turned off, says so and only offers members", async () => {
+    const dialog = await openPicker({ mode: "off", hidden: { off: 3 } }, []);
+    expect(screen.getByText(LEFT_OUT)).toHaveTextContent(/^Emailing calls to the staff directory is turned off.$/);
+    expect(screen.queryByRole("list", { name: "Staff directory" })).not.toBeInTheDocument();
+    expect(within(dialog).getByText(/^Only members of this organisation can receive it./)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/staff directory can receive it/)).not.toBeInTheDocument();
+  });
+
+  it.each(["domains", "anyone"] as const)("names the staff directory in the intro when it is %s", async (mode) => {
+    const dialog = await openPicker({ mode });
+    expect(
+      within(dialog).getByText(/^Only members of this organisation and people on its staff directory can receive it./),
+    ).toBeInTheDocument();
   });
 
   /** The share route as the server answers it: 409 when a staff pick's address isn't the staff list's now. */
@@ -799,7 +843,7 @@ describe("CallDetailRoute", () => {
     const bodies: unknown[] = [];
     server.use(
       http.get("/api/call-logs/:id/recipients", () => HttpResponse.json(MEMBERS)),
-      http.get("/api/call-logs/:id/staff-recipients", () => HttpResponse.json({ people: staff, hidden_public: 0 })),
+      http.get("/api/call-logs/:id/staff-recipients", () => HttpResponse.json(staffBody(staff))),
       shareChecking(() => staff, bodies),
     );
     const { user } = renderCallLogs("/call-logs/101");
@@ -842,7 +886,7 @@ describe("CallDetailRoute", () => {
     const bodies: unknown[] = [];
     server.use(
       http.get("/api/call-logs/:id/recipients", () => HttpResponse.json(MEMBERS)),
-      http.get("/api/call-logs/:id/staff-recipients", () => HttpResponse.json({ people: staff, hidden_public: 0 })),
+      http.get("/api/call-logs/:id/staff-recipients", () => HttpResponse.json(staffBody(staff))),
       shareChecking(() => staff, bodies),
     );
     const { user } = renderCallLogs("/call-logs/101");

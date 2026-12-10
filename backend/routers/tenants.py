@@ -199,19 +199,22 @@ def tenant_out(db: Session, tenant: Tenant, owned: set[int] | None = None, pins:
 
 
 def tenant_view(db: Session, scope: OrgScope) -> TenantOut:
-    """The organisation for this caller. Someone with settings.view sees all of it. Someone with only settings.staff
-    sees the staff list and the department names it needs, and nothing else: an allowlist, so a field added to
+    """The organisation for this caller. Someone with settings.view sees all of it. Without it, they see who on the
+    staff list a call can be emailed to (the Staff page shows it to everyone who can open the page), and someone with
+    settings.staff the staff list and the department names it needs; nothing else: an allowlist, so a field added to
     TenantOut later stays hidden from them until it is added here. Every other field is blank or its default (the
     dashboard only sends back the fields a person may change, so blanks are never written)."""
     tenant = scope.tenant
     pins = scope.can(Cap.DIAL_OUT_MANAGE) or scope.can(Cap.SETTINGS_DEPARTMENTS)
     if scope.can(Cap.SETTINGS_VIEW):
         return tenant_out(db, tenant, pins=pins)
+    staff = scope.can(Cap.SETTINGS_STAFF)  # else settings.sharing alone: the setting, not the list
     return TenantOut(
         id=tenant.id, name=tenant.name, is_active=tenant.is_active, created_at=tenant.created_at,
         subdomain="", pbx_host="", pbx_port=0, ami_username="", ai_persona_prompt="", ai_fallback_extension="",
-        department_extensions=dict(tenant.department_extensions or {}),
-        staff_directory=[StaffEntry(**person) for person in tenant.staff_directory or []])
+        department_extensions=dict(tenant.department_extensions or {}) if staff else {},
+        staff_directory=[StaffEntry(**person) for person in tenant.staff_directory or []] if staff else [],
+        staff_share_mode=tenant.staff_share_mode)
 
 
 @router.get("", response_model=list[TenantOut])
@@ -254,10 +257,15 @@ def create_tenant(
     return tenant_out(db, tenant)
 
 
+# Who reads and saves the organisation: settings.view, or a page of it without the rest (tenant_view). Each changed
+# field still needs its own capability (TENANT_FIELD_CAPS).
+TENANT_READERS = (Cap.SETTINGS_VIEW, Cap.SETTINGS_STAFF, Cap.SETTINGS_SHARING)
+
+
 @router.get("/{tenant_id}", response_model=TenantOut)
 def get_tenant(
     db: Session = Depends(get_db),
-    scope: OrgScope = Depends(org_scope(any_of=(Cap.SETTINGS_VIEW, Cap.SETTINGS_STAFF))),
+    scope: OrgScope = Depends(org_scope(any_of=TENANT_READERS)),
 ):
     return tenant_view(db, scope)
 
@@ -299,7 +307,7 @@ def _wiring_clash(db: Session, tenant_id: int, changes: dict) -> str | None:
 @router.put("/{tenant_id}", response_model=TenantOut)
 def update_tenant(
     body: TenantUpdate, request: Request, background: BackgroundTasks,
-    db: Session = Depends(get_db), scope: OrgScope = Depends(org_scope(any_of=(Cap.SETTINGS_VIEW, Cap.SETTINGS_STAFF))),
+    db: Session = Depends(get_db), scope: OrgScope = Depends(org_scope(any_of=TENANT_READERS)),
 ):
     """Saves what changed. Each changed field needs its capability (a Manager may save the whole form with only
     departments or hours changed); values sent as they already are change nothing and need none."""
@@ -312,8 +320,9 @@ def update_tenant(
     _check_fields(scope, tenant, changes)
     changed_now = changed_fields(tenant, changes)
     changes = {f: v for f, v in changes.items() if f in changed_now}  # the rest is already saved as sent
-    # A staff list on its own touches no call, notice or phone wiring: no recordings, no Asterisk rewrite.
-    side_effects = bool(set(changes) - {"staff_directory"})
+    # A staff list on its own touches no call, notice or phone wiring: no recordings, no Asterisk rewrite. Nor does
+    # who on it a call can be emailed to.
+    side_effects = bool(set(changes) - {"staff_directory", "staff_share_mode"})
     if clash := _wiring_clash(db, tenant.id, changes):
         raise HTTPException(status.HTTP_409_CONFLICT, clash)
     if changes.get("department_options") is not None:
@@ -411,6 +420,8 @@ def update_tenant(
     notice_before = changed.pop("ai_notice_template", None)  # and this
     waiting_changed = "waiting_audio" in changed
     waiting_before = changed.pop("waiting_audio", None)  # and this, as what was chosen
+    share_mode_changed = "staff_share_mode" in changed
+    share_mode_before = changed.pop("staff_share_mode", None)  # and who calls can be emailed to
     wiring = {f: [changed.pop(f), getattr(tenant, f)] for f in (*WIRING_FIELDS, "sip_extension") if f in changed}
     details: dict = {}
     if plain := {f: [old, getattr(tenant, f)] for f, old in changed.items() if f not in LONG_TEXT_FIELDS}:
@@ -437,6 +448,9 @@ def update_tenant(
         _audit(db, "tenant.waiting_audio_changed", scope, tenant, request,
                details={"before": waiting_audio.summary(waiting_before),
                         "after": waiting_audio.summary(tenant.waiting_audio)})
+    if share_mode_changed:
+        _audit(db, "tenant.staff_share_mode_changed", scope, tenant, request,
+               details={"field": "staff_share_mode", "from": share_mode_before, "to": tenant.staff_share_mode})
     if details:
         _audit(db, "tenant.updated", scope, tenant, request, details=details)
     try:

@@ -1,7 +1,7 @@
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 import { withActiveOrg } from "@/auth/active-org";
 import { api, toQueryString } from "@/lib/api";
-import type { CallLogDetail, CallLogFilters, CallLogPage } from "@/types/api";
+import type { CallLogDetail, CallLogFilters, CallLogPage, StaffShareMode } from "@/types/api";
 
 export const CALL_LOGS_PAGE_SIZE = 25;
 
@@ -62,10 +62,18 @@ export interface ShareStaffRecipient {
   email: string;
 }
 
+export type { StaffShareMode };
+/** Why someone on the staff directory isn't offered (backend routers/call_logs.py STAFF_REASONS). */
+export type StaffHiddenReason = "no_email" | "domain" | "public" | "member" | "not_ascii" | "off";
+
 export interface ShareStaffRecipients {
   people: ShareStaffRecipient[];
-  /** Left out for an address at a public email provider (Gmail, Outlook…): they can be invited as members instead. */
+  /** hidden.public, kept for older dashboards. */
   hidden_public: number;
+  /** The organisation's setting (Settings → Staff directory → Who calls can be emailed to). */
+  mode: StaffShareMode;
+  /** How many on the staff directory were left out, by why; with people, they add up to the list. */
+  hidden: Record<StaffHiddenReason, number>;
 }
 
 /** The staff-directory people of the call's organisation it can be emailed to (admins). */

@@ -221,6 +221,8 @@ def run_migrations(eng: Engine) -> None:
         _ensure_column(conn, "tenants", "sidebar_color", "VARCHAR(7)")
         _ensure_column(conn, "tenants", "font", "VARCHAR(24) NOT NULL DEFAULT 'fira_sans'")
         _ensure_column(conn, "tenants", "signin_welcome", "VARCHAR(120)")
+        # Who on the staff directory a call can be emailed to: "domains", v1.23.0's rule, until an admin changes it.
+        _ensure_column(conn, "tenants", "staff_share_mode", "VARCHAR(10) NOT NULL DEFAULT 'domains'")
         contact_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(contacts)")).fetchall()}
         if contact_cols and "source" not in contact_cols:
             _ensure_column(conn, "contacts", "source", "VARCHAR(10) NOT NULL DEFAULT 'admin'")

@@ -49,6 +49,7 @@ export const SECTIONS = [
   // What each department's callers hear while they wait: the waiting audio's capability, not the departments'.
   { id: "department-waiting", label: "Waiting audio by department", page: "departments", cap: "settings.reception" },
   { id: "staff", label: "Staff directory", page: "staff", cap: "settings.staff" },
+  { id: "staff-sharing", label: "Who calls can be emailed to", page: "staff", cap: "settings.sharing" },
   { id: "staff-recognition", label: "Staff recognition", page: "staff", cap: "settings.departments" },
   { id: "dial-out", label: "Dialling out", page: "dial-out", cap: "dial_out.manage" },
   { id: "notifications", label: "Email summaries", page: "email", cap: "settings.reception" },
@@ -58,8 +59,9 @@ export const SECTIONS = [
   { id: "pbx", label: "PBX connection", page: "phone-system", cap: "settings.reception" },
 ] as const satisfies readonly { id: string; label: string; page: string; cap: Capability }[];
 
-/** The staff list has its own permission, which opens it without settings.view (the API reads the organisation for it too). */
-const STAFF_CAP: Capability = "settings.staff";
+/** The Staff page's own permissions, each of which opens its card without settings.view (the API reads the organisation
+ * for them too, without the rest of it): the staff list, and who on it a call can be emailed to. */
+const WITHOUT_VIEW = new Set<Capability>(["settings.staff", "settings.sharing"]);
 
 /** An Owner or Admin of the organisation (the server's full_access); operators are checked before this. */
 const fullAccess = (me: Me) => me.active?.role === "owner" || me.active?.role === "admin";
@@ -69,7 +71,7 @@ export function canUseSection(me: Me, id: SectionId): boolean {
   if (me.is_super_admin) return true;
   const cap = SECTIONS.find((s) => s.id === id)?.cap;
   if (id === "report-attachments" && !fullAccess(me)) return false; // as the server: Owner or Admin only
-  return !!cap && (can(me, "settings.view") || cap === STAFF_CAP) && can(me, cap);
+  return !!cap && (can(me, "settings.view") || WITHOUT_VIEW.has(cap)) && can(me, cap);
 }
 
 /** The cards this person can use, in page order. */
@@ -120,6 +122,7 @@ export const FIELD_SECTIONS: Record<string, SectionId> = {
   report_attachment_domains: "report-attachments",
   departments: "departments",
   staff: "staff",
+  staff_share_mode: "staff-sharing",
   staff_extension_length: "staff-recognition",
   staff_strip_prefixes: "staff-recognition",
   staff_match_caller_name: "staff-recognition",
@@ -702,6 +705,7 @@ export function makeSchema(isSuper: boolean) {
       .refine(prefixesValid, PREFIXES_MESSAGE)
       .refine((v) => parsePrefixes(v).length <= MAX_PREFIXES, `Up to ${MAX_PREFIXES} prefixes.`),
     staff_match_caller_name: z.boolean(),
+    staff_share_mode: z.enum(["off", "domains", "anyone"]),
     waiting_source: z.enum(["tone", "music", "custom", "silence"]),
     waiting_track: z.string(),
     waiting_file: z.string(),
@@ -777,6 +781,7 @@ export function valuesFrom(tenant: Tenant): SettingsValues {
     staff_extension_length: tenant.staff_extension_length ? String(tenant.staff_extension_length) : "",
     staff_strip_prefixes: (tenant.staff_strip_prefixes ?? []).join(", "),
     staff_match_caller_name: tenant.staff_match_caller_name ?? false,
+    staff_share_mode: tenant.staff_share_mode ?? "domains",
     ...waitingValues(tenant.waiting_audio),
   };
 }
@@ -880,6 +885,7 @@ export function buildPayload(values: SettingsValues, me: Me, saved: Tenant): Ten
     staff_extension_length: values.staff_extension_length.trim() ? Number(values.staff_extension_length.trim()) : null,
     staff_strip_prefixes: parsePrefixes(values.staff_strip_prefixes),
     staff_match_caller_name: values.staff_match_caller_name,
+    staff_share_mode: values.staff_share_mode,
     waiting_audio: waitingSetting(values),
   };
   const body = Object.fromEntries(
@@ -946,6 +952,7 @@ const FIELD_CAPS: Record<string, Capability> = {
   staff_extension_length: "settings.departments",
   staff_strip_prefixes: "settings.departments",
   staff_match_caller_name: "settings.departments",
+  staff_share_mode: "settings.sharing",
   dial_out_enabled: "dial_out.manage",
   outside_line_prefix: "dial_out.manage",
   return_calls_enabled: "settings.reception",
@@ -958,7 +965,7 @@ export function canEditField(me: Me, field: string): boolean {
   if (me.is_super_admin) return true;
   const cap = FIELD_CAPS[field];
   if (field === "report_attachment_domains" && !fullAccess(me)) return false;
-  return cap !== undefined && (can(me, "settings.view") || cap === STAFF_CAP) && can(me, cap);
+  return cap !== undefined && (can(me, "settings.view") || WITHOUT_VIEW.has(cap)) && can(me, cap);
 }
 
 // Fields a 422 can point at directly, in page order (used to focus the first one).
@@ -994,6 +1001,7 @@ const DIRECT_FIELDS = [
   "staff_extension_length",
   "staff_strip_prefixes",
   "staff_match_caller_name",
+  "staff_share_mode",
   "time_zone",
   "retention_days",
   "ai_fallback_extension",
@@ -1047,6 +1055,7 @@ const FIELD_LABELS: Record<string, string> = {
   staff_extension_length: "Extension length",
   staff_strip_prefixes: "Prefixes to take off",
   staff_match_caller_name: "Recognise staff by the caller ID name",
+  staff_share_mode: "Who calls can be emailed to",
   waiting_audio: "Waiting audio",
 };
 const DEPT_PREFIX = "department_extensions.";

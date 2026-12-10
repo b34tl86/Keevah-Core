@@ -28,6 +28,7 @@ class Cap(StrEnum):
     SETTINGS_RECEPTION = "settings.reception"
     SETTINGS_DEPARTMENTS = "settings.departments"
     SETTINGS_STAFF = "settings.staff"  # the staff list, without PINs
+    SETTINGS_SHARING = "settings.sharing"  # who on the staff list a call can be emailed to (tenants.staff_share_mode)
     SETTINGS_HOURS = "settings.hours"
     SETTINGS_AI_NOTICE = "settings.ai_notice"
     KNOWLEDGE_VIEW = "knowledge.view"
@@ -105,6 +106,9 @@ CAP_INFO: dict[Cap, CapInfo] = {
     Cap.SETTINGS_STAFF: CapInfo("Reception", "Manage staff directory",
                                 "See and edit the staff list (names, extensions, departments and email addresses). "
                                 "Not dial-out PINs."),
+    Cap.SETTINGS_SHARING: CapInfo("Reception", "Manage who calls can be emailed to",
+                                  "Choose whether calls can be emailed to people on the staff directory, and to which "
+                                  "of them."),
     Cap.SETTINGS_HOURS: CapInfo("Reception", "Edit opening hours", "When staff take transferred calls."),
     Cap.DIAL_OUT_MANAGE: CapInfo("Reception", "Manage dialling out",
                                  "The dial-out switch, the outside-line prefix, staff PINs and caller settings."),
@@ -150,7 +154,7 @@ class Access:
 
 # What an admin may give one person without changing their role (#60, #61). Nothing else can be an extra.
 PERSON_GRANTABLE: tuple[Cap, ...] = (Cap.CONTACTS_VIEW, Cap.CONTACTS_EDIT, Cap.CONTACTS_DELETE, Cap.APPOINTMENTS_VIEW,
-                                     Cap.BRANDING_MANAGE, Cap.SETTINGS_STAFF)
+                                     Cap.BRANDING_MANAGE, Cap.SETTINGS_STAFF, Cap.SETTINGS_SHARING)
 
 
 def with_implied(caps: Iterable[Cap]) -> frozenset[Cap]:
@@ -249,6 +253,9 @@ TENANT_FIELD_CAPS: dict[str, Cap | tuple[Cap, ...] | None] = {
     "department_options": Cap.SETTINGS_DEPARTMENTS, "staff_directory": (Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_STAFF),
     "staff_extension_length": Cap.SETTINGS_DEPARTMENTS, "staff_strip_prefixes": Cap.SETTINGS_DEPARTMENTS,
     "staff_match_caller_name": Cap.SETTINGS_DEPARTMENTS,
+    # Who on the staff list a call can be emailed to: its own capability, never the staff list's, so whoever edits the
+    # list can't also widen where it sends calls.
+    "staff_share_mode": Cap.SETTINGS_SHARING,
     "dial_out_enabled": Cap.DIAL_OUT_MANAGE, "outside_line_prefix": Cap.DIAL_OUT_MANAGE,
     "allow_live_transfer": Cap.SETTINGS_DEPARTMENTS,
     "waiting_audio": Cap.SETTINGS_RECEPTION,  # each department's own too: it's what callers hear, not routing
