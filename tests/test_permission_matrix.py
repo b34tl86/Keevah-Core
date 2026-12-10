@@ -130,8 +130,10 @@ ROWS: list[Row] = [
     # --- organisations
     Row("GET", "/api/tenants", outsider(SUPER, DENY)),
     Row("POST", "/api/tenants", outsider(SUPER, DENY)),
-    Row("GET", "/api/tenants/{tenant_id}", outsider(MANAGERS, HIDDEN)),  # settings.view
-    Row("PUT", "/api/tenants/{tenant_id}", outsider(MANAGERS, HIDDEN)),  # settings.view, then each changed field
+    # settings.view, settings.staff or settings.sharing (none of the people here has either of the last two alone:
+    # tests/test_staff_access.py and tests/test_staff_share_mode.py cover them); a PUT then checks each changed field.
+    Row("GET", "/api/tenants/{tenant_id}", outsider(MANAGERS, HIDDEN)),
+    Row("PUT", "/api/tenants/{tenant_id}", outsider(MANAGERS, HIDDEN)),
     Row("DELETE", "/api/tenants/{tenant_id}", outsider(SUPER, DENY)),
     Row("GET", "/api/tenants/{tenant_id}/ai-notice", outsider(MANAGERS, HIDDEN)),
     Row("POST", "/api/tenants/{tenant_id}/ai-notice/preview", outsider(ADMINS, HIDDEN)),

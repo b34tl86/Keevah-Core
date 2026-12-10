@@ -21,6 +21,8 @@ const DEPARTMENTS = org("Departments", "/settings/departments", "settings.depart
 // The list is settings.staff alone; the PIN and the matching options are settings.departments, with settings.view.
 const STAFF_LIST: Page = { page: "Staff directory", path: "/settings/staff", who: "settings.staff", scoped: true };
 const STAFF = org("Staff directory", "/settings/staff", "settings.departments");
+// Who on the staff list a call can be emailed to: settings.sharing alone, like the list.
+const STAFF_SHARING: Page = { page: "Staff directory", path: "/settings/staff", who: "settings.sharing", scoped: true };
 const DIAL_OUT = org("Dialling out", "/settings/dial-out", "dial_out.manage");
 const EMAIL_SUMMARIES = org("Email summaries", "/settings/email-summaries", "settings.reception");
 const RETENTION = org("Data retention", "/settings/retention", "settings.reception");
@@ -324,6 +326,12 @@ export const SETTINGS: readonly Setting[] = [
     label: "Staff",
     id: "staff",
     words: ["people", "person", "employees", "colleagues", "directory", "names", "transfer"],
+  },
+  {
+    ...STAFF_SHARING,
+    label: "Who calls can be emailed to",
+    id: "staff-sharing",
+    words: ["email a call", "share a call", "send a call", "staff email", "gmail", "outlook", "domains"],
   },
   {
     ...STAFF,

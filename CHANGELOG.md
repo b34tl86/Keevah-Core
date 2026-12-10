@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **Choose who on the staff directory a call can be emailed to.** Settings → Staff directory has a new choice, "Who calls can be emailed to": nobody on the staff directory, staff at your own domains, or everyone on the staff directory with an email address, Gmail and Outlook included. Nothing changes until someone switches it: every organisation starts on "Staff at your own domains", which is how it worked before. Owners and Admins can change it, and they can give it to someone else as a role permission or under Settings → Members → Extra access ("Manage who calls can be emailed to"). Being able to edit the staff directory isn't enough to change it. Each change is in the audit log. "Email this call to a member" now says in one line which staff aren't listed and why, for example "3 staff aren't listed: no email address (1), an address at a domain no Owner or Admin signs in with (2)." Whatever the choice, the call goes to the address on the staff directory, never the transcript or a "View in Keevah" link, and only over an encrypted connection. (#63)
+
 ## [1.23.0] - 2026-12-10
 
 Each organisation can have its own look (themes, colours and fonts), and a call can be emailed to people on the staff directory.

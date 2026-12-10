@@ -197,6 +197,19 @@ describe("commercial launch pack events", () => {
     );
   });
 
+  it("say who calls can be emailed to now, and before", () => {
+    expect(eventLabel("tenant.staff_share_mode_changed")).toBe("Changed who calls can be emailed to");
+    const change = (from: string, to: string) =>
+      eventSummary(event("tenant.staff_share_mode_changed", { field: "staff_share_mode", from, to }));
+    expect(change("domains", "anyone")).toBe("Everyone on the staff directory · before: Staff at your own domains");
+    expect(change("anyone", "off")).toBe("Nobody on the staff directory · before: Everyone on the staff directory");
+    expect(change("off", "domains")).toBe("Staff at your own domains · before: Nobody on the staff directory");
+    expect(change("domains", "later")).toBe("Later · before: Staff at your own domains"); // a mode added later
+    expect(eventSummary(event("user.access_changed", { changes: { extra_caps: [[], ["settings.sharing"]] } }))).toBe(
+      "Extra access: none → Manage who calls can be emailed to",
+    );
+  });
+
   it("summarise the transcript setting, the wiring and a test call", () => {
     expect(eventSummary(event("tenant.email_transcript_changed", { include: true }))).toBe("Transcript included");
     expect(eventSummary(event("tenant.email_transcript_changed", { include: false }))).toBe("Transcript left out");
