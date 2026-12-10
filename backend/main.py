@@ -57,6 +57,7 @@ from backend.services import (
     call_tally,
     caller_numbers,
     contacts_caps_backfill,
+    guide_caps_backfill,
     identity,
     membership_backfill,
     return_call_listener,
@@ -92,6 +93,7 @@ async def lifespan(_app: FastAPI):
         membership_backfill.backfill(db)  # once: everyone into a membership of their organisation
         role_service.backfill(db)  # the built-in roles, and every membership pointing at its role row
         contacts_caps_backfill.backfill(db)  # once: custom roles that could dial out keep the contact list
+        guide_caps_backfill.backfill(db)  # once: custom roles get About Keevah and Ask for help
         asterisk_config.sync(db)  # Asterisk's trunks and routes match the organisations, even after a restore
         backup_restore.report_outcome(db)  # a restore the helper finished: audited in the restored database
     identity.server_id()  # made on first start, kept in the identity folder (never backed up)
