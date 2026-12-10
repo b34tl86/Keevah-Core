@@ -189,7 +189,7 @@ def create_app() -> FastAPI:
     # Font uploads (#22): a 500 KB file plus the framing, likewise.
     app.add_middleware(BodyLimit, pattern=r"/api/tenants/[^/]+/branding/font/", max_bytes=brand_fonts.MAX_BODY,
                        detail=brand_fonts.TOO_BIG)
-    # Ask for help (#62): a question and the conversation so far, refused unread when over 16 KB.
+    # Ask for help (#62): a question and the conversation so far, refused unread when over 40 KB.
     app.add_middleware(BodyLimit, prefix="/api/guide", max_bytes=guide.MAX_BODY, detail=guide.TOO_BIG)
     app.add_middleware(SecurityHeadersMiddleware, hsts=prod)
 

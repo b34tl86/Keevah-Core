@@ -7,7 +7,7 @@ from backend.schemas.common import STRICT_INPUT
 
 MAX_QUESTION = 500
 MAX_TURNS = 6
-MAX_TURN_TEXT = 1500
+MAX_TURN_TEXT = 4000  # an answer sent back as it came (800 tokens); the model is given each turn's first 1,500
 
 
 class Turn(BaseModel):
@@ -42,9 +42,12 @@ class Link(BaseModel):
 
 class AskAnswer(BaseModel):
     answer: str  # plain text: paragraphs and numbered lines, no Markdown or HTML
-    sources: list[Source]  # the sections whose text the model was given, best first; none for the fixed message
+    sources: list[Source]  # the sections whose text the answer came from, best first; none when not grounded
     links: list[Link]
-    grounded: bool  # false when the guide doesn't cover the question
+    # True: answered from the manual's sections (the sources). False: the guide doesn't cover the question (the fixed
+    # message, or the model said so), and there are no sources to show.
+    grounded: bool
+    truncated: bool = False  # the model ran out of room: the answer stops short, and the dashboard says so
 
 
 class SectionOut(BaseModel):

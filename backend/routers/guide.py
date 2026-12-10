@@ -20,9 +20,9 @@ router = APIRouter(prefix="/api/guide", tags=["guide"])
 VIEW = org_scope(Cap.GUIDE_VIEW, allow_platform=True)
 ASK = org_scope(Cap.GUIDE_ASK, allow_platform=True)
 ASK_LIMIT = "20/hour"  # each question can cost a Gemini call on the platform's key
-# main.py refuses a bigger body unread. A question of 500 characters and 6 turns of 1,500 fit when they are in Latin
-# letters; other scripts take 2 or 3 bytes a character, so the dashboard has to drop the oldest turns to fit.
-MAX_BODY = 16_384
+# main.py refuses a bigger body unread (413). A question of 500 characters and 6 turns of 4,000 fit in Latin letters;
+# other scripts take 2 or 3 bytes a character, so the dashboard sends each turn's first 1,500 (all the model reads).
+MAX_BODY = 40_960
 TOO_BIG = "That's too long to send. Start a new conversation and ask again."
 NOT_FOUND = "There's no such section in the guide."
 UNAVAILABLE = "Help isn't available right now. Try again in a moment."
