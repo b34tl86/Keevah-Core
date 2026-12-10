@@ -177,7 +177,8 @@ def test_contacts_and_appointments_view_are_explained():
 
 def test_person_grantable_is_the_extras_and_no_limited_built_in_has_them():
     assert PERSON_GRANTABLE == (Cap.CONTACTS_VIEW, Cap.CONTACTS_EDIT, Cap.CONTACTS_DELETE, Cap.APPOINTMENTS_VIEW,
-                                Cap.BRANDING_MANAGE, Cap.SETTINGS_STAFF, Cap.GUIDE_VIEW, Cap.GUIDE_ASK)
+                                Cap.BRANDING_MANAGE, Cap.SETTINGS_STAFF, Cap.SETTINGS_SHARING, Cap.GUIDE_VIEW,
+                                Cap.GUIDE_ASK)
     # Managers already edit staff, and every built-in role holds the two help permissions
     assert ROLE_CAPS["manager"] & set(PERSON_GRANTABLE) == {Cap.SETTINGS_STAFF, Cap.GUIDE_VIEW, Cap.GUIDE_ASK}
     for key in ("receptionist", "staff"):

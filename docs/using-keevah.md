@@ -416,9 +416,13 @@ needs "Email and share calls": Owners and Admins have it, and so does any role a
 - The transcript goes only to members who can read transcripts, and only if you can read them yourself. Choosing
   someone who can't, or anyone from the staff directory, turns **Transcript** off and says why. Staff-directory people
   get the caller details and summary only, because they have no Keevah account.
-- Staff-directory people are listed only when their email is on a work domain that one of your Owners or Admins
-  already signs in with. People with a personal address aren't listed: "Staff with a personal address (Gmail,
-  Outlook…) aren't listed. Invite them as a member to send them calls."
+- Which staff-directory people are listed is your organisation's choice, **Who calls can be emailed to** under
+  Settings → Staff directory (Owners and Admins, or anyone given "Manage who calls can be emailed to"). To start
+  with it's **Staff at your own domains**: someone is listed only when their email is on a work domain that one of
+  your Owners or Admins already signs in with, never a personal address (Gmail, Outlook…). It can also be
+  **Everyone on the staff directory** (any address, personal ones included) or **Nobody on the staff directory**.
+  The list says in one line who was left out and why, for example "3 staff aren't listed: no email address (1), an
+  address at a domain no Owner or Admin signs in with (2)."
 - If someone's address in the staff directory changed while the dialog was open, nothing is sent and the dialog says
   so ("Sam Lee's email address changed: check and send again."). They're unticked and everyone else stays ticked;
   choose them again to see the new address, then press **Send email**.

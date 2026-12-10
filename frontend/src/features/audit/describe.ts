@@ -8,6 +8,7 @@ import type { AuditEvent, AuditOutcome } from "./api";
 import type { Tone } from "@/lib/status";
 import { THEMES } from "@/theme/themes";
 import { slotLabel, typefaceLabel } from "@/features/branding/typefaces";
+import { staffShareModeLabel } from "@/features/settings/staff-sharing";
 
 const LABELS: Record<string, string> = {
   "auth.login": "Signed in",
@@ -107,6 +108,7 @@ const LABELS: Record<string, string> = {
   "waiting_audio.uploaded": "Uploaded waiting audio",
   "waiting_audio.deleted": "Deleted waiting audio",
   "tenant.email_transcript_changed": "Changed the transcript in summary emails",
+  "tenant.staff_share_mode_changed": "Changed who calls can be emailed to",
   "tenant.wiring_changed": "Changed the phone system wiring",
   "tenant.history_cleared": "Cleared an organisation's history",
   "tenant.removed": "Removed an organisation",
@@ -271,6 +273,7 @@ const EXTRA_ACCESS: Record<string, string> = {
   "appointments.view": "View appointments",
   "branding.manage": "Manage branding",
   "settings.staff": "Manage staff directory",
+  "settings.sharing": "Manage who calls can be emailed to",
   "guide.view": "About Keevah",
   "guide.ask": "Ask for help",
 };
@@ -487,6 +490,10 @@ export function eventSummary(event: AuditEvent): string {
   if (event.action.startsWith("waiting_audio.") && typeof d.name === "string") {
     const kind = d.kind === "message" ? "a message" : d.kind === "music" ? "music" : null;
     return [d.name, kind].filter(Boolean).join(" · ");
+  }
+  // Who calls can be emailed to now, then what it was.
+  if (event.action === "tenant.staff_share_mode_changed" && typeof d.to === "string") {
+    return typeof d.from === "string" ? `${staffShareModeLabel(d.to)} · before: ${staffShareModeLabel(d.from)}` : staffShareModeLabel(d.to);
   }
   if (event.action === "tenant.email_transcript_changed" && typeof d.include === "boolean") {
     return d.include ? "Transcript included" : "Transcript left out";

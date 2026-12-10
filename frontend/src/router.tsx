@@ -142,7 +142,7 @@ export const routes: RouteObject[] = [
               // The organisation's settings, a page per job (features/settings/pages.ts). Listed here so the router
               // doesn't load the settings form up front.
               {
-                element: <RequireCap cap={["settings.view", "settings.staff"]} />,
+                element: <RequireCap cap={["settings.view", "settings.staff", "settings.sharing"]} />,
                 children: SETTINGS_PAGE_SLUGS.map((slug) => ({
                 path: slug,
                 lazy: async () => {

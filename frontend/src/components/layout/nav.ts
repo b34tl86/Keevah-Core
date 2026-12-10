@@ -31,6 +31,7 @@ export interface NavItem {
 export const SETTINGS_CAPS: readonly Capability[] = [
   "settings.view",
   "settings.staff", // the staff list, without the rest of settings
+  "settings.sharing", // who on the staff list a call can be emailed to (the Staff page)
   "knowledge.view",
   "members.view",
   "usage.view",

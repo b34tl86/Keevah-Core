@@ -30,6 +30,7 @@ import { FallbackSection, NoticeSection, ReceptionistSection } from "./Reception
 import { RetentionSection } from "./RetentionSection";
 import { StaffRecognitionSection } from "./StaffRecognitionSection";
 import { StaffSection } from "./StaffSection";
+import { StaffSharingSection } from "./StaffSharingSection";
 import { PageLabel } from "./page-label";
 import { FORM_PAGES, sectionsOf, type FormPage } from "./pages";
 import { SoleSection } from "./sole-section";
@@ -56,13 +57,14 @@ import {
 
 const SAVED_MESSAGE = "Settings saved. New calls use them immediately.";
 
-/** The schema, but only what is wrong on the staff list counts: the other cards are blank for this person. */
+/** The schema, but only what is wrong on the Staff page's cards counts: the other cards are blank for this person. */
 function staffOnlyResolver(schema: Parameters<typeof zodResolver>[0]): Resolver<SettingsValues> {
   const full = zodResolver(schema) as unknown as Resolver<SettingsValues>;
   return async (values, context, options) => {
     const result = await full(values, context, options);
-    const staff = result.errors?.staff;
-    return (staff ? { values: {}, errors: { staff } } : { values, errors: {} }) as ResolverResult<SettingsValues>;
+    const { staff, staff_share_mode } = result.errors ?? {};
+    const errors = { ...(staff && { staff }), ...(staff_share_mode && { staff_share_mode }) };
+    return (Object.keys(errors).length ? { values: {}, errors } : { values, errors: {} }) as ResolverResult<SettingsValues>;
   };
 }
 
@@ -71,8 +73,8 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
   const isSuper = me.is_super_admin;
   const queryClient = useQueryClient();
   const schema = useMemo(() => makeSchema(isSuper), [isSuper]);
-  // Only the staff list (settings.staff, no settings.view): the rest of the organisation comes back blank, so only
-  // the staff list is checked here. The API checks the rest.
+  // Only the Staff page (settings.staff or settings.sharing, no settings.view): the rest of the organisation comes
+  // back blank, so only its cards are checked here. The API checks the rest.
   const staffOnly = !isSuper && !can(me, "settings.view");
   const form = useForm<SettingsValues>({
     resolver: staffOnly ? staffOnlyResolver(schema) : zodResolver(schema),
@@ -243,6 +245,8 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
         return <FallbackSection form={form} />;
       case "staff":
         return <StaffSection form={form} tenant={tenant} dirty={isDirty} onImported={refreshAfterImport} />;
+      case "staff-sharing":
+        return <StaffSharingSection form={form} />;
       case "staff-recognition":
         return <StaffRecognitionSection form={form} tenantId={tenant.id} />;
       case "hours":

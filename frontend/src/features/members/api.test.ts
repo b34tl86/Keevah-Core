@@ -22,6 +22,9 @@ describe("members api", () => {
       "Transcripts · All departments · Contacts: delete · Appointments",
     );
     expect(accessSummary({ ...base, extra_caps: [] })).toBe("Transcripts · All departments");
+    expect(accessSummary({ ...base, extra_caps: ["settings.sharing", "settings.staff"] })).toBe(
+      "Transcripts · All departments · Staff directory · Emailing calls",
+    );
     expect(accessSummary({ ...base, extra_caps: ["guide.ask", "guide.view"] })).toBe("Transcripts · All departments · Ask for help");
     expect(accessSummary({ ...base, extra_caps: ["guide.view"] })).toBe("Transcripts · All departments · About Keevah");
     expect(withImpliedView(["guide.ask"])).toEqual(["guide.ask", "guide.view"]);
@@ -109,6 +112,13 @@ describe("effectiveCaps: the staff list", () => {
     expect(effectiveCaps(["settings.departments"], false, { ...all, departments: ["sales"] }).has("settings.staff")).toBe(false);
     const own = { ...all, departments: ["sales"], extra_caps: ["settings.staff" as const] };
     expect(effectiveCaps(["calls.view"], false, own).has("settings.staff")).toBe(true);
+  });
+
+  it("never narrows who calls can be emailed to, given to the person or in their role", () => {
+    const limited = { ...all, departments: ["sales"] };
+    expect(effectiveCaps(["calls.view"], false, { ...limited, extra_caps: ["settings.sharing"] }).has("settings.sharing")).toBe(true);
+    expect(effectiveCaps(["calls.view", "settings.sharing"], false, limited).has("settings.sharing")).toBe(true);
+    expect(effectiveCaps(["settings.departments"], false, all).has("settings.sharing")).toBe(false); // nothing brings it
   });
 });
 

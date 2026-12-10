@@ -84,6 +84,7 @@ export const EXTRA_ACCESS: ReadonlyArray<{ cap: Capability; label: string; hint:
   { cap: "appointments.view", label: "View appointments", hint: "See the Appointments list and the ones on each call." },
   { cap: "branding.manage", label: "Manage branding", hint: "Change the theme, colours, typeface and font files, logo and email footer under Settings → Branding." },
   { cap: "settings.staff", label: "Manage staff directory", hint: "See and edit the staff list (names, extensions, departments and email addresses). Not dial-out PINs." },
+  { cap: "settings.sharing", label: "Manage who calls can be emailed to", hint: "Choose whether calls can be emailed to people on the staff directory, and to which of them, under Settings → Staff directory." },
   { cap: "guide.view", label: "About Keevah", hint: "Open the About Keevah page: how to get started, what Keevah can do and what's new." },
   { cap: "guide.ask", label: "Ask for help", hint: "Ask questions about using Keevah and get answers from its manuals. Questions are sent to Google's Gemini. Includes About Keevah." },
 ];
@@ -112,6 +113,7 @@ export function accessSummary(
   if (extras.includes("appointments.view")) parts.push("Appointments");
   if (extras.includes("branding.manage")) parts.push("Branding");
   if (extras.includes("settings.staff")) parts.push("Staff directory");
+  if (extras.includes("settings.sharing")) parts.push("Emailing calls");
   if (extras.includes("guide.ask")) parts.push("Ask for help");
   else if (extras.includes("guide.view")) parts.push("About Keevah");
   return parts.join(" · ");

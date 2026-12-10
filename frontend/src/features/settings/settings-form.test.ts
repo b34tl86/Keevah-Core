@@ -92,7 +92,7 @@ describe("visibleSections", () => {
 
   it("gives Staff nothing and an Owner every card", () => {
     expect(visibleSections(makeMe("staff"))).toEqual([]);
-    expect(visibleSections(makeMe("owner"))).toHaveLength(17);
+    expect(visibleSections(makeMe("owner"))).toHaveLength(18);
   });
 });
 
@@ -112,6 +112,16 @@ describe("buildPayload", () => {
       "staff_match_caller_name",
       "staff_strip_prefixes",
     ]);
+  });
+
+  it("sends who calls can be emailed to only when it changed from what the form loaded", () => {
+    // An older tab saving another page mustn't put back the choice it loaded.
+    expect("staff_share_mode" in buildPayload(values(), ADMIN, makeTenant({ staff_share_mode: "domains" }))).toBe(false);
+    expect("staff_share_mode" in buildPayload(values({ staff_share_mode: "off" }), ADMIN, makeTenant({ staff_share_mode: "off" }))).toBe(false);
+    expect(buildPayload(values({ staff_share_mode: "anyone" }), ADMIN, makeTenant()).staff_share_mode).toBe("anyone");
+    expect(buildPayload(values({ staff_share_mode: "domains" }), ADMIN, makeTenant({ staff_share_mode: "off" })).staff_share_mode).toBe("domains");
+    // ...and only by someone who may change it.
+    expect("staff_share_mode" in buildPayload(values({ staff_share_mode: "anyone" }), makeMe("manager"), makeTenant())).toBe(false);
   });
 
   it("sends the notice only with settings.ai_notice", () => {

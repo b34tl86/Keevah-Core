@@ -369,6 +369,44 @@ def test_restoring_a_v1_21_0_backup_starts_on_the_keevah_theme_with_fira_sans(tm
         restored.dispose()
 
 
+def test_a_backup_keeps_who_calls_can_be_emailed_to_and_an_older_one_restores_on_domains(tmp_path):
+    """staff_share_mode travels with the organisation; a backup from before it (v1.23.0) has no such column, and
+    restored and started it is "domains", v1.23.0's own rule, so nobody new is offered."""
+    from sqlalchemy import text
+
+    from backend.database import Base, get_engine, run_migrations
+    from tests.conftest import make_tenant
+
+    for name, drop in (("kept", False), ("older", True)):
+        root = tmp_path / name / "live"
+        root.mkdir(parents=True)
+        sources = make_install(root, rows=1)
+        old = get_engine(f"sqlite:///{sources.database}")
+        Base.metadata.create_all(old)
+        with Session(old) as db:
+            tenant_id = make_tenant(db, f"Org {name}", name).id
+        with old.begin() as conn:
+            conn.execute(text("UPDATE tenants SET staff_share_mode = 'anyone'"))
+            if drop:
+                conn.execute(text("ALTER TABLE tenants DROP COLUMN staff_share_mode"))
+        old.dispose()
+        plain = build(sources, tmp_path / name)
+        target = restored_root(tmp_path / name)
+
+        assert restore_backup.main([str(plain), "--decrypted", "--apply", "--root", str(target)], stdin=NoStdin()) == 0
+
+        restored = get_engine(f"sqlite:///{target / 'keevah.db'}")
+        try:
+            Base.metadata.create_all(restored)
+            run_migrations(restored)
+            with restored.connect() as conn:
+                mode = conn.execute(text("SELECT staff_share_mode FROM tenants WHERE id = :id"),
+                                    {"id": tenant_id}).scalar_one()
+            assert mode == ("domains" if drop else "anyone"), name
+        finally:
+            restored.dispose()
+
+
 def test_restore_refuses_bad_checksum(tmp_path, live, capsys):
     plain = build(live, tmp_path)
     tampered = tmp_path / "tampered.tar.gz"

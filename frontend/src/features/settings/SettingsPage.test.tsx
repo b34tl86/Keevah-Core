@@ -3300,6 +3300,102 @@ describe("SettingsPage: staff list for someone who sees nothing else of the orga
   });
 });
 
+describe("SettingsPage: who calls can be emailed to (settings.sharing)", () => {
+  const CHOICES = ["Nobody on the staff directory", "Staff at your own domains", "Everyone on the staff directory"];
+  const WARNING = "Anyone who can edit the staff directory can then choose where a call goes.";
+  const card = () => screen.findByRole("region", { name: "Who calls can be emailed to" });
+  const choice = (within_: HTMLElement, name: string) => within(within_).getByRole("radio", { name: new RegExp(`^${name}`) });
+
+  it("shows an admin three plain choices, the saved one ticked, and saves a change", async () => {
+    const { puts } = mockTenantApi({ tenant: makeTenant({ staff_share_mode: "domains" }) });
+    const { user } = renderSettings({ page: "staff" });
+    const sharing = await card();
+    const radios = within(sharing).getAllByRole("radio");
+    expect(radios.map((r) => r.getAttribute("value"))).toEqual(["off", "domains", "anyone"]);
+    for (const name of CHOICES) expect(choice(sharing, name)).toBeInTheDocument();
+    expect(choice(sharing, "Staff at your own domains")).toBeChecked();
+    expect(choice(sharing, "Staff at your own domains")).toHaveAccessibleDescription(/never Gmail, Outlook or another public provider/);
+    expect(choice(sharing, "Nobody on the staff directory")).toHaveAccessibleDescription(/Calls can be emailed to members only\./);
+    // The wider choice says what it means before it's picked.
+    expect(choice(sharing, "Everyone on the staff directory")).toHaveAccessibleDescription(new RegExp(WARNING));
+    expect(screen.queryByText("You have unsaved changes")).not.toBeInTheDocument();
+
+    await user.click(choice(sharing, "Everyone on the staff directory"));
+    expect(choice(sharing, "Everyone on the staff directory")).toBeChecked();
+    await user.click(saveButton());
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]).toMatchObject({ staff_share_mode: "anyone" });
+    expect(await screen.findByText(SAVED)).toBeInTheDocument();
+  });
+
+  it("isn't sent from another page's save, so a tab opened before someone changed it can't put it back", async () => {
+    // This tab loaded "domains"; meanwhile someone else chose "anyone". Saving Opening hours here leaves it alone.
+    const { puts } = mockTenantApi({ tenant: makeTenant({ staff_share_mode: "domains" }) });
+    const { user } = renderSettings({ page: "hours" });
+    await user.selectOptions(await screen.findByLabelText("Time zone"), "Asia/Dubai");
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    expect(puts[0]).toMatchObject({ time_zone: "Asia/Dubai" });
+    expect(puts[0]).not.toHaveProperty("staff_share_mode");
+  });
+
+  it("starts from the organisation's saved choice", async () => {
+    mockTenantApi({ tenant: makeTenant({ staff_share_mode: "off" }) });
+    renderSettings({ page: "staff" });
+    expect(choice(await card(), "Nobody on the staff directory")).toBeChecked();
+  });
+
+  it("is hidden from a Manager, who edits the staff list, and their save leaves it alone", async () => {
+    const { puts } = mockTenantApi({ tenant: makeTenant({ staff_directory: [{ name: "John Smith", extension: "1023", department: null }] }) });
+    const { user } = renderSettings({ me: makeMe("manager"), page: "staff" });
+    const name = await screen.findByDisplayValue("John Smith");
+    expect(screen.queryByRole("region", { name: "Who calls can be emailed to" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: /Everyone on the staff directory/ })).not.toBeInTheDocument();
+    await user.clear(name);
+    await user.type(name, "John Smyth");
+    await user.click(saveButton());
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]).not.toHaveProperty("staff_share_mode");
+  });
+
+  it("is hidden from someone given only Manage staff directory", async () => {
+    mockTenantApi({ tenant: makeTenant({ staff_directory: [{ name: "John Smith", extension: "1023", department: null }] }) });
+    renderSettings({ me: withCaps(makeMe("receptionist"), { add: ["settings.staff"] }), page: "staff" });
+    await screen.findByDisplayValue("John Smith");
+    expect(screen.queryByRole("region", { name: "Who calls can be emailed to" })).not.toBeInTheDocument();
+  });
+
+  it("opens the Staff page with only this card for someone given just this permission, and saves only it", async () => {
+    // What the API sends them: the setting, and nothing else of the organisation.
+    const tenant = makeTenant({
+      staff_share_mode: "domains", staff_directory: [], department_extensions: {}, pbx_host: "", pbx_port: 0,
+      ami_username: "", ai_persona_prompt: "", ai_fallback_extension: "", subdomain: "",
+    });
+    const { puts } = mockTenantApi({ tenant });
+    const me = withCaps(makeMe("receptionist"), { add: ["settings.sharing"] });
+    const { user } = renderSettings({ me, page: "staff" });
+    const sharing = await card();
+    expect(screen.queryByRole("region", { name: "Staff directory" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Staff recognition" })).not.toBeInTheDocument();
+    await user.click(choice(sharing, "Nobody on the staff directory"));
+    await user.click(saveButton());
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]).toEqual({ staff_share_mode: "off" });
+  });
+
+  it("gives each choice a 44 px target on phones", async () => {
+    setWidth(375);
+    try {
+      mockTenantApi();
+      renderSettings({ page: "staff" });
+      const sharing = await card();
+      for (const radio of within(sharing).getAllByRole("radio")) expect(radio.closest("label")).toHaveClass("min-h-11");
+    } finally {
+      resetWidth();
+    }
+  });
+});
+
 describe("on phones: keyboards and the save bar", () => {
   beforeEach(() => setWidth(375));
   afterEach(() => resetWidth());
