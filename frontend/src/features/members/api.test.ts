@@ -130,6 +130,12 @@ describe("effectiveCaps: the switches, as the server applies them", () => {
     expect(held.has("reports.view")).toBe(true);
   });
 
+  it("gives the role's own capabilities what they imply, as the server does (with_implied)", () => {
+    const held = effectiveCaps(["contacts.edit", "guide.ask"], false, all);
+    expect(held.has("contacts.view")).toBe(true);
+    expect(held.has("guide.view")).toBe(true);
+  });
+
   it("leaves Owners and Admins every capability their role has, whatever the switches say", () => {
     const held = effectiveCaps(role, true, { can_read_transcripts: false, can_export: false, departments: ["sales"] });
     expect([...held].sort()).toEqual([...role].sort());

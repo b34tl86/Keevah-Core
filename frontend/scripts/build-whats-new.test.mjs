@@ -191,3 +191,11 @@ describe("guards", () => {
     for (const i of changed?.items ?? []) expect(i.title).toBeNull();
   });
 });
+
+describe("wiring", () => {
+  // whats-new.json is git-ignored: every way of starting the dashboard from a fresh clone has to make it first.
+  it("makes whats-new.json before dev, build, tests and the type check", () => {
+    const { scripts } = JSON.parse(readFileSync(resolve(process.cwd(), "package.json"), "utf8"));
+    for (const hook of ["predev", "prebuild", "pretest", "pretypecheck"]) expect(scripts[hook], hook).toBe("node scripts/build-whats-new.mjs");
+  });
+});

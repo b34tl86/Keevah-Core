@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { routes as appRoutes } from "@/router";
@@ -19,9 +19,11 @@ const guideOnly = (): Me => {
   return { ...me, active: { ...me.active!, capabilities: ["guide.view"] } };
 };
 
-function renderGuide(me: Me = makeMe("owner"), onAsk?: () => void) {
-  return renderPage(<GuidePage onAsk={onAsk} />, { path: "/about", me });
+function renderGuide(me: Me = makeMe("owner"), path = "/about") {
+  return renderPage(<GuidePage />, { path, me });
 }
+
+const LEAD = "The first things to do with Keevah.";
 
 const jumpBar = () => screen.getByRole("navigation", { name: "On this page" });
 
@@ -65,7 +67,7 @@ describe("GuidePage", () => {
       "Make a test call",
     ]);
     expect(steps.getByRole("link", { name: "Open Setup" })).toHaveAttribute("href", "/settings/setup");
-    expect(steps.getByText("Four steps to a receptionist that works.")).toBeInTheDocument();
+    expect(steps.getByText(LEAD)).toBeInTheDocument();
     expect(steps.queryByText(/left out/)).toBeNull();
     const cards = within(screen.getByRole("region", { name: "What you can do with Keevah" }));
     expect(cards.getAllByRole("heading", { level: 3 })).toHaveLength(9);
@@ -76,7 +78,7 @@ describe("GuidePage", () => {
     renderGuide(makeMe("staff"));
     const steps = within(screen.getByRole("region", { name: "Start here" }));
     expect(steps.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Make a test call"]);
-    expect(steps.getByText("One step to a receptionist that works.")).toBeInTheDocument();
+    expect(steps.getByText(LEAD)).toBeInTheDocument();
     expect(steps.getByText("Steps you don't have access to are left out, so this list matches your role.")).toBeInTheDocument();
     const cards = within(screen.getByRole("region", { name: "What you can do with Keevah" }));
     expect(cards.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual([
@@ -88,6 +90,18 @@ describe("GuidePage", () => {
     expect(screen.queryByRole("link", { name: "Open Setup" })).toBeNull();
   });
 
+  it("words the steps' line for any number of steps (one, two or four)", () => {
+    const two = { ...guideOnly(), active: { ...guideOnly().active!, capabilities: ["guide.view", "calls.view", "knowledge.view"] } } as Me;
+    for (const [me, count] of [[makeMe("staff"), 1], [two, 2], [makeMe("owner"), 4]] as const) {
+      const { unmount } = renderGuide(me);
+      const steps = within(screen.getByRole("region", { name: "Start here" }));
+      expect(steps.getAllByRole("heading", { level: 3 })).toHaveLength(count);
+      expect(steps.getByText(LEAD)).toBeInTheDocument();
+      expect(steps.queryByText(/\b(one|two|three|four|\d+) steps?\b/i)).toBeNull();
+      unmount();
+    }
+  });
+
   it("drops a section whose every item is hidden, and its jump link with it", () => {
     renderGuide(guideOnly());
     expect(screen.queryByRole("region", { name: "Start here" })).toBeNull();
@@ -96,10 +110,21 @@ describe("GuidePage", () => {
     expect(within(jumpBar()).getAllByRole("link").map((a) => a.textContent)).toEqual(["What's new", "Manuals"]);
   });
 
-  it("links to the manuals from the jump bar and the header", () => {
+  it("links to the manuals from the header, and from the jump bar from 640 px up (phones keep the header's)", () => {
     renderGuide();
-    expect(within(jumpBar()).getByRole("link", { name: "Manuals" })).toHaveAttribute("href", "/about/guide");
+    const manuals = within(jumpBar()).getByRole("link", { name: "Manuals" });
+    expect(manuals).toHaveAttribute("href", "/about/guide");
+    expect(manuals).toHaveClass("hidden", "sm:inline-flex");
     expect(screen.getByRole("link", { name: "Read the manuals" })).toHaveAttribute("href", "/about/guide");
+  });
+
+  it("colours its page links like the rest of the dashboard's links, so an organisation's Brand colour applies", () => {
+    renderGuide();
+    for (const name of ["Open Setup", "Open Branding"]) {
+      const link = screen.getByRole("link", { name });
+      expect(link).toHaveClass("text-primary");
+      expect(link.className).not.toMatch(/tone-/);
+    }
   });
 
   it("shows Ask for help only with guide.ask", () => {
@@ -107,20 +132,17 @@ describe("GuidePage", () => {
     expect(screen.queryByRole("button", { name: "Ask for help" })).toBeNull();
   });
 
-  it("calls onAsk from Ask for help", async () => {
-    const onAsk = vi.fn();
-    const { user } = renderGuide(makeMe("staff"), onAsk);
-    await user.click(screen.getByRole("button", { name: "Ask for help" }));
-    expect(onAsk).toHaveBeenCalledTimes(1);
-  });
-
-  it("does nothing, and doesn't break, when Ask for help has nothing to open yet", async () => {
+  it("keeps whether Ask for help is open on the page, for the panel to follow", async () => {
     const { user } = renderGuide(makeMe("staff"));
-    await user.click(screen.getByRole("button", { name: "Ask for help" }));
-    expect(screen.getByRole("heading", { level: 1, name: "About Keevah" })).toBeInTheDocument();
+    const ask = screen.getByRole("button", { name: "Ask for help" });
+    expect(ask).toHaveAttribute("aria-expanded", "false");
+    await user.click(ask);
+    expect(ask).toHaveAttribute("aria-expanded", "true");
+    await user.click(ask);
+    expect(ask).toHaveAttribute("aria-expanded", "false");
   });
 
-  it("jumps with real anchor links that move focus to the section", async () => {
+  it("jumps with real anchor links that move focus to the section's heading", async () => {
     const { user } = renderGuide();
     const links = within(jumpBar()).getAllByRole("link");
     expect(links.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
@@ -131,9 +153,20 @@ describe("GuidePage", () => {
     ]);
     for (const [name, id] of [["What you can do", "what-you-can-do"], ["What's new", "whats-new"], ["Start here", "start-here"]] as const) {
       await user.click(within(jumpBar()).getByRole("link", { name }));
-      expect(document.activeElement).toBe(document.getElementById(id));
-      expect(document.activeElement?.tagName).toBe("SECTION");
+      const heading = document.getElementById(id)!;
+      expect(document.activeElement).toBe(heading);
+      expect(heading.tagName).toBe("H2");
+      expect(heading).toHaveAttribute("tabindex", "-1");
+      expect(heading.closest("section")).toHaveAttribute("aria-labelledby", id);
     }
+  });
+
+  it("opens at the section a link names (/about#whats-new), after a reload or from a shared link", async () => {
+    const scrolled = vi.spyOn(Element.prototype, "scrollIntoView");
+    renderGuide(makeMe("owner"), "/about#whats-new");
+    const heading = screen.getByRole("heading", { level: 2, name: "What's new" });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    expect(scrolled.mock.contexts).toContain(heading);
   });
 
   it("links Updates from What's new for a super admin only", () => {
@@ -148,6 +181,61 @@ describe("GuidePage", () => {
     for (const tile of tiles) expect(tile.querySelector("svg"), tile.closest("li")?.textContent ?? "").not.toBeNull();
     const tones = tiles.map((t) => /bg-tone-([a-z]+)-bg/.exec(t.className)?.[1]);
     expect(tones).toEqual(["info", "info", "success", "success", "violet", "violet", "warning", "warning", "info"]);
+  });
+});
+
+describe("GuidePage: the jump bar's marker", () => {
+  const own = {
+    scrollY: Object.getOwnPropertyDescriptor(window, "scrollY"),
+    innerHeight: Object.getOwnPropertyDescriptor(window, "innerHeight"),
+  };
+  afterEach(() => {
+    for (const [key, descriptor] of Object.entries(own)) {
+      if (descriptor) Object.defineProperty(window, key, descriptor);
+      else delete (window as unknown as Record<string, unknown>)[key];
+    }
+    delete (document.documentElement as unknown as Record<string, unknown>).scrollHeight;
+  });
+
+  /** Where each section's heading is on screen, how far the page is scrolled and how tall it all is. */
+  function place(tops: Record<string, number>, { scrollY = 0, innerHeight = 900, scrollHeight = 3000 } = {}) {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const top = tops[this.id] ?? 0;
+      return { top, bottom: top + 30, left: 0, right: 0, width: 0, height: 30, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
+    });
+    Object.defineProperty(window, "scrollY", { configurable: true, value: scrollY });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: innerHeight });
+    Object.defineProperty(document.documentElement, "scrollHeight", { configurable: true, value: scrollHeight });
+  }
+  const marked = () => within(jumpBar()).getAllByRole("link").filter((a) => a.getAttribute("aria-current") === "location").map((a) => a.textContent);
+
+  it("marks where the page opens, without waiting for a scroll", async () => {
+    place({ "start-here": -500, "what-you-can-do": 100, "whats-new": 700 }, { scrollY: 600 });
+    renderGuide();
+    await waitFor(() => expect(marked()).toEqual(["What you can do"]));
+  });
+
+  it("marks the last section once the page can't scroll any further, though its top never reaches the line", async () => {
+    place({ "start-here": 200, "what-you-can-do": 700, "whats-new": 1400 });
+    renderGuide();
+    await waitFor(() => expect(marked()).toEqual(["Start here"]));
+    place({ "start-here": -900, "what-you-can-do": -400, "whats-new": 500 }, { scrollY: 1000, innerHeight: 900, scrollHeight: 1900 });
+    fireEvent.scroll(window);
+    await waitFor(() => expect(marked()).toEqual(["What's new"]));
+  });
+
+  it("keeps the section a jump link chose while its heading is on screen, then follows the scrolling again", async () => {
+    place({ "start-here": 200, "what-you-can-do": 700, "whats-new": 1400 });
+    const { user } = renderGuide();
+    await user.click(within(jumpBar()).getByRole("link", { name: "What you can do" }));
+    // A tall window: the page ends before the section reaches the top, and What's new is on screen too.
+    place({ "start-here": -300, "what-you-can-do": 128, "whats-new": 900 }, { scrollY: 500, innerHeight: 1400, scrollHeight: 1900 });
+    fireEvent.scroll(window);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(marked()).toEqual(["What you can do"]);
+    place({ "start-here": -600, "what-you-can-do": -200, "whats-new": 300 }, { scrollY: 800, innerHeight: 900, scrollHeight: 3000 });
+    fireEvent.scroll(window);
+    await waitFor(() => expect(marked()).toEqual(["What's new"]));
   });
 });
 

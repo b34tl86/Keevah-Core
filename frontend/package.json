@@ -4,6 +4,7 @@
   "version": "1.23.0",
   "type": "module",
   "scripts": {
+    "predev": "node scripts/build-whats-new.mjs",
     "dev": "vite",
     "whats-new": "node scripts/build-whats-new.mjs",
     "prebuild": "node scripts/build-whats-new.mjs",
