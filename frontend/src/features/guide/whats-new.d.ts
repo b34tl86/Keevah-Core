@@ -2,10 +2,10 @@
 // All text is plain: links, `code`, **bold** and issue references like (#12) are already removed.
 
 export interface WhatsNewItem {
-  /** The bold lead of the bullet without its closing full stop, or null when the bullet has none. */
+  /** The short bold lead of the bullet without its closing full stop, or null when there is none or it is a long sentence (then text holds it all). */
   title: string | null;
   text: string;
-  /** Nested sub-bullets under this bullet, in order. Absent when there are none. */
+  /** Nested sub-bullets under this bullet, in order; deeper levels (3+) are flattened into this one list. Absent when there are none. */
   details?: string[];
 }
 

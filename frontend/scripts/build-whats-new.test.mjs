@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseChangelog } from "./build-whats-new.mjs";
+import { parseChangelog, problems, suspicious } from "./build-whats-new.mjs";
 
 const FIXTURE = `# Changelog
 
@@ -107,5 +107,87 @@ describe("the real CHANGELOG.md", () => {
         expect(it.text + (it.title ?? "")).not.toMatch(/\(#\d|\*\*|\]\(|`/);
       }
     }
+  });
+});
+
+const one = (bullet, extra = "") =>
+  parseChangelog(`## [1.0.0] - 2026-01-01\n\nS.\n\n### Added\n${bullet}\n${extra}`)[0]?.groups[0]?.items[0];
+
+describe("plain text rules", () => {
+  it("drops identifiers and routes, with the parentheses and words that only introduced them", () => {
+    expect(one("- **Perm.** A new permission, **Handle requests** (`callers.data_requests`), for Owners.")?.text).toBe(
+      "A new permission, Handle requests, for Owners.",
+    );
+    expect(one("- **Del.** Delete from Accounts (`DELETE /api/users/{user_id}/permanent`), with a prompt.")?.text).toBe(
+      "Delete from Accounts, with a prompt.",
+    );
+    expect(one("- **Aud.** The `tenant.history_cleared` line counts them. It also counts downloads.")?.text).toBe(
+      "It also counts downloads.",
+    );
+    expect(one("- **X.** Audited (`user.deleted`).")?.text).toBe("Audited.");
+  });
+
+  it("keeps code spans that are plain words or labels", () => {
+    expect(one("- **X.** Set `Owner` or `write` here.")?.text).toBe("Set Owner or write here.");
+  });
+
+  it("handles a link whose URL has parentheses", () => {
+    expect(one("- No lead: [docs](https://en.wikipedia.org/wiki/Foo_(bar)) and `code` (#12, #34).")?.text).toBe(
+      "No lead: docs and code.",
+    );
+  });
+
+  it("skips fenced code and table lines, and joins paragraphs with a space", () => {
+    const item = one("- **Fenced.** Before.", "```\nnpm run x\n```\n| a | b |\n|---|---|\n| 1 | 2 |\n  more words.");
+    expect(item?.text).toBe("Before. more words.");
+  });
+
+  it("flattens deeper nesting into details, in order", () => {
+    expect(one("- **N.** P.", "  - one\n    - two\n      - three")?.details).toEqual(["one", "two", "three"]);
+  });
+
+  it("makes a long or whole-sentence bold lead no title and strips the asterisks", () => {
+    const long = "**Repeat callers in the Department summary now count every form of a number as one caller** (+971…), for each organisation.";
+    expect(one(`- ${long}`)).toEqual({
+      title: null,
+      text: "Repeat callers in the Department summary now count every form of a number as one caller (+971…), for each organisation.",
+    });
+    expect(one("- **Everything is bold.**")).toEqual({ title: null, text: "Everything is bold." });
+  });
+
+  it("keeps the first of duplicate versions and skips pre-releases", () => {
+    const md = `## [2.0.0-rc.1] - 2026-02-01\n\nRc.\n\n### Added\n- **A.** b\n\n## [1.0.0] - 2026-01-02\n\nFirst.\n\n### Added\n- **A.** b\n\n## [1.0.0] - 2026-01-01\n\nSecond.\n\n### Added\n- **A.** b\n`;
+    const out = parseChangelog(md);
+    expect(out.map((r) => [r.version, r.summary])).toEqual([["1.0.0", "First."]]);
+  });
+
+  it("strips strikethrough, entities, html tags and unclosed bold", () => {
+    expect(one("- **T.** a ~~gone~~ b &amp; c &lt;d&gt; <b>e</b> **f")?.text).toBe("a b & c <d> e f");
+  });
+});
+
+describe("guards", () => {
+  it("reports no releases, or a release with no summary and no items", () => {
+    expect(problems([])).toHaveLength(1);
+    expect(problems([{ version: "1.0.0", date: "2026-01-01", summary: "", groups: [] }])).toHaveLength(1);
+    expect(problems([{ version: "1.0.0", date: "2026-01-01", summary: "x", groups: [] }])).toEqual([]);
+  });
+
+  it("flags text that still looks internal", () => {
+    const r = { version: "1", date: "d", summary: "s", groups: [{ label: "Added", items: [{ title: null, text: "see a.b_c" }] }] };
+    expect(suspicious([r])).toHaveLength(1);
+  });
+
+  it("leaves nothing internal-looking in the real changelog's latest ten", () => {
+    const real = parseChangelog(readFileSync(resolve(process.cwd(), "..", "CHANGELOG.md"), "utf8"));
+    expect(suspicious(real)).toEqual([]);
+    expect(problems(real)).toEqual([]);
+  });
+
+  it("gives the real 1.20.0 Changed bullets no title", () => {
+    const real = parseChangelog(readFileSync(resolve(process.cwd(), "..", "CHANGELOG.md"), "utf8"), 50);
+    const changed = real.find((r) => r.version === "1.20.0")?.groups.find((g) => g.label === "Changed");
+    expect(changed?.items.length).toBeGreaterThan(0);
+    for (const i of changed?.items ?? []) expect(i.title).toBeNull();
   });
 });
