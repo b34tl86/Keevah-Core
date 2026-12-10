@@ -1,7 +1,7 @@
 import { http, HttpResponse } from "msw";
 import { server } from "@/test/msw";
 import { makeMember as member } from "@/test/roles";
-import { accessSummary, effectiveCaps, hasSwitches, membersApi, memberStatus, rolesApi } from "./api";
+import { accessSummary, effectiveCaps, EXTRA_ACCESS, withImpliedView, hasSwitches, membersApi, memberStatus, rolesApi } from "./api";
 
 describe("members api", () => {
   it("summarises access", () => {
@@ -22,6 +22,10 @@ describe("members api", () => {
       "Transcripts · All departments · Contacts: delete · Appointments",
     );
     expect(accessSummary({ ...base, extra_caps: [] })).toBe("Transcripts · All departments");
+    expect(accessSummary({ ...base, extra_caps: ["guide.ask", "guide.view"] })).toBe("Transcripts · All departments · Ask for help");
+    expect(accessSummary({ ...base, extra_caps: ["guide.view"] })).toBe("Transcripts · All departments · About Keevah");
+    expect(withImpliedView(["guide.ask"])).toEqual(["guide.ask", "guide.view"]);
+    expect(EXTRA_ACCESS.filter((e) => e.cap.startsWith("guide.")).map((e) => e.label)).toEqual(["About Keevah", "Ask for help"]);
   });
 
   it("joins extra access into what they can do, with view implied", () => {

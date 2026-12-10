@@ -84,13 +84,16 @@ export const EXTRA_ACCESS: ReadonlyArray<{ cap: Capability; label: string; hint:
   { cap: "appointments.view", label: "View appointments", hint: "See the Appointments list and the ones on each call." },
   { cap: "branding.manage", label: "Manage branding", hint: "Change the theme, colours, typeface and font files, logo and email footer under Settings → Branding." },
   { cap: "settings.staff", label: "Manage staff directory", hint: "See and edit the staff list (names, extensions, departments and email addresses). Not dial-out PINs." },
+  { cap: "guide.view", label: "About Keevah", hint: "Open the About Keevah page: how to get started, what Keevah can do and what's new." },
+  { cap: "guide.ask", label: "Ask for help", hint: "Ask questions about using Keevah and get answers from its manuals. Questions are sent to Google's Gemini. Includes About Keevah." },
 ];
 const EXTRA_CAPS = new Set<Capability>(EXTRA_ACCESS.map((e) => e.cap));
 
-/** Contacts edit and delete include view, as the API stores them. */
+/** Contacts edit and delete include view, and Ask for help includes About Keevah, as the API stores them. */
 export function withImpliedView(extras: readonly Capability[]): Capability[] {
   const out = new Set(extras);
   if (out.has("contacts.edit") || out.has("contacts.delete")) out.add("contacts.view");
+  if (out.has("guide.ask")) out.add("guide.view");
   return [...out].sort();
 }
 
@@ -109,6 +112,8 @@ export function accessSummary(
   if (extras.includes("appointments.view")) parts.push("Appointments");
   if (extras.includes("branding.manage")) parts.push("Branding");
   if (extras.includes("settings.staff")) parts.push("Staff directory");
+  if (extras.includes("guide.ask")) parts.push("Ask for help");
+  else if (extras.includes("guide.view")) parts.push("About Keevah");
   return parts.join(" · ");
 }
 

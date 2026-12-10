@@ -569,6 +569,9 @@ describe("per-person access and platform defaults", () => {
     expect(eventSummary(event("user.access_changed", { changes: { extra_caps: [[], ["contacts.edit", "contacts.view"]] } }))).toBe(
       "Extra access: none → Add and edit contacts, View contacts",
     );
+    expect(eventSummary(event("user.access_changed", { changes: { extra_caps: [[], ["guide.ask", "guide.view"]] } }))).toBe(
+      "Extra access: none → Ask for help, About Keevah",
+    );
     expect(eventSummary(event("tenant.updated", { changes: { appointments_enabled: [true, false] } }))).toBe("Appointments: on → off");
     expect(eventSummary(event("platform.defaults_updated", { changes: { appointments_enabled: [true, false] } }))).toBe(
       "Appointments: on → off",

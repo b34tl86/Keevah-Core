@@ -18,7 +18,7 @@ from backend.permissions import (
 from tests.conftest import authenticate, make_member
 
 H = {"X-CSRF-Token": "test-csrf-token"}
-ALL_FOUR = ["appointments.view", "branding.manage", "contacts.delete", "contacts.edit", "contacts.view",
+ALL_GRANTABLE = ["appointments.view", "branding.manage", "contacts.delete", "contacts.edit", "contacts.view",
             "guide.ask", "guide.view", "settings.staff"]  # all the grantable ones
 
 
@@ -146,11 +146,11 @@ def test_extras_change_is_audited(owner_client, db, tenant, staff):
 
 
 def test_operator_can_grant_all_four(super_admin_client, db, tenant, staff):
-    assert sorted(c.value for c in PERSON_GRANTABLE) == ALL_FOUR
-    resp = super_admin_client.put(target(tenant, staff), headers=H, json={"extra_caps": ALL_FOUR})
-    assert resp.status_code == 200 and resp.json()["extra_caps"] == ALL_FOUR
-    assert set(ALL_FOUR) <= set(resp.json()["capabilities"])
-    assert membership(db, staff, tenant).extra_caps == ALL_FOUR
+    assert sorted(c.value for c in PERSON_GRANTABLE) == ALL_GRANTABLE
+    resp = super_admin_client.put(target(tenant, staff), headers=H, json={"extra_caps": ALL_GRANTABLE})
+    assert resp.status_code == 200 and resp.json()["extra_caps"] == ALL_GRANTABLE
+    assert set(ALL_GRANTABLE) <= set(resp.json()["capabilities"])
+    assert membership(db, staff, tenant).extra_caps == ALL_GRANTABLE
 
 
 def test_change_applies_on_next_request(app, owner_client, db, tenant, staff):
