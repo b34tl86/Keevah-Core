@@ -132,14 +132,16 @@ describe("GuidePage", () => {
     expect(screen.queryByRole("button", { name: "Ask for help" })).toBeNull();
   });
 
-  it("keeps whether Ask for help is open on the page, for the panel to follow", async () => {
+  it("opens Ask for help as a dialog, and says whether it's open (AskPanel.test.tsx has the panel)", async () => {
     const { user } = renderGuide(makeMe("staff"));
     const ask = screen.getByRole("button", { name: "Ask for help" });
+    expect(ask).toHaveAttribute("aria-haspopup", "dialog");
     expect(ask).toHaveAttribute("aria-expanded", "false");
     await user.click(ask);
     expect(ask).toHaveAttribute("aria-expanded", "true");
-    await user.click(ask);
-    expect(ask).toHaveAttribute("aria-expanded", "false");
+    expect(await screen.findByRole("dialog", { name: "Ask for help" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(ask).toHaveAttribute("aria-expanded", "false"));
   });
 
   it("jumps with real anchor links that move focus to the section's heading", async () => {

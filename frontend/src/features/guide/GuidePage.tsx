@@ -24,6 +24,7 @@ import { Button } from "@/components/ui/button";
 import { useScrollToHash } from "@/hooks/use-scroll-to-hash";
 import { can } from "@/lib/capabilities";
 import { TONE_CLASSES, type Tone } from "@/lib/status";
+import { AskPanel } from "./AskPanel";
 import { FEATURES, STEPS, visible, type Feature, type Step } from "./content";
 import { MANUALS_PATH } from "./guide-api";
 import releases from "./whats-new";
@@ -62,8 +63,9 @@ interface Section {
 export function GuidePage() {
   const me = useUser();
   useScrollToHash();
-  // Ask for help's panel (Task 9 of #62) opens from here; until it does, the button only says whether it's open.
+  const canAsk = can(me, "guide.ask");
   const [asking, setAsking] = useState(false);
+  const askButton = useRef<HTMLButtonElement>(null);
   const steps = visible(STEPS, me);
   const features = visible(FEATURES, me);
   const sections: Section[] = [
@@ -87,8 +89,15 @@ export function GuidePage() {
                 Read the manuals
               </Link>
             </Button>
-            {can(me, "guide.ask") && (
-              <Button type="button" aria-expanded={asking} onClick={() => setAsking((o) => !o)} className="min-h-11 sm:min-h-0">
+            {canAsk && (
+              <Button
+                ref={askButton}
+                type="button"
+                aria-haspopup="dialog"
+                aria-expanded={asking}
+                onClick={() => setAsking(true)}
+                className="min-h-11 sm:min-h-0"
+              >
                 <MessageCircleQuestionMarkIcon data-icon="inline-start" aria-hidden="true" />
                 Ask for help
               </Button>
@@ -96,6 +105,9 @@ export function GuidePage() {
           </>
         }
       />
+      {/* Kept while the page is open, so a closed panel keeps its conversation; and kept open to say so if a question
+          finds the permission gone. */}
+      {(canAsk || asking) && <AskPanel open={asking} onOpenChange={setAsking} returnFocusTo={askButton} />}
 
       <nav
         aria-label="On this page"
