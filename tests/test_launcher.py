@@ -512,6 +512,27 @@ def test_the_self_checks_font_goes_through_the_check():
     launcher.check_fonts()  # from source: the child is this Python, in isolated mode
 
 
+def test_the_self_check_loads_the_guide():
+    """About Keevah (#62): the manuals and the feature list ship in the bundle, and the help chat reads them."""
+    launcher.check_guide()
+
+
+def test_the_self_check_fails_without_the_guide(tmp_path, monkeypatch):
+    from backend.services import guide_corpus
+
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "admin-and-settings.md").write_text("# Admin\n\n## One\n\nText.\n", encoding="utf-8")
+    (tmp_path / "docs" / "using-keevah.md").write_text("# Using\n\n## Two\n\nText.\n", encoding="utf-8")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+    guide_corpus.load.cache_clear()
+    try:
+        with pytest.raises(AssertionError, match="guide"):
+            launcher.check_guide()
+    finally:
+        guide_corpus.load.cache_clear()
+
+
 @POSIX_ONLY
 def test_in_the_package_the_check_runs_as_keevah_fontcheck(tmp_path, monkeypatch):
     """A stand-in for the packaged `keevah` program (this launcher, run from source): brand_fonts starts it with

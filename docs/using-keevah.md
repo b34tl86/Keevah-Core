@@ -1,0 +1,459 @@
+# Using Keevah day to day
+
+How to use Keevah's dashboard for everyday work: returning messages, reading calls, taking a live call, and looking
+after your own account. It is written for receptionists and staff. Setting Keevah up is in the other manual,
+"Administration and settings".
+
+Keevah's AI receptionist answers your organisation's calls. It puts callers through to staff and takes messages, and
+every call it handles is kept in Call logs, usually with a summary. Some messages on screen call the receptionist
+Keeva.
+
+**What you see depends on your role.** Your organisation's Owners and Admins choose each person's role under
+Settings → Roles & permissions, and can give one person extra access. If a page or a button in this guide isn't there
+for you, your role doesn't include it: ask an Owner or Admin. The built-in roles start like this:
+
+| Role | What it includes |
+|---|---|
+| Owner, Admin | Everything in the organisation (only Owners manage other Owners). |
+| Manager | The dashboard, call logs and transcripts (with export), marking messages returned, live calls, blocking numbers, reports, and the staff directory, departments, opening hours and knowledge. |
+| Receptionist | The dashboard, call logs and transcripts, marking messages returned, taking a live call or sending it to the fallback, and blocking numbers. No export and no reports. |
+| Staff | The dashboard, call logs and transcripts, and marking messages returned. Export is off unless an administrator switches it on. |
+
+Someone can also be limited to some departments. They see only those departments' calls, and Call logs says so:
+"You see calls for Sales only. Calls with no department aren't shown."
+
+**Where things are.** On a computer, the menu on the left has **Overview** (your organisation's dashboard), **Call
+logs**, **Appointments** and **Reports**, then **Settings**. Your name at the top right opens **My account** and **Sign
+out**. On a phone, a bar along the bottom has **Dashboard**, **Calls**, **Messages** and **More**; **More** lists the
+other pages you can use.
+
+## Answering and returning messages
+
+When the receptionist can't put a caller through, she offers to take a message. Each message waits in **Messages to
+return** until someone rings the caller back and marks it returned. Test calls are never listed.
+
+### Where messages wait
+
+- **Overview** has a **Messages to return** card with the newest five and how many are waiting. Each message shows who
+  called (their name, or their number), their company, when they called, the first line of their message, and the
+  number to ring.
+- **All messages**, at the top of the card, opens Call logs showing every call with the outcome **Message taken**,
+  returned or not.
+- On a phone, the **Messages** tab shows how many are waiting and lists every message still to return, newest first.
+  **Load more** at the foot shows the next ones.
+
+### Returning a message
+
+1. Select the caller's name to open the call. Read **Message left** and the **AI summary**.
+2. Ring the caller back. The number shown is the one they asked to be called on, or else the one they rang from. On a
+   phone, tap it to ring.
+3. When you've spoken to them, press **Mark as returned**. The message leaves the list, and "Marked as returned"
+   appears for a moment with **Undo**.
+
+On a phone you can also swipe a message to the left for **Call back** and **Mark returned**, or use the menu button at
+the end of its row. An open call has **Call back** and **Mark returned** along the bottom of the screen.
+
+### Putting a message back
+
+A returned message shows **Returned ✓** on its call. Press **Undo** beside it to put it back in the list. On a phone,
+the call's **Mark as waiting** button does the same.
+
+### Who can mark messages
+
+Marking needs "Mark messages as returned". Owners, Admins, Managers, Receptionists and Staff have it. Without it you
+see the messages but not the button. Each change is recorded in the audit log.
+
+## Reading the call logs
+
+**Call logs** lists every call the receptionist handled, newest first: when it started, the caller, the outcome, who it
+was put through to and how long it lasted. Times are in your organisation's time zone; the line under the page title
+names it.
+
+### Finding a call
+
+1. Type in **Search calls**: a caller's name, their company, a reference, or what they called about.
+2. Choose an **Outcome**, if you want one kind of call.
+3. Set the **From** and **To** dates.
+4. **More filters** adds **Caller number**, **Caller name**, **Company**, **Reference** and **Language**, and boxes to
+   show only calls where the caller asked for the receptionist's instructions, return calls, calls that needed
+   attention, or calls that look like spam.
+
+Each filter in use shows as a chip under the filters. Remove one with its cross, or all of them with **Clear all**. On
+a phone, the search box is at the top and **Filter** opens the other filters; **Show calls** closes them.
+
+### What the outcomes and marks mean
+
+| On the call | Meaning |
+|---|---|
+| Completed | Handled by the AI receptionist. |
+| Transferred | Put through to staff. |
+| Message taken | The caller left a message. |
+| Abandoned | The caller hung up early. |
+| Blocked | The number is on a blocklist, so the call was turned away before the AI answered. |
+| Needs attention | The caller seemed frustrated or stuck: they asked for a person, repeated themselves, or were unhappy. |
+| Likely spam | The caller said nothing, or the same number kept making very short calls or rang many times. |
+| Asked for instructions | The caller tried to get the receptionist to read out its instructions or settings, or to ignore its rules. |
+| Test | A test call. |
+| Spoken in Arabic (and so on) | The call wasn't in English only. |
+
+### Reading a call
+
+Select a call to open it. On a computer it opens beside the list; on a phone it fills the screen. It shows:
+
+- The caller's name ("Unknown caller" when they gave none), their company and number, and the outcome.
+- The details: **Started**, **Duration**, **Reference**, **Reason**, **Transferred to** and **Callback number**, and,
+  when there's something to say, **Transfer** (each try at putting the caller through), **How it ended**, **Why it
+  needed attention**, **Likely spam**, **Return call**, **Caller ID received** and **Staff**.
+- **AI summary** and **Action items**.
+- **Message left**, when the caller left one.
+- **Appointments** booked, moved or cancelled on the call, if you can see appointments.
+- **Transcript**: everything said, each line marked with the receptionist's name or **Caller**, and the time into the
+  call. On a phone, tap **Transcript** to open it.
+
+If your access doesn't include transcripts, the call says "Transcripts are hidden for you. Ask an admin if you need
+them."
+
+Along the top of a call are **Copy link**, which copies the call's address for a colleague who can also see calls, and,
+depending on your role, **Resend summary email**, **Email to a member**, **Block this number** and **Mark as
+returned**. Close the call with its cross or the Esc key to go back to the list, with your filters as they were.
+
+### Exporting calls
+
+With "Export call logs", **Export CSV** at the top of Call logs downloads the calls that match your filters as a
+spreadsheet. Owners, Admins and Managers have it; Staff only when an administrator switches it on for them.
+
+## Taking over a live call
+
+While the receptionist is on a call, you can take the caller yourself on your own phone, or send them to your
+organisation's fallback extension. Both need your organisation to allow it: an Owner, Admin or Manager ticks "Let
+staff send live calls to the fallback" under Settings → Departments. While it's off, the buttons don't appear.
+
+- **Take call** needs "Take a call to their own phone", and **Send to fallback** needs "Send a call to the fallback".
+  Owners, Admins, Managers and Receptionists have both. Staff don't.
+- **Send to fallback** shows only when your organisation has a fallback extension.
+
+### Seeing calls in progress
+
+- **On a computer:** **Overview** has a **Live calls** card. Each call shows the caller, why they're calling and how long
+  they've been on. A caller who seems frustrated or stuck is marked **Needs attention** in red, with the reason. Select
+  a call to open it.
+- **On a phone:** while anyone is on the line, a strip above the bottom bar says "1 on the line now" (or however many)
+  on every page. Tap it to open **On the line now**.
+
+An open call shows what the receptionist has found out so far, such as **Caller number**, **Company**, **Reason for
+calling** and **Transfer target**.
+
+### Take the call to your own phone
+
+1. Open the call and press **Take call** (it shows your extension, for example **Take call (ext 204)**).
+2. The receptionist tells the caller she's putting them through, and your phone rings. The button says **Ringing your
+   phone (ext 204)…**.
+3. Answer your phone. "The caller is through to you on extension 204" confirms it.
+
+If you don't answer, the receptionist goes back to the caller and offers to take a message.
+
+If Keevah doesn't have your extension yet, it asks for it first: type it under **Your extension** (digits only, like
+204) and press **Save and take call**. It's kept under My account → Your extension for next time. On a phone, the strip
+at the bottom also has a **Take** button that rings your phone straight away, once your extension is saved.
+
+### Send the call to the fallback extension
+
+1. Open the call and press **Send to fallback** (for example **Send to fallback (ext 100)**).
+2. Confirm with **Send to 100**, or press **Keep with Keeva** to leave the call as it is.
+3. The receptionist tells the caller she's putting them through, and the extension rings. The caller is connected once
+   someone answers. If nobody does, the receptionist comes back and offers to take a message.
+
+### One person at a time
+
+Only one person can move a call. While someone is putting it through, the call shows **Being put through by** with their
+name, and the buttons are greyed out for everyone else. Someone who tries at the same moment is told, for example,
+"Already taken by Sam Lee."
+
+### After the call
+
+On a computer, an ended call stays in **Live calls** for a moment as **Summarising…**. If you have it open, it then
+says **Summary & call record ready**, and **View log** opens it in Call logs. The call says who moved it, for example
+"Taken by Sam Lee (Receptionist) at 10:42" or "Sent to the fallback by Sam Lee" ("… tried to take it · no answer" when
+nobody answered).
+
+## Appointments
+
+If your organisation uses appointment booking, the receptionist books, moves and cancels appointments in the
+organisation's Google or Microsoft 365 calendar during calls. A caller who gives an email address gets a confirmation
+by email. **Appointments** in the menu lists the bookings.
+
+It needs "View appointments": Owners and Admins have it, and an Owner or Admin can give it to anyone else, as a role
+permission or as extra access. It shows only while appointments are switched on for your organisation.
+
+### Seeing appointments
+
+1. Open **Appointments**.
+2. Choose **Upcoming**, **Past** or **All**.
+3. Each appointment shows **When**, **Type**, **Caller**, **Number** and **Status** (**Booked** or **Cancelled**). Times
+   are in each appointment's own time zone.
+4. Press **View call** to open the call it was booked on. On a phone, tap the appointment.
+
+### Appointments on a call
+
+A call's page has an **Appointments** part when an appointment was booked, moved or cancelled on it, for example "On
+this call: booked, then rescheduled from Mon 17 Nov, 09:00". **All appointments** opens the full list.
+
+### What the list can't do
+
+The list shows bookings only: you can't book, move or cancel an appointment from the dashboard. Callers do that with
+the receptionist on a call. Connecting calendars and choosing appointment types and hours are for Owners and Admins,
+under Settings → Appointments.
+
+## Reports
+
+**Reports** has ready-made reports of your calls. It needs "View reports": Owners, Admins and Managers have it.
+
+| Report | What it shows |
+|---|---|
+| Department summary | Calls and outcomes by department, with peak hours. |
+| Messages and missed calls | Messages taken and calls that hung up, and whether each was returned. |
+| Put through | Calls put through, by person and by department, and the tries nobody answered. |
+| Call detail | Every call, one row each. |
+| Period summary | Calls by day, week or month, with the change on the period before. |
+| Peak hours | Calls by weekday and hour, on the organisation's clock. |
+| Top and repeat callers | Callers who rang more than once, most calls first. |
+| Caller history | Every call from one number. |
+| Spam and blocked | Blocked calls and likely spam, and why. |
+| Staff dial-out | Outside calls staff made through Keeva, by person. |
+
+### Opening a report
+
+1. Open **Reports** and choose a report under **Ready-made**.
+2. Change what it covers with the chips under the title. Select a chip, such as **Date**, to change it, or press **Add
+   filter** for another, such as **Departments**, **Outcomes** or **Caller name**.
+3. Select a column heading to sort by it, where the column allows.
+4. Press **Print** to print it, or **Download** and choose **PDF**, **Excel** or **CSV** (this needs "Download
+   reports").
+
+**Caller history** first asks for a **Caller number**: type it and press **Show calls**.
+
+A download of 5,000 rows or more is prepared in the background: "Preparing your download. Find it under Downloads on
+the Reports page." It appears under **Downloads** at the foot of the Reports page, and is kept for 24 hours.
+
+### Saving a report as a template
+
+With "Build and save reports" (Owners, Admins and Managers):
+
+1. Open a report and set its filters.
+2. Press **Save as template** and give it a **Name**.
+3. If you can share templates, choose roles or departments under **Share with (optional)**. Everyone it's shared with
+   sees only the calls their own access allows.
+4. Press **Save template**. It's listed under **My templates** on the Reports page.
+
+Templates that others shared with you are under **Shared with me**. **New report**, at the top of the Reports page,
+builds a report of your own: its columns, grouping and layout.
+
+### Emailing a report on a schedule
+
+With "Schedule reports" (Owners, Admins and Managers):
+
+1. Open a saved template from **My templates** or **Shared with me**.
+2. Press **Schedule an email**.
+3. Under **Send**, choose **Daily**, **Weekly** or **Monthly**, then the day and the time (**At**, in the organisation's
+   time zone).
+4. Under **To**, tick who gets it. They must be members of the organisation; sending to anyone but yourself needs
+   "Share report templates".
+5. Under **As**, choose **A link** or **An attachment** (then the **File**: PDF, Excel or CSV).
+6. Press **Save schedule**. It's listed under **Scheduled emails** on the template's page.
+
+A template with fixed dates of its own can't be scheduled, and a report on "this month" or "last month" can only go
+monthly. To stop getting a report someone emails you, see "Reports emailed to me" under Your account.
+
+## Finding someone in the staff directory
+
+**Settings → Staff directory** lists the people callers can ask for by name, with their extension, department and
+email. It opens for people with "Manage staff directory": Owners, Admins and Managers, and anyone an Owner or Admin
+gives it to, as a role permission or as extra access. Receptionists and Staff don't have it unless they're given it.
+
+The same page is where the list is edited, but finding, filtering and sorting only change what you see, never the list
+itself.
+
+### Find a person
+
+1. Open **Settings**, then **Staff directory** (under Routing). On a phone, open **More**, then **Settings**.
+2. Type in the find box. The list narrows as you type. It looks at the name, extension, department and email, and
+   ignores capitals and accents.
+3. Press **Filter** to narrow it further by **Department**, **Email** (**Has an email** or **No email**) or **Extension
+   warnings**. People who look after dial-out PINs also see **Dial-out PIN**.
+4. While you find or filter, the list says "Showing 3 of 40" (for example). **Clear** shows everyone again.
+
+### Sort and download
+
+- Select **Name**, **Extension**, **Department** or **Email** to sort by it; select it again to reverse. **Saved
+  order** puts the list back in the order it was saved in.
+- **Download** → **Shown rows (CSV)** saves the people you're looking at as a spreadsheet.
+- What you typed, filtered and sorted is kept while the browser tab stays open, so the list is as you left it when you
+  come back to it.
+
+If you can email calls, the **Email to a member** dialog also lists staff-directory people: see "Emailing a call to a
+colleague".
+
+## Emailing a call to a colleague
+
+You can email a call to members of your organisation, and to people on its staff directory, from the call's page. It
+needs "Email and share calls": Owners and Admins have it, and so does any role an Owner or Admin gives it to.
+
+### Send a call
+
+1. Open the call in **Call logs**.
+2. Press **Email to a member**. The dialog **Email this call to a member** opens.
+3. Under **Send to**, press **Choose members**. The list has the organisation's **Members** first, then a **Staff
+   directory** group; type in **Find by name or email** to find someone. Tick each person, up to 10.
+4. Under **Include**, tick what to send:
+   - **Caller details**: name, company, phone number, callback number and reference.
+   - **Summary**: what the call was about, action items and any voicemail.
+   - **Transcript**: everything said on the call.
+5. Press **Send email**. "Sent to sam@example.com", or "Sent to 3 people", confirms it.
+
+### Who gets what
+
+- Each person gets their own email, at the address on their Keevah account or in the staff directory. You can't type
+  an address. Members' emails link to the call in Keevah; staff-directory people's don't.
+- The transcript goes only to members who can read transcripts, and only if you can read them yourself. Choosing
+  someone who can't, or anyone from the staff directory, turns **Transcript** off and says why. Staff-directory people
+  get the caller details and summary only, because they have no Keevah account.
+- Staff-directory people are listed only when their email is on a work domain that one of your Owners or Admins
+  already signs in with. People with a personal address aren't listed: "Staff with a personal address (Gmail,
+  Outlook…) aren't listed. Invite them as a member to send them calls."
+- If someone's address in the staff directory changed while the dialog was open, nothing is sent and the dialog says
+  so ("Sam Lee's email address changed: check and send again."). They're unticked and everyone else stays ticked;
+  choose them again to see the new address, then press **Send email**.
+- If the call can't be sent, the dialog says why. Every email sent is recorded in the audit log.
+
+### Other ways to share a call
+
+- **Resend summary email** sends the call's summary email again to your organisation's summary recipient (set under
+  Settings → Email summaries). "Summary sent to …" confirms it. It needs the same permission.
+- **Copy link** copies the call's address. A colleague who can see calls opens it after signing in; anyone who can't
+  see that call gets "Call not found".
+
+## Blocking a number
+
+Blocking stops spam and nuisance callers: calls from a blocked number never reach the receptionist, and they don't
+count as AI usage. It needs "Block callers": Owners, Admins, Managers and Receptionists have it. You find blocked
+numbers under **Settings → Blocked numbers**.
+
+Some numbers are never blocked: staff extensions, contacts that staff dial or an admin added, and numbers on the allow
+list.
+
+### Block the caller from a call
+
+1. Open the call in **Call logs**.
+2. Press **Block this number**.
+3. Keevah asks "Block 050 123 4567?" (the caller's number). Press **Block**.
+
+"… blocked. Their calls won't reach the receptionist." confirms it. On a computer, a call marked **Likely spam** also
+has a **Block** button on its row in Call logs. A call that showed no number can't be blocked, so it has no button.
+
+### Block or allow a number yourself
+
+1. Open **Settings**, then **Blocked numbers** (under Routing).
+2. Under **Add a number**, type the **Number**. Digits, spaces, `+`, `-`, brackets and dots are fine.
+3. Choose the **Match**: **This number**, or **Every number starting with it** to block a prefix.
+4. Choose the **List**: **Block**, or **Always allow** to make sure a number always gets through. A prefix can only be
+   blocked.
+5. Add a **Note (optional)** if it helps, then press **Block** (or **Add to allow list**).
+
+Keevah refuses a staff extension ("That's a staff extension. Staff are never blocked."), a number saved in Contacts
+that staff dial or an admin added, a number on the allow list ("That number is on the allow list. Remove it there
+first."), and a number that's already listed.
+
+### Unblock a number
+
+1. Open **Settings → Blocked numbers**.
+2. In the **Blocklist**, press the bin button beside the number.
+3. Press **Unblock**. Calls from it reach the receptionist again.
+
+To take a number off the **Allow list**, press its bin button, then **Remove**. Each list shows when and how a number
+was added ("Added here", "Blocked from a call" or "Auto-blocked as likely spam") and by whom, and the blocklist shows
+**Calls blocked**.
+
+### What blocked callers hear
+
+**What blocked callers get** on the same page says what happens to a blocked caller: **Hang up**, **Play a short
+message, then hang up**, or **Send to the fallback extension**. Only Owners and Admins can change it. Blocked calls are
+still listed in Call logs, with the outcome **Blocked**.
+
+## Your account
+
+**My account** is under your name at the top right (on a phone, the round button with your initials). It holds your
+details, your password and how you sign in.
+
+### Your details
+
+1. Under **Profile**, change your **Name** or **Phone (optional)** and press **Save**.
+2. To change your email address, press **Change email**. Type the **New email address** and your **Current password**,
+   and press **Change email**. If Keevah asks you to **Check your email**, type the **Code from the email** sent to the
+   new address and press **Confirm**. Your other devices are signed out.
+
+Your **Role** and **Organisation** are shown there too. If either is wrong, ask an administrator.
+
+### Changing your password
+
+1. Under **Password**, type your **Current password**.
+2. Type the **New password**, and again under **Confirm new password**.
+3. Press **Change password**. You stay signed in on this browser; everywhere else is signed out.
+
+### If you forget your password
+
+1. On the sign-in page, press **Forgot password?** (it's there when Keevah can send email).
+2. Type your **Work email** and press **Send code**.
+3. Type the **Code from the email**, then your **New password** twice, and press **Change password**. The code works for
+   15 minutes; **Send a new code** sends another.
+4. Sign in with your new password.
+
+If there's no **Forgot password?** link, ask an Owner or Admin of your organisation to set a new password for you. They
+can also reset your two-step sign-in if you lose your phone and your recovery codes. If your login also belongs to
+another organisation, an operator (who runs Keevah for every organisation) does it instead.
+
+### Two-step sign-in
+
+Two-step sign-in asks for a code from your phone as well as your password, so a stolen password alone can't get into
+your account.
+
+1. Under **Two-step sign-in**, press **Set up**.
+2. Type your **Current password** and press **Continue**.
+3. Scan the code with an authenticator app on your phone, type the **Code from the app**, and press **Turn on**.
+4. Save your recovery codes with **Copy** or **Download**, tick **I've saved these codes somewhere safe**, and press
+   **Done**. Your other devices are signed out.
+
+From then on, signing in asks for the **6-digit code** from the app. If you don't have your phone, press **Use a
+recovery code instead**: each recovery code works once. **New recovery codes** makes a fresh set, and **Turn off**
+switches two-step sign-in off, unless it's required for you.
+
+### Signed-in devices
+
+**Signed-in devices** lists where your account is signed in; "This browser" is the one you're using. Press **Sign out**
+beside a device to sign it out, or **Sign out other devices** for all of them. If you don't recognise a device, sign it
+out and change your password.
+
+### Your extension
+
+**Your extension** holds your own phone's extension in each organisation you belong to, for **Take call** on a live
+call. Type it under "My extension in …" (digits only) and press **Save**. Leave it blank if you don't take calls there.
+
+### Reports emailed to me
+
+**Reports emailed to me** lists reports someone set up to email you. Press **Stop**, then **Stop getting it**, for any
+you don't want. Whoever set it up can add you again.
+
+### Recent activity
+
+**Recent activity** lists sign-ins and changes to your account, newest first.
+
+### Light or dark theme
+
+- **On a computer:** press the sun or moon button in the top bar and choose **Light**, **Dark** or **System** (System
+  follows your computer's setting).
+- **On a phone:** press the button with your initials at the top right, and choose under **Theme**.
+
+The choice is kept in this browser only. Your organisation's colours and logo are set by an administrator.
+
+### Signing out
+
+Press your name at the top right (on a phone, your initials) and choose **Sign out**.
