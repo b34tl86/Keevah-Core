@@ -111,12 +111,46 @@ def test_prompt_carries_only_the_ranked_sections_and_the_fixed_instruction(owner
         assert rule in guide_ask.INSTRUCTION
 
 
+def _listed(contents: str, header: str) -> list[str]:
+    """The lines of one of the prompt's page lists: those after its header, up to the next blank line."""
+    lines = contents.split(header + "\n", 1)[1].split("\n\n", 1)[0].splitlines()
+    return [] if lines == ["(none)"] else lines
+
+
 def test_the_pages_offered_are_those_the_person_can_open(owner_client, staff_client, gemini):
     ask(owner_client)
     ask(staff_client)
     owners, staffs = (c["contents"] for c in gemini.calls)
     assert "[[page:/settings/members]]" in owners and "[[page:/settings/members]]" not in staffs
     assert "[[page:/call-logs]]" in owners and "[[page:/call-logs]]" in staffs
+    assert _listed(owners, guide_ask.CLOSED_PAGES) == []
+    # Staff can't open these pages of features.json: named without a token, for "an administrator can do it".
+    assert _listed(staffs, guide_ask.CLOSED_PAGES) == [
+        "Setup", "Staff directory", "Knowledge", "Appointments", "Reports", "Branding", "Members"]
+    assert all(line.startswith("[[page:/") for line in _listed(staffs, guide_ask.OPEN_PAGES))
+
+
+def test_staff_asking_about_members_get_the_members_page_as_one_they_cant_open(staff_client, gemini):
+    question = "How do I invite a member to our organisation?"
+    assert guide_search.rank(question, guide_corpus.load())
+    ask(staff_client, question)
+    contents = gemini.calls[0]["contents"]
+    assert "Members" in _listed(contents, guide_ask.CLOSED_PAGES)
+    assert "[[page:/settings/members]] Members" not in _listed(contents, guide_ask.OPEN_PAGES)
+
+
+def test_a_super_admin_asking_about_hours_is_not_told_to_defer_to_an_administrator(super_admin_client, gemini):
+    question = "How do I change the business hours?"
+    assert guide_search.rank(question, guide_corpus.load())  # the model is asked
+    assert ask(super_admin_client, question).status_code == 200
+    contents = gemini.calls[0]["contents"]
+    assert _listed(contents, guide_ask.CLOSED_PAGES) == []
+    assert len(_listed(contents, guide_ask.OPEN_PAGES)) == len(guide_ask.pages())
+    # Opening hours isn't a page of features.json: the instruction has the model name it in words, and says only the
+    # second list's pages are ones the person can't open.
+    instruction = guide_ask.INSTRUCTION
+    assert "isn't in the list is one this person can't open" not in instruction
+    assert "second list" in instruction and "don't say the person can't open it" in instruction
 
 
 def test_below_min_score_returns_fixed_message_and_makes_no_model_call(owner_client, gemini):
@@ -216,6 +250,37 @@ def test_the_manuals_angle_bracket_words_stay_and_real_tags_go(owner_client, gem
         "<data folder>/exports. Bold link box s.\nLeft open\n"
         "Staff directory and and alert(1) and alert(2).")
     assert body["links"] == [{"label": "Open Staff directory", "to": "/settings/staff"}]
+
+
+NUL, SOH = chr(0), chr(1)
+PROBES = [
+    "<<b>img src=x onerror=alert(1)>", "<i<b>mg src=x onerror=alert(1)>", "<scr<b>ipt>alert(1)</script>",
+    "<im**g src=x onerror=alert(1)>", "<im`g src=x onerror=alert(1)>", "<*img* src=x onerror=alert(1)>",
+    f"<im{NUL}g src=x onerror=alert(1)>", f"<scr{SOH}ipt>alert(1)</script>", "java**script:alert(1)",
+    f"java{NUL}script:alert(1)", "<xss/autofocus/tabindex=1/onfocus=alert(1)>", "<svg/onload=alert(1)",
+    "<img src=x onerror=alert(1) <b>x", "<IMG\nSRC=x\nONERROR=alert(1)>", "<sc<scr<b>ipt>ript>alert(1)</script>",
+    "[x](javascript:alert(1))",
+]
+
+
+@pytest.mark.parametrize("probe", PROBES)
+def test_markup_hidden_inside_other_marks_is_stripped_too(probe):
+    # A tag left open runs to the end of its line, as a browser would read it: "Done." is on a line of its own.
+    text, _links = guide_ask.tidy(f"Press <Enter> on <id> at <PUBLIC_BASE_URL> in <data folder>. {probe}\nDone.",
+                                  frozenset(Cap))
+    for banned in ("<img", "<script", "<svg", "onerror=", "onload=", "onfocus=", "javascript:"):
+        assert banned not in text.lower(), (probe, text)
+    assert text.startswith("Press <Enter> on <id> at <PUBLIC_BASE_URL> in <data folder>.") and text.endswith("Done.")
+
+
+@pytest.mark.parametrize(("reply", "answer"), [
+    ("Open Staff directory [[page:/settings/staff", "Open Staff directory"),
+    ("Open it [[page:/settings/staff] now.", "Open it now."),
+    ("[[none] The guide doesn't cover that.", "The guide doesn't cover that."),
+    ("See [the page](javascript:alert(1)) here.", "See the page here."),
+])
+def test_token_fragments_and_script_links_are_taken_out(reply, answer):
+    assert guide_ask.tidy(reply, frozenset(Cap)) == (answer, [])
 
 
 # --- what the person sends
@@ -369,6 +434,10 @@ def test_thought_parts_never_reach_the_answer(owner_client, gemini):
     ("gemini-2.5-flash", None, 0),
     ("gemini-2.5-flash-lite", None, 0),
     ("gemini-2.5-pro", None, 128),  # can't be switched off: its least
+    # Aliases name no version: LOW, and a model that refuses it is asked again without.
+    ("gemini-flash-latest", types.ThinkingLevel.LOW, None),
+    ("gemini-pro-latest", types.ThinkingLevel.LOW, None),
+    ("gemini-flash-lite-latest", types.ThinkingLevel.LOW, None),
 ])
 def test_thinking_is_kept_to_the_least_the_model_allows(model, level, budget):
     config = guide_ask.thinking(model)
