@@ -127,3 +127,15 @@ A reviewer read this design cold and asked what it would need to know. These are
 - **Calling Gemini.** `guide_ask.py` makes its own small call with the key from `gemini_key.current()`, in the style of `knowledge/ask.py` (same client setup and timeout handling) but with its own instruction. It does not reuse `gemini_answerer`, whose instruction is for a caller's question.
 - **Size budget.** `check-build.mjs` measures gzip, as the 198.1 KB figure does.
 - **What's new parsing.** Summary is the sentence under the version heading. A bullet's title is its bold lead when it has one; a bullet without one has no title and shows as plain text. `(#123)` references are removed. Sections named Fixed show under a "Fixed" label.
+
+## Answers follow the manual (approved 2026-12-10)
+
+The user's rule: **answers must be as per the manuals.**
+
+1. **The manual is the only source.** The prompt carries only retrieved manual sections. The instruction forbids general knowledge, web knowledge and guessing.
+2. **Every answer shows its source.** The response carries `sources: [{title, anchor}]` (the manual sections used), shown under the answer as "From the manual: Settings → Staff directory", each linking to that section in the guide page's reading view.
+3. **Answers stay close to the manual's wording and order of steps.** Temperature 0.1. Steps are numbered as in the manual. The instruction says to keep the manual's own words for button and page names.
+4. **When the manual doesn't cover it, the answer says so** and names the closest section: "The guide doesn't cover that. The closest section is …". The retrieval step has a minimum relevance score; below it, no model call is made and this fixed message is returned (cheaper, and it cannot invent).
+5. **Two manuals.** `docs/admin-and-settings.md` (administrators) and a new `docs/using-keevah.md` ("Using Keevah day to day": answering and returning messages, reading call logs, appointments, reports, the staff list, emailing a call; written for receptionists and staff, in the same plain style, only describing what the product does today). The chat reads both; both ship in the package.
+6. **A reading view.** `/about/guide/<section>` shows a manual section as a page, so source links have somewhere to go. It is the same Markdown, rendered with the app's own typography, lazy, and visible with `guide.view`.
+7. **Evaluation before release.** The builder runs the evaluation script (20 typical questions: 10 administrator, 10 day-to-day, plus 5 out-of-scope) against the real model and records each answer, its sources and whether it stayed inside the manual. The owner reads it before the feature is released.
