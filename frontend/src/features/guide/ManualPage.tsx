@@ -2,8 +2,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeftIcon, ArrowRightIcon, ChevronRightIcon } from "lucide-react";
 import { Link, useParams } from "react-router";
-import { EmptyState, ErrorState } from "@/components/common/states";
-import { useDocumentTitle } from "@/components/common/PageHeader";
+import { ErrorState } from "@/components/common/states";
+import { PageHeader, useDocumentTitle } from "@/components/common/PageHeader";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/errors";
 import { ManualBlocks } from "./ManualBlocks";
@@ -11,8 +11,9 @@ import { MANUALS_PATH, sectionPath, sectionQuery, sectionsQuery } from "./guide-
 
 const LINK =
   "inline-flex min-h-11 items-center gap-1 rounded-sm text-sm font-medium text-tone-info-fg underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 sm:min-h-8";
+const NOT_FOUND = "That section isn't in the manuals";
 const CRUMB =
-  "rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50";
+  "inline-flex min-h-11 items-center rounded-sm underline-offset-4 sm:min-h-0 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50";
 
 const BackLink = () => (
   <Link to={MANUALS_PATH} className={LINK}>
@@ -32,7 +33,7 @@ export function ManualPage() {
   const section = useQuery(sectionQuery(anchor));
   const sections = useQuery(sectionsQuery());
   const missing = section.error instanceof ApiError && section.error.status === 404;
-  useDocumentTitle(missing ? "Not found" : (section.data?.title ?? "Manuals"));
+  useDocumentTitle(missing ? NOT_FOUND : (section.data?.title ?? "Manuals"));
 
   if (section.isPending) {
     return (
@@ -45,11 +46,10 @@ export function ManualPage() {
   if (section.isError) {
     if (missing) {
       return (
-        <EmptyState
-          title="That section isn't in the manuals"
-          description="It may have been renamed. Pick it from the list."
-          action={<BackLink />}
-        />
+        <div className="space-y-4">
+          <PageHeader title={NOT_FOUND} description="It may have been renamed. Pick it from the list." />
+          <BackLink />
+        </div>
       );
     }
     return <ErrorState error={section.error} title="Couldn't load this section" onRetry={() => void section.refetch()} />;
@@ -92,6 +92,14 @@ export function ManualPage() {
         aria-label="Other sections"
         className="flex flex-col gap-2 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-between"
       >
+        {sections.isError && (
+          <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+            Couldn't load the other sections.
+            <button type="button" onClick={() => void sections.refetch()} className={LINK}>
+              Try again
+            </button>
+          </p>
+        )}
         {prev ? (
           <Link to={sectionPath(prev.anchor)} className={LINK}>
             <ArrowLeftIcon className="size-4 shrink-0 rtl:rotate-180" aria-hidden="true" />

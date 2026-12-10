@@ -47,6 +47,7 @@ export const sectionsQuery = () =>
   queryOptions({
     queryKey: guideKeys.sections,
     queryFn: ({ signal }) => api.get<SectionSummary[]>("/api/guide/sections", undefined, signal),
+    select: inReadingOrder,
   });
 
 export const sectionQuery = (anchor: string) =>
@@ -63,3 +64,9 @@ export const MANUALS: { id: Manual; title: string }[] = [
 
 /** A section's page. */
 export const sectionPath = (anchor: string) => `${MANUALS_PATH}/${encodeURIComponent(anchor)}`;
+
+/** The sections as the index shows them: manual by manual in MANUALS order, each manual in the server's order. The
+ * server lists the administration manual first, so previous and next would cross the wrong boundary without this. */
+export function inReadingOrder(sections: SectionSummary[]): SectionSummary[] {
+  return MANUALS.flatMap((m) => sections.filter((s) => s.manual === m.id));
+}

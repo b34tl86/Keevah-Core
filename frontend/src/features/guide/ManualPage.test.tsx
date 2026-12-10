@@ -51,7 +51,7 @@ const detail = (anchor: string): Section => {
 
 function mock() {
   server.use(
-    http.get("/api/guide/sections", () => HttpResponse.json(SUMMARIES)),
+    http.get("/api/guide/sections", () => HttpResponse.json([...SUMMARIES.slice(2), ...SUMMARIES.slice(0, 2)])),
     http.get("/api/guide/sections/:anchor", ({ params }) => {
       const s = SUMMARIES.find((x) => x.anchor === params.anchor);
       return s ? HttpResponse.json(detail(s.anchor)) : HttpResponse.json({ detail: "Not found" }, { status: 404 });
@@ -87,6 +87,7 @@ describe("the manuals' index", () => {
     await userEvent.type(screen.getByRole("searchbox"), "people");
     expect(screen.getByRole("link", { name: /Staff and roles/ })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Messages/ })).toBeNull();
+    expect(screen.getByText("1 of 4 sections")).toBeInTheDocument();
     await userEvent.type(screen.getByRole("searchbox"), "zzzz");
     expect(screen.getByText("No section matches")).toBeInTheDocument();
   });
@@ -175,6 +176,90 @@ describe("a manual section", () => {
     open("/about/guide/using-calls", withCaps(makeMe("staff"), { remove: ["guide.view", "guide.ask"] }));
     expect(await screen.findByText("You don't have permission to view this page")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { level: 1, name: "Calls" })).toBeNull();
+  });
+
+  it("follows the index order though the server lists the administration manual first", async () => {
+    mock();
+    open("/about/guide/admin-cafe");
+    await screen.findByRole("heading", { level: 1, name: "Café hours" });
+    expect(screen.getByRole("link", { name: /Previous: Staff and roles/ })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Next:/ })).toBeNull();
+  });
+
+  it("crosses from the first manual to the second", async () => {
+    mock();
+    open("/about/guide/using-messages");
+    expect(await screen.findByRole("link", { name: /Next: Staff and roles/ })).toBeInTheDocument();
+  });
+
+  it.each([
+    "/\t/evil.com",
+    "/ x",
+    "https://a.com@evil.com",
+    "https://evil.com\\x",
+    "//evil.com",
+    "/\\evil.com",
+    "javascript:alert(1)",
+    "data:text/html,x",
+    "http://example.com",
+    "mailto:a@b.com",
+  ])("prints %j as text, not a link", async (href) => {
+    mock();
+    server.use(
+      http.get("/api/guide/sections/using-calls", () =>
+        HttpResponse.json({ ...detail("using-calls"), blocks: [{ type: "paragraph", inlines: [t("bad link", { href })] }] }),
+      ),
+    );
+    open("/about/guide/using-calls");
+    await screen.findByText("bad link");
+    expect(screen.queryByRole("link", { name: "bad link" })).toBeNull();
+  });
+
+  it("wraps a 300-character unbroken string on a phone", async () => {
+    setWidth(390);
+    mock();
+    const long = "x".repeat(300);
+    server.use(
+      http.get("/api/guide/sections/using-calls", () =>
+        HttpResponse.json({
+          ...detail("using-calls"),
+          blocks: [
+            { type: "heading", level: 4, text: long },
+            { type: "paragraph", inlines: [t(long)] },
+            { type: "list", ordered: false, depth: 0, items: [[t(long)]], start: null },
+            { type: "table", header: [[t("A")]], rows: [[[t(long)]]] },
+          ],
+        }),
+      ),
+    );
+    open("/about/guide/using-calls");
+    await screen.findByRole("heading", { level: 1, name: "Calls" });
+    expect(screen.getByRole("heading", { level: 3 }).className).toContain("break-words");
+    const wrapped = screen.getAllByText(long).map((el) => el.closest("h3, p, ul, td")!.className);
+    expect(wrapped).toHaveLength(4);
+    for (const c of wrapped) expect(c).toContain("break-words");
+    expect(screen.getByRole("table").parentElement!.className).toContain("overflow-x-auto");
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
+  });
+
+  it("names a table by its number and the heading it comes under", async () => {
+    mock();
+    open("/about/guide/using-calls");
+    expect(await screen.findByRole("region", { name: "Table 1: A small heading" })).toBeInTheDocument();
+  });
+
+  it("offers to retry when the other sections can't be loaded", async () => {
+    mock();
+    server.use(http.get("/api/guide/sections", () => HttpResponse.json({ detail: "boom" }, { status: 500 })));
+    open("/about/guide/using-calls");
+    await screen.findByRole("heading", { level: 1, name: "Calls" });
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeInTheDocument();
+  });
+
+  it("gives the not-found page a heading", async () => {
+    mock();
+    open("/about/guide/nope");
+    expect(await screen.findByRole("heading", { level: 1, name: "That section isn't in the manuals" })).toBeInTheDocument();
   });
 
   it("fits a 390 px phone, a wide table scrolling inside its own wrapper", async () => {

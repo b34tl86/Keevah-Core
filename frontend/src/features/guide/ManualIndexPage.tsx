@@ -40,6 +40,11 @@ export function ManualIndexPage() {
           className="h-11 ps-9 sm:h-9"
         />
       </div>
+      {sections.data && sections.data.length > 0 && (
+        <p className="text-sm text-muted-foreground" aria-live="polite">
+          {q ? `${shown.length} of ${sections.data.length} sections` : `${sections.data.length} sections`}
+        </p>
+      )}
       {sections.isPending ? (
         <div className="space-y-2" aria-busy="true">
           <Skeleton className="h-8 w-64" />
@@ -48,6 +53,8 @@ export function ManualIndexPage() {
         </div>
       ) : sections.isError ? (
         <ErrorState error={sections.error} title="Couldn't load the manuals" onRetry={() => void sections.refetch()} />
+      ) : sections.data.length === 0 ? (
+        <EmptyState title="No manuals yet" description="There are no sections to read." />
       ) : shown.length === 0 ? (
         <EmptyState
           title="No section matches"

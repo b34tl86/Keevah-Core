@@ -5,6 +5,10 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 import type { Block, Inline } from "./guide-api";
 
+/** The same test as the server's safe_href (guide_blocks.py): a page of the dashboard, or an https address. */
+const LOCAL_HREF = /^\/(?![/\\])[^\s<>"'`\\]*$/;
+const WEB_HREF = /^https:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?(?:[/?#][^\s<>"'`\\]*)?$/;
+
 const LINK =
   "rounded-sm text-tone-info-fg underline underline-offset-4 outline-none hover:no-underline focus-visible:ring-3 focus-visible:ring-ring/50";
 
@@ -15,14 +19,14 @@ function InlineRun({ inline }: { inline: Inline }) {
   }
   if (inline.bold) node = <strong className="font-semibold">{node}</strong>;
   const href = inline.href;
-  if (href && /^\/(?![/\\])/.test(href)) {
+  if (href && LOCAL_HREF.test(href)) {
     return (
       <Link to={href} className={LINK}>
         {node}
       </Link>
     );
   }
-  if (href && href.startsWith("https://")) {
+  if (href && WEB_HREF.test(href)) {
     return (
       <a href={href} target="_blank" rel="noopener noreferrer" className={LINK}>
         {node}
@@ -45,16 +49,16 @@ function Inlines({ inlines }: { inlines: Inline[] }) {
 /** Indent per depth, in logical units, so a right-to-left page indents from the right. */
 const INDENT = ["", "ms-6", "ms-12", "ms-[4.5rem]", "ms-24"];
 
-function ManualBlock({ block }: { block: Block }) {
+function ManualBlock({ block, tableLabel }: { block: Block; tableLabel: string }) {
   switch (block.type) {
     case "heading": {
       // The section's title is the h1 and the page has no h2 of its own: a heading inside a section is an h3, deeper ones h4.
       const Tag = block.level <= 4 ? "h3" : "h4";
-      return <Tag className="mt-6 font-heading text-base font-semibold text-balance">{block.text}</Tag>;
+      return <Tag className="mt-6 font-heading text-base font-semibold text-balance break-words">{block.text}</Tag>;
     }
     case "paragraph":
       return (
-        <p className="leading-7 text-pretty">
+        <p className="min-w-0 leading-7 text-pretty break-words">
           <Inlines inlines={block.inlines} />
         </p>
       );
@@ -64,7 +68,7 @@ function ManualBlock({ block }: { block: Block }) {
       return (
         <Tag
           start={block.ordered && block.start != null ? block.start : undefined}
-          className={`${block.ordered ? "list-decimal" : "list-disc"} space-y-1.5 ps-6 leading-7 ${INDENT[depth]}`}
+          className={`${block.ordered ? "list-decimal" : "list-disc"} space-y-1.5 ps-6 leading-7 break-words ${depth > 0 ? "-mt-2 " : ""}${INDENT[depth]}`}
         >
           {block.items.map((item, i) => (
             <li key={i}>
@@ -80,7 +84,7 @@ function ManualBlock({ block }: { block: Block }) {
           className="overflow-x-auto rounded-lg border border-border outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
           tabIndex={0}
           role="region"
-          aria-label="Table"
+          aria-label={tableLabel}
         >
           <table className="w-full min-w-max border-collapse text-start text-sm">
             <thead className="bg-muted/50">
@@ -96,7 +100,7 @@ function ManualBlock({ block }: { block: Block }) {
               {block.rows.map((row, r) => (
                 <tr key={r} className="border-b border-border last:border-b-0">
                   {row.map((cell, c) => (
-                    <td key={c} className="max-w-[40ch] px-3 py-2 align-top">
+                    <td key={c} className="max-w-[40ch] px-3 py-2 align-top break-words">
                       <Inlines inlines={cell} />
                     </td>
                   ))}
@@ -119,10 +123,17 @@ function ManualBlock({ block }: { block: Block }) {
 }
 
 export function ManualBlocks({ blocks }: { blocks: Block[] }) {
+  // A table's label says which one it is: its number, and the heading it comes under.
+  const labels = blocks.map((block, i) => {
+    if (block.type !== "table") return "";
+    const number = blocks.slice(0, i + 1).filter((b) => b.type === "table").length;
+    const before = blocks.slice(0, i).reverse().find((b) => b.type === "heading");
+    return before?.type === "heading" ? `Table ${number}: ${before.text}` : `Table ${number}`;
+  });
   return (
-    <div className="max-w-[70ch] space-y-4">
+    <div className="max-w-[70ch] min-w-0 space-y-4">
       {blocks.map((block, i) => (
-        <ManualBlock key={i} block={block} />
+        <ManualBlock key={i} block={block} tableLabel={labels[i] ?? ""} />
       ))}
     </div>
   );
