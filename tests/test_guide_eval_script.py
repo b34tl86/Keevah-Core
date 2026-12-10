@@ -162,3 +162,39 @@ def test_a_run_stops_after_three_errors_in_a_row(capsys):
     assert models.calls == 3
     assert "Stopped after 3 errors in a row" in out
     assert "down" not in out  # an error's kind, never its message
+
+
+def test_a_run_shows_how_many_model_calls_each_question_took(capsys):
+    """A model that refuses its thinking setting (400) is asked again without it: the run says so for each question
+    and counts them, so the release check sees it."""
+    from google.genai import errors as genai_errors
+
+    class Refusing:
+        def __init__(self):
+            self.calls = 0
+
+        async def generate_content(self, *, model, contents, config):
+            self.calls += 1
+            if config.thinking_config is not None:
+                raise genai_errors.APIError(400, {"error": {"code": 400, "message": "no thinking here"}})
+            return SimpleNamespace(text="1. Open Settings.", candidates=[SimpleNamespace(finish_reason="STOP")])
+
+    models = Refusing()
+    client = SimpleNamespace(aio=SimpleNamespace(models=models))
+    asked = [q for q in guide_eval.QUESTIONS if _hits(q["text"])][:2]
+    fixed = [q for q in guide_eval.QUESTIONS if not _hits(q["text"])][:1]
+    assert asyncio.run(guide_eval.run(client, FAKE_KEY, questions=asked + fixed, pace=0)) == 0
+    out = capsys.readouterr().out
+    assert models.calls == 4
+    assert out.count("2 model calls (retried without thinking)") == 2
+    assert "(fixed message, no model call)" in out
+    assert re.search(r"Retried without thinking\s+.*\s2\n", out), out
+    assert "no thinking here" not in out
+
+
+def test_a_model_that_takes_its_thinking_setting_shows_one_call(capsys):
+    client, models = _fake()
+    asked = [q for q in guide_eval.QUESTIONS if _hits(q["text"])][:1]
+    assert asyncio.run(guide_eval.run(client, FAKE_KEY, questions=asked, pace=0)) == 0
+    out = capsys.readouterr().out
+    assert models.calls == 1 and "1 model call " in out and "retried" not in out.split("Summary")[0]

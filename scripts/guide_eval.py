@@ -3,8 +3,9 @@ Gemini, printed for a person to read before a release.
 
 QUESTIONS holds 10 administrators' how-tos, 10 day-to-day how-tos and 5 off-topic questions. Each is asked with a
 super admin's permissions ("full") or the built-in Staff role's ("staff"), so the links in the answers show the
-filtering. For each: the question, the answer, the manual sections it cites, its links, grounded, truncated and how long
-it took; then a summary. It waits a second between questions and stops after 3 errors in a row. It always exits 0
+filtering. For each: the question, the answer, the manual sections it cites, its links, grounded, truncated, how many
+model calls it took (2 when the model refused its thinking setting and was asked again without it) and how long it
+took; then a summary. It waits a second between questions and stops after 3 errors in a row. It always exits 0
 once it has run: it is for reading, not a test. tests/test_guide_eval_script.py checks the questions without a network.
 
 The Gemini key comes only from the environment variable KEEVAH_EVAL_KEY, for this run: never from the server's
@@ -140,7 +141,8 @@ async def run(client, key: str, *, questions: list[dict] = QUESTIONS, pace: floa
 
     counted = _Counted(client)
     rows = {kind: {"asked": 0, "answered": 0, "sources": 0, "expected": 0, "ungrounded": 0, "fixed": 0,
-                   "truncated": 0, "409": 0, "429": 0, "502": 0, "504": 0, "other": 0} for kind in KINDS}
+                   "truncated": 0, "retried": 0, "409": 0, "429": 0, "502": 0, "504": 0, "other": 0}
+            for kind in KINDS}
     say(f"Ask for help: {len(questions)} questions, model {ai_models.defaults().summary_model}")
     errors_in_a_row, last = 0, None
     for n, q in enumerate(questions, 1):
@@ -160,8 +162,10 @@ async def run(client, key: str, *, questions: list[dict] = QUESTIONS, pace: floa
             ms = int((time.monotonic() - started) * 1000)
             code = _status(exc)
             row[code] += 1
+            row["retried"] += counted.calls - calls > 1
             detail = exc.detail if isinstance(exc, guide_ask.AskError) else None  # a status code or a kind, no text
-            say(f"ERROR {code}: {type(exc).__name__}" + (f" ({detail})" if detail else "") + f" in {ms} ms")
+            say(f"ERROR {code}: {type(exc).__name__}" + (f" ({detail})" if detail else "")
+                + f" after {_model_calls(counted.calls - calls)} in {ms} ms")
             errors_in_a_row += 1
             if errors_in_a_row >= MAX_ERRORS_IN_A_ROW:
                 say()
@@ -170,7 +174,9 @@ async def run(client, key: str, *, questions: list[dict] = QUESTIONS, pace: floa
             continue
         ms = int((time.monotonic() - started) * 1000)
         errors_in_a_row = 0
-        fixed = counted.calls == calls  # no model was asked
+        made = counted.calls - calls
+        fixed = made == 0  # no model was asked
+        row["retried"] += made > 1
         cited = [s.anchor for s in got.sources]
         row["answered"] += 1
         row["sources"] += bool(got.sources)
@@ -184,9 +190,14 @@ async def run(client, key: str, *, questions: list[dict] = QUESTIONS, pace: floa
                if q["expect_anchor"] else ""))
         say("Links: " + ("; ".join(f"{link.label} -> {link.to}" for link in got.links) or "none"))
         say(f"grounded={got.grounded} truncated={got.truncated}"
-            + (" (fixed message, no model call)" if fixed else "") + f" {ms} ms")
+            + (" (fixed message, no model call)" if fixed else f" {_model_calls(made)}") + f" {ms} ms")
     _summary(say, rows)
     return 0
+
+
+def _model_calls(n: int) -> str:
+    """"1 model call", or "2 model calls (retried without thinking)": the model refused its thinking setting."""
+    return f"{n} model call" + ("" if n == 1 else "s") + (" (retried without thinking)" if n > 1 else "")
 
 
 def _summary(say, rows: dict[str, dict[str, int]]) -> None:
@@ -199,6 +210,7 @@ def _summary(say, rows: dict[str, dict[str, int]]) -> None:
         ("Not grounded", "ungrounded"),
         ("Fixed message (no model call)", "fixed"),
         ("Cut short", "truncated"),
+        ("Retried without thinking", "retried"),
         ("409 no key", "409"),
         ("429 busy", "429"),
         ("502 unavailable", "502"),

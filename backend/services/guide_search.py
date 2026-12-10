@@ -17,6 +17,14 @@ a 200-character one. A word counts by how rare it is across the sections (its id
 the question could score, so the score is normalised by the question's length and a word found nowhere pulls it down.
 Below MIN_SCORE the manuals don't cover the question: no model is asked, and the chat names the closest section instead.
 
+Chapters. A chapter's opening shorter than SHORT_INTRO characters only introduces its subsections: "Emailing a call to a
+colleague" says what it is in two sentences, the steps are in "Send a call" under it. So each subsection scores at least
+INTRO_SHARE of its opening's score, and subsections lifted to that floor come in the manual's order, the steps first.
+That never puts one above its opening, and with a share under 1 a subsection only reaches MIN_SCORE this way when its
+opening is itself well above it. The administrators' "Where things live in the dashboard" opens most of that manual
+with a long text of its own, so it is not a doorway. (A section's own title words count, not its chapter's: scoring the
+chapter's title put "Other ways to share a call", which says "colleague" once, above the steps.)
+
 Budget. rank() keeps the best `limit` sections and fits them into `token_budget` (CHARS_PER_TOKEN characters a token).
 Each hit's `excerpt` is what the prompt carries in place of the section's text: the heading line ("## Your account >
 Changing your password") and the text, whole when it fits its share. The shares are fair: small sections take what
@@ -50,6 +58,8 @@ K1 = 1.2  # how fast repeating a word in the body stops adding (BM25)
 B = 0.75  # how much a long body is marked down (BM25)
 TYPO_MIN_LETTERS = 5  # shorter words are not guessed at by edit distance
 PREFIX_MIN_LETTERS = 3  # a word this long or longer can stand for the words it starts
+SHORT_INTRO = 1000  # characters: a chapter's opening shorter than this is a doorway to its subsections
+INTRO_SHARE = 0.5  # each of them scores at least this share of the opening's score
 MAX_SECTIONS = 6  # rank() never sends more, whatever `limit` asks for
 CHARS_PER_TOKEN = 4
 MIN_SHARE = 800  # characters: below this a section's share is too small to be useful, so fewer sections are sent
@@ -185,6 +195,7 @@ class _Index:
     vocabulary: tuple[str, ...]  # every word the sections use, sorted (searched in this order for guesses)
     known: frozenset[str]  # the same words, for lookups
     average: float  # words in a section's text
+    intro: tuple[int | None, ...]  # for each section, the short chapter opening it is under (SHORT_INTRO), if any
 
 
 @lru_cache(maxsize=8)
@@ -196,7 +207,10 @@ def _index(sections: tuple[Section, ...]) -> _Index:
         entries.append(_Indexed(frozenset(title), Counter(body), len(body)))
         vocabulary.update(title, body)
     average = sum(e.length for e in entries) / len(entries) if entries else 0.0
-    return _Index(sections, tuple(entries), tuple(sorted(vocabulary)), frozenset(vocabulary), max(average, 1.0))
+    opening = {(s.manual, s.path): i for i, s in enumerate(sections) if len(s.text) < SHORT_INTRO}
+    intro = tuple(opening.get((s.manual, s.path[:-1])) if len(s.path) > 1 else None for s in sections)
+    return _Index(sections, tuple(entries), tuple(sorted(vocabulary)), frozenset(vocabulary), max(average, 1.0),
+                  intro)
 
 
 @dataclass(frozen=True)
@@ -245,10 +259,27 @@ def _scored(question: str, sections: Sequence[Section]) -> tuple[list[_Term], li
     terms = _terms(question or "", index)
     if not terms:
         return terms, []
-    scored = [(i, _score(terms, e, index.average)) for i, e in enumerate(index.entries)]
+    own = [_score(terms, e, index.average) for e in index.entries]
+    # A short chapter opening brings its subsections with it (SHORT_INTRO, INTRO_SHARE). Never above the opening, so the
+    # best score, and with it the MIN_SCORE line, is the same as without.
+    scored = [(i, max(sc, INTRO_SHARE * own[index.intro[i]] if index.intro[i] is not None else 0.0))
+              for i, sc in enumerate(own)]
     scored = [(i, sc) for i, sc in scored if sc > 0]
     scored.sort(key=lambda pair: (-pair[1], pair[0]))
     return terms, [(index.sections[i], sc) for i, sc in scored]
+
+
+def plain_words(text: str) -> list[str]:
+    """The text's words folded as the ranker folds them, apostrophes dropped, stop words kept ("That's" is "thats")."""
+    return _WORD.findall(_APOSTROPHE.sub("", _fold(text)))
+
+
+def unknown_words(question: str, sections: Sequence[Section]) -> tuple[int, list[str]]:
+    """How many words the question has besides stop words (each once), and those of them that match nothing in the
+    sections, not even as a typo or the start of a word."""
+    words = _question_words(question)
+    terms = _terms(question, _index(tuple(sections)))
+    return len(words), [typed for (typed, _), t in zip(words, terms) if not t.stems]
 
 
 def scores(question: str, sections: Sequence[Section]) -> list[tuple[Section, float]]:

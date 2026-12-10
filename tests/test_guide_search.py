@@ -39,7 +39,7 @@ ADMIN_QUESTIONS = [
 ]
 
 USING_QUESTIONS = [
-    ("How do I email a call to a colleague?", [("using", "Emailing a call to a colleague"), ("using", "Send a call")]),
+    ("How do I email a call to a colleague?", [("using", "Send a call")]),  # the steps, not only the two-line opening
     ("how do I change my password", [("using", "Changing your password")]),
     ("where are my reports", [("using", "Reports"), ("using", "Opening a report")]),
     ("How do I block a number?", [("using", "Block or allow a number yourself"),
@@ -209,6 +209,42 @@ def test_heading_matches_weigh_three_times():
     assert "Nothing here" not in got
     # In the real manuals: a title match beats bulk text that mentions the word over and over.
     assert rank("returning a message", guide_corpus.load())[0].section.anchor == _anchor("using", "Returning a message")
+
+
+def _chapter(title: str, opening: str, *subsections: tuple[str, str], start: int = 0) -> list[Section]:
+    out = [Section("using", title, (title,), f"using-{start}", opening)]
+    out += [Section("using", t, (title, t), f"using-{start + i}", text) for i, (t, text) in enumerate(subsections, 1)]
+    return out
+
+
+def test_a_short_chapter_opening_brings_its_subsections_in_the_manuals_order():
+    """"Emailing a call to a colleague" is two sentences; the steps are in "Send a call" under it. Each subsection scores
+    at least INTRO_SHARE of a short opening's score, never more than the opening, and those lifted to that floor come in
+    the manual's order (here "Other ways" mentions the question's words, but only as much as the floor)."""
+    toy = (_chapter("Emailing widgets", "You can email widgets to colleagues.",
+                    ("Send one", "1. Open it.\n2. Press the button."), ("Other ways", "Copy the widgets link instead."))
+           + _chapter("Unrelated", "Nothing about it.", start=10))
+    got = scores("email widgets", toy)
+    assert [s.title for s, _ in got] == ["Emailing widgets", "Send one", "Other ways"]
+    assert got[1][1] == pytest.approx(guide_search.INTRO_SHARE * got[0][1]) == got[2][1]
+    # Not above the opening, whatever share: the best score, and so the MIN_SCORE line, is the same as without.
+    assert 0 < guide_search.INTRO_SHARE < 1
+    # A subsection matching on its own keeps the better of its own score and the floor.
+    own = scores("copy the link", toy)
+    assert own[0][0].title == "Other ways"
+
+
+def test_a_long_chapter_opening_does_not_lift_its_subsections():
+    long_opening = "You can email widgets. " + "More words here. " * (guide_search.SHORT_INTRO // 17)
+    assert len(long_opening) >= guide_search.SHORT_INTRO
+    toy = tuple(_chapter("Emailing widgets", long_opening, ("Send one", "1. Open it.\n2. Press the button.")))
+    assert [s.title for s, _ in scores("email widgets", toy)] == ["Emailing widgets"]
+
+
+def test_the_suggested_question_gets_the_steps_right_after_the_opening():
+    """The panel suggests "How do I email a call to a colleague?": the model must see the numbered steps."""
+    top = [h.section.anchor for h in rank("How do I email a call to a colleague?", guide_corpus.load())[:2]]
+    assert top == [_anchor("using", "Emailing a call to a colleague"), _anchor("using", "Send a call")]
 
 
 def test_a_title_match_counts_by_how_much_of_the_title_the_question_covers():
