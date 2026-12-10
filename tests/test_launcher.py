@@ -500,3 +500,30 @@ def test_the_launcher_restores_around_stopping_and_starting(tmp_path, monkeypatc
 def test_the_services_know_the_launcher_can_restore(tmp_path):
     env = launcher.service_environment(tmp_path, 8000, telephony=False)
     assert env["KEEVAH_LAUNCHER"] == "1"
+
+
+# ------------------------------------------------------------------ uploaded fonts (#22)
+
+def test_the_font_check_is_an_internal_command():
+    assert "_fontcheck" in launcher.INTERNAL
+
+
+def test_the_self_checks_font_goes_through_the_check():
+    launcher.check_fonts()  # from source: the child is this Python, in isolated mode
+
+
+@POSIX_ONLY
+def test_in_the_package_the_check_runs_as_keevah_fontcheck(tmp_path, monkeypatch):
+    """A stand-in for the packaged `keevah` program (this launcher, run from source): brand_fonts starts it with
+    `_fontcheck`, and the launcher hands that to font_check."""
+    keevah = tmp_path / "keevah"
+    keevah.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{ROOT / "packaging" / "launcher.py"}" "$@"\n')
+    keevah.chmod(0o755)
+    seen = tmp_path / "args"
+    spy = tmp_path / "spy"  # records what it was started with, then runs the stand-in
+    spy.write_text(f'#!/bin/sh\necho "$@" > "{seen}"\nexec "{keevah}" "$@"\n')
+    spy.chmod(0o755)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(spy))
+    launcher.check_fonts()
+    assert seen.read_text().split() == ["_fontcheck", "variable"]

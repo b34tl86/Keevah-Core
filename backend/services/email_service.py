@@ -18,7 +18,7 @@ from backend.config import settings
 from backend.database import SessionLocal
 from backend.models import CallLog, Disposition, Membership, Tenant, User
 from backend.services import audit_service, local_time
-from backend.services.branding import EmailBrand, InlineImage, email_brand
+from backend.services.branding import DEFAULT_LINK_COLOR, EmailBrand, InlineImage, email_brand
 from backend.services.email_settings import (
     get_decrypted_smtp_password,
     get_raw_email_settings,
@@ -291,7 +291,7 @@ def format_call_email(tenant: Tenant, log: CallLog, *, details: bool = True, sum
     link_html = ""
     if call_link:
         link_html = f"""
-        <p style="margin: 20px 0 0 0; font-size: 14px;"><a href="{html.escape(call_link, quote=True)}" style="color: #1d4ed8;">View in Keevah</a></p>
+        <p style="margin: 20px 0 0 0; font-size: 14px;"><a href="{html.escape(call_link, quote=True)}" style="color: {brand.link_color if brand else DEFAULT_LINK_COLOR};">View in Keevah</a></p>
         """
 
     transcripts_html = ""

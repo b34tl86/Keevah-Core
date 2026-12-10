@@ -1,6 +1,10 @@
 // Runs after `vite build`. Fails the build when:
 //   - the JS needed for first load is over 200 KB gzip, or a lazy route chunk is over 80 KB gzip;
-//   - dist/index.html contains an inline <script> or style="" (the CSP allows only same-origin files).
+//   - dist/index.html contains an inline <script> or style="" (the CSP allows only same-origin files);
+//   - a stylesheet the page links declares a bundled font other than Fira Sans (src/theme/fonts.ts links those
+//     only for an organisation that uses one);
+//   - the page's stylesheets or a font sheet hold a url(data:...), or a ?url sheet was inlined into the JS as
+//     data:text/css: the CSP's font-src 'self' refuses fonts as data: URLs, so fonts must stay files.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,6 +29,19 @@ const assets = readdirSync(join(DIST, "assets"))
   .filter((file) => statSync(join(DIST, file)).isFile());
 
 const initialJs = [...referenced].filter((f) => f.endsWith(".js"));
+const read = (file) => readFileSync(join(DIST, file), "utf8");
+const pageCss = [...referenced].filter((f) => f.endsWith(".css"));
+const fontSheets = assets.filter((f) => f.endsWith(".css") && read(f).includes("@font-face"));
+for (const f of pageCss) {
+  const font = /font-family:\s*["']?(Inter|IBM Plex Sans|Noto Sans)/.exec(read(f));
+  if (font) problems.push(`${f} declares ${font[1]}, which should load only for an organisation that uses it`);
+}
+for (const f of new Set([...pageCss, ...fontSheets])) {
+  if (/url\(\s*["']?data:/i.test(read(f))) problems.push(`${f} has a url(data:...): fonts must be files (font-src 'self')`);
+}
+for (const f of assets.filter((f) => f.endsWith(".js"))) {
+  if (/data:text\/css/i.test(read(f))) problems.push(`${f} inlines a stylesheet as data:text/css: font sheets must be files`);
+}
 const initialKb = initialJs.reduce((sum, f) => sum + kb(f), 0);
 const css = assets.filter((f) => f.endsWith(".css"));
 const lazy = assets.filter((f) => f.endsWith(".js") && !referenced.has(f));
@@ -49,4 +66,4 @@ if (problems.length) {
   console.error("Build check failed:\n  - " + problems.join("\n  - "));
   process.exit(1);
 }
-console.log("Build check passed: no inline scripts, bundle within budget.");
+console.log("Build check passed: no inline scripts, bundle within budget, bundled fonts only on demand and never as data: URLs.");

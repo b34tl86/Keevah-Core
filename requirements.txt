@@ -32,3 +32,7 @@ reportlab==4.5.1
 arabic-reshaper==3.0.0
 # organisation logos (backend/services/brand_logos.py): checks and re-encodes uploads
 Pillow==13.0.0
+# organisation fonts (backend/services/font_check.py): checks uploads and re-encodes them as WOFF2. fontTools 4.69.1
+# bounds WOFF and WOFF2 decompression; brotli 1.2.1 gives it the output limit that needs.
+fonttools==4.69.1
+brotli==1.2.1

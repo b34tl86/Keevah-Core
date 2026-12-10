@@ -82,7 +82,7 @@ export const EXTRA_ACCESS: ReadonlyArray<{ cap: Capability; label: string; hint:
   { cap: "contacts.edit", label: "Add and edit contacts", hint: "Add, change and answer name suggestions. Includes viewing." },
   { cap: "contacts.delete", label: "Merge and delete contacts", hint: "Merge duplicates and delete contacts. Includes viewing." },
   { cap: "appointments.view", label: "View appointments", hint: "See the Appointments list and the ones on each call." },
-  { cap: "branding.manage", label: "Manage branding", hint: "Change the logo, colour and email footer under Settings → Branding." },
+  { cap: "branding.manage", label: "Manage branding", hint: "Change the theme, colours, typeface and font files, logo and email footer under Settings → Branding." },
   { cap: "settings.staff", label: "Manage staff directory", hint: "See and edit the staff list (names, extensions, departments and email addresses). Not dial-out PINs." },
 ];
 const EXTRA_CAPS = new Set<Capability>(EXTRA_ACCESS.map((e) => e.cap));

@@ -27,12 +27,15 @@ export default defineConfig({
     sourcemap: false,
     // The CSP allows only same-origin scripts; the preload polyfill would be an inline script.
     modulePreload: { polyfill: false },
+    // Font files stay files, however small: the CSP's font-src 'self' refuses data: URLs.
+    assetsInlineLimit: (file) => (/\.woff2?$/.test(file) ? false : undefined),
   },
   test: {
     environment: "jsdom",
     globals: true,
     setupFiles: ["./src/test/setup.ts"],
-    css: false,
+    // No stylesheets in tests, except ?url imports (src/theme/fonts.ts), so those give their URL rather than "".
+    css: { include: [/\.css\?url$/] },
     restoreMocks: true,
   },
 });

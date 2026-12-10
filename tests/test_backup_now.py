@@ -24,6 +24,7 @@ from backend.database import Base, get_engine
 from backend.models import (
     AuditEvent,
     BackupRecord,
+    BrandFont,
     BrandLogo,
     CallLog,
     Contact,
@@ -111,6 +112,8 @@ def two_orgs(tmp_path):
         for t, marker in ((alpha, "alpha-contact"), (bravo, "bravo-contact-marker")):
             db.add(Contact(tenant_id=t.id, name=marker, number="+971501234567", created_by="x"))
             db.add(BrandLogo(tenant_id=t.id, variant="light", content_type="image/png", data=f"{marker}-logo".encode()))
+            db.add(BrandFont(tenant_id=t.id, slot="400", data=f"{marker}-font".encode(), sha256="ab" * 32,
+                             weight_min=400, weight_max=400, filename=f"{marker}.woff2"))
             call = CallLog(tenant_id=t.id, caller_id="+971500000000", disposition=Disposition.completed,
                            started_at=NOW)
             db.add(call)
@@ -191,6 +194,7 @@ def test_an_organisation_backup_holds_its_data_and_nothing_of_anyone_else(two_or
     assert rows(db, f"SELECT count(*) FROM memberships WHERE tenant_id != {ids['alpha']}") == [(0,)]
     assert rows(db, "SELECT name FROM contacts") == [("alpha-contact",)]
     assert rows(db, "SELECT variant, data FROM brand_logos") == [("light", b"alpha-contact-logo")]  # #22
+    assert rows(db, "SELECT slot, data FROM brand_fonts") == [("400", b"alpha-contact-font")]  # #22: uploaded fonts
     assert rows(db, "SELECT count(*) FROM transcripts") == [(1,)]
     assert rows(db, "SELECT count(*) FROM call_logs") == [(1,)]
     for table in ("system_settings", "user_sessions", "user_factors", "backup_records"):

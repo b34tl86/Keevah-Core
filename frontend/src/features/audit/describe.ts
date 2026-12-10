@@ -6,6 +6,8 @@ import { reportTitle } from "@/features/reports/types";
 import { FORMAT_TEXT, PAUSE_AUDIT_TEXT } from "@/features/reports/schedules/words";
 import type { AuditEvent, AuditOutcome } from "./api";
 import type { Tone } from "@/lib/status";
+import { THEMES } from "@/theme/themes";
+import { slotLabel, typefaceLabel } from "@/features/branding/typefaces";
 
 const LABELS: Record<string, string> = {
   "auth.login": "Signed in",
@@ -93,6 +95,9 @@ const LABELS: Record<string, string> = {
   "tenant.updated": "Changed organisation settings",
   "tenant.branding_allowed": "Changed whether branding is allowed",
   "tenant.branding_updated": "Changed the organisation's branding",
+  "branding.theme_changed": "Changed the organisation's theme",
+  "branding.font_uploaded": "Uploaded a font",
+  "branding.font_removed": "Removed a font",
   "tenant.deactivated": "Deactivated an organisation",
   "return_calls.reconnected": "Reconnected return calls to the phone system",
   "tenant.pbx_tested": "Tested the phone system connection",
@@ -248,6 +253,10 @@ const FIELD_LABELS: Record<string, string> = {
   appointments_enabled: "Appointments",
   branding_allowed: "Allow branding",
   brand_color: "Brand colour",
+  theme: "Theme",
+  accent_color: "Accent colour",
+  sidebar_color: "Sidebar colour",
+  font: "Typeface",
   email_footer: "Email footer",
   logo_light: "Light logo",
   logo_dark: "Dark logo",
@@ -321,6 +330,15 @@ function showField(field: string, value: unknown): string {
   if (field === "frustration_detection" && typeof value === "boolean") return value ? "on" : "off";
   if (field === "frustration_action" && typeof value === "string") return FRUSTRATION_ACTIONS[value] ?? value;
   return show(value);
+}
+
+/** A branding value as the Branding page names it: a theme or typeface by its label, a colour as it is. */
+function brandingValue(field: string, value: unknown): string {
+  if (value === null || value === undefined) return "none";
+  const key = String(value);
+  if (field === "theme" && Object.hasOwn(THEMES, key)) return THEMES[key as keyof typeof THEMES].label;
+  if (field === "font") return typefaceLabel(key);
+  return key;
 }
 
 function show(value: unknown): string {
@@ -553,10 +571,18 @@ export function eventSummary(event: AuditEvent): string {
     const line = [type, start, caller].filter(Boolean).join(" · ");
     if (line) return line;
   }
-  if (event.action === "tenant.branding_updated" && d.changes && typeof d.changes === "object") {
+  // A font file: which weight, the file's name, what it replaced, and the typeface going back to Fira Sans when the
+  // last file went.
+  if ((event.action === "branding.font_uploaded" || event.action === "branding.font_removed") && typeof d.slot === "string") {
+    const replaced = Array.isArray(d.replaced) && d.replaced.length ? `replaced ${d.replaced.map((s) => slotLabel(String(s))).join(", ")}` : null;
+    const reset = Array.isArray(d.font) ? `${fieldLabel("font")}: ${brandingValue("font", d.font[0])} → ${brandingValue("font", d.font[1])}` : null;
+    const file = typeof d.filename === "string" && d.filename ? d.filename : null;
+    return [slotLabel(d.slot), file, replaced, reset].filter(Boolean).join(" · ");
+  }
+  if ((event.action === "tenant.branding_updated" || event.action === "branding.theme_changed") && d.changes && typeof d.changes === "object") {
     // A logo says "changed" or "removed"; the colour and footer carry before and after.
     return Object.entries(d.changes as Record<string, unknown>).map(([field, v]) => Array.isArray(v)
-      ? `${fieldLabel(field)}: ${String(v[0] ?? "none")} → ${String(v[1] ?? "none")}` : `${fieldLabel(field)} ${String(v)}`).join(" · ");
+      ? `${fieldLabel(field)}: ${brandingValue(field, v[0])} → ${brandingValue(field, v[1])}` : `${fieldLabel(field)} ${String(v)}`).join(" · ");
   }
   const changes = d.changes as Record<string, [unknown, unknown]> | undefined;
   const edited = Array.isArray(d.edited) ? (d.edited as string[]) : [];

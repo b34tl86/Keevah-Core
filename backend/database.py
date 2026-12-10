@@ -215,6 +215,12 @@ def run_migrations(eng: Engine) -> None:
         _ensure_column(conn, "tenants", "branding_allowed", "BOOLEAN NOT NULL DEFAULT 0")
         _ensure_column(conn, "tenants", "brand_color", "VARCHAR(7)")
         _ensure_column(conn, "tenants", "email_footer", "VARCHAR(200)")
+        # Themes (#22): the theme, the accent and sidebar colours, the typeface, and the sign-in welcome line (set from PR 2).
+        _ensure_column(conn, "tenants", "theme", "VARCHAR(20) NOT NULL DEFAULT 'keevah'")
+        _ensure_column(conn, "tenants", "accent_color", "VARCHAR(7)")
+        _ensure_column(conn, "tenants", "sidebar_color", "VARCHAR(7)")
+        _ensure_column(conn, "tenants", "font", "VARCHAR(24) NOT NULL DEFAULT 'fira_sans'")
+        _ensure_column(conn, "tenants", "signin_welcome", "VARCHAR(120)")
         contact_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(contacts)")).fetchall()}
         if contact_cols and "source" not in contact_cols:
             _ensure_column(conn, "contacts", "source", "VARCHAR(10) NOT NULL DEFAULT 'admin'")

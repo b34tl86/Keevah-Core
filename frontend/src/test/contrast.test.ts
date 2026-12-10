@@ -3,11 +3,12 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { forDarkText, forSidebar, forWhiteText } from "@/lib/brand-color";
-import { brandCss } from "@/theme/branding";
+import { brandCss, lookFrom } from "@/theme/branding";
+import { THEME_KEYS, themeOf } from "@/theme/themes";
 
 const css = readFileSync(resolve(__dirname, "../index.css"), "utf8");
 
-function tokens(selector: ":root" | ".dark"): Record<string, string> {
+export function tokens(selector: ":root" | ".dark"): Record<string, string> {
   const start = css.indexOf(`${selector} {`);
   const block = css.slice(start, css.indexOf("}", start));
   return Object.fromEntries(
@@ -150,5 +151,87 @@ describe.each(["#ffd200", "#00c2ff", "#00ff00", "#1a3d7c", "#5b2a86", "#000000"]
 
   it.each([...TEXT_PAIRS, ["primary", "popover"]] as Array<[string, string]>)("text %s on %s is at least 4.5:1", (fg, bg) => {
     expect(contrast(t[fg]!, t[bg]!)).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+// Themes (#22): every theme sets the whole palette over index.css, so every pair must hold on each one, in both modes.
+// Body text reaches the theme's own ratio (7:1 on High Contrast); controls need 3:1.
+const BODY_PAIRS: Array<[string, string]> = [
+  ["foreground", "background"],
+  ["foreground", "card"],
+  ["card-foreground", "card"],
+  ["popover-foreground", "popover"],
+  ["muted-foreground", "background"],
+  ["muted-foreground", "card"],
+  ["primary-foreground", "primary"],
+  ["primary", "background"],
+  ["accent-foreground", "accent"],
+  ["sidebar-foreground", "sidebar"],
+];
+
+describe.each(THEME_KEYS.flatMap((key) => (["light", "dark"] as const).map((mode) => [key, mode] as const)))(
+  "theme %s %s",
+  (key, mode) => {
+    const theme = themeOf(key);
+    const t = { ...tokens(mode === "light" ? ":root" : ".dark"), ...theme[mode] };
+
+    it.each(TEXT_PAIRS)("text %s on %s is at least 4.5:1", (fg, bg) => {
+      expect(t[fg], fg).toBeDefined();
+      expect(t[bg], bg).toBeDefined();
+      expect(contrast(t[fg]!, t[bg]!)).toBeGreaterThanOrEqual(4.5);
+    });
+
+    it.each(BODY_PAIRS)("body text %s on %s reaches the theme ratio", (fg, bg) => {
+      expect(contrast(t[fg]!, t[bg]!)).toBeGreaterThanOrEqual(theme.ratio);
+    });
+
+    it.each(UI_PAIRS)("control %s on %s is at least 3:1", (fg, bg) => {
+      expect(contrast(t[fg]!, t[bg]!)).toBeGreaterThanOrEqual(3);
+    });
+
+    it("keeps the active fill distinct from the sidebar", () => {
+      expect(t["sidebar-accent"]).not.toBe(t.sidebar);
+    });
+  },
+);
+
+// The sidebar's quieter text (#22 review). An organisation's Sidebar colour (or its Brand, which a blank Sidebar
+// follows) sets the whole light sign-panel set; its muted text, 80 % white over it, must reach the theme's ratio too:
+// 7:1 on High Contrast. Same spread as tests/test_brand_color.py.
+const CUBE = [0x00, 0x55, 0xaa, 0xff].map((v) => v.toString(16).padStart(2, "0"));
+const SIDEBAR_SPREAD = [
+  ...CUBE.flatMap((r) => CUBE.flatMap((g) => CUBE.map((b) => `#${r}${g}${b}`))),
+  "#ffd200",
+  "#e11d48",
+  "#2563eb",
+  "#00c2ff",
+  "#1a3d7c",
+  "#7a4a1c",
+];
+
+describe.each(THEME_KEYS)("theme %s with an organisation's sidebar", (key) => {
+  it("keeps the sidebar's text and its quieter text at the theme's ratio", () => {
+    const r = themeOf(key).ratio;
+    const short: string[] = [];
+    for (const c of SIDEBAR_SPREAD) {
+      const look = lookFrom({
+        theme: key,
+        color_light: null,
+        color_dark: null,
+        color_sidebar: forSidebar(c, key),
+        accent_light: null,
+        accent_dark: null,
+        logo_light_url: null,
+        logo_dark_url: null,
+        font: "fira_sans",
+        font_faces: [],
+      })!;
+      const sidebar = look.light.sidebar!;
+      for (const fg of ["sidebar-foreground", "sidebar-muted-foreground"]) {
+        const ratio = contrast(resolveToken(look.light[fg]!), sidebar);
+        if (ratio < r) short.push(`${c} → ${sidebar}: ${fg} ${ratio.toFixed(2)}`);
+      }
+    }
+    expect(short).toEqual([]);
   });
 });

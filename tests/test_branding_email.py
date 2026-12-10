@@ -9,6 +9,7 @@ from backend.models import BrandLogo
 from backend.services import email_service
 from backend.services.branding import EmailBrand, InlineImage, email_brand, for_white_text
 from backend.services.email_service import SmtpConfig, _sync_send_email, deliver_call_summary, format_call_email
+from backend.services.themes import THEMES
 from tests.conftest import make_call_log, make_member
 
 PNG = base64.b64decode(
@@ -211,3 +212,82 @@ def test_a_corrupt_stored_colour_does_not_break_the_email(db, tenant):
     brand = email_brand(db, tenant)
     assert brand.color == "#0f172a" and brand.logo is not None
     format_call_email(tenant, make_call_log(db, tenant), brand=brand)
+
+
+# ------------------------------------------------------------ themes (#22): call emails take the theme's colours
+
+def test_a_theme_without_a_brand_colour_heads_the_email_in_the_theme_primary(db, tenant, monkeypatch):
+    monkeypatch.setattr(settings, "public_base_url", "https://k.example.com")
+    brand_tenant(db, tenant, color=None, footer=None, logo=False)
+    tenant.theme = "emerald"
+    db.commit()
+    primary = THEMES["emerald"]["light"]["primary"]
+    brand = email_brand(db, tenant)
+    assert brand.color == primary and brand.link_color == primary
+    _, _, html = format_call_email(tenant, make_call_log(db, tenant), brand=brand)
+    assert f"background: {primary}" in html and f'style="color: {primary};">View in Keevah' in html
+
+
+def test_a_brand_colour_on_high_contrast_is_adjusted_for_that_theme(db, tenant):
+    brand_tenant(db, tenant)
+    tenant.theme = "high_contrast"
+    db.commit()
+    brand = email_brand(db, tenant)
+    expected = for_white_text("#ff8800", "high_contrast")
+    assert brand.color == expected and brand.link_color == expected
+    _, _, html = format_call_email(tenant, make_call_log(db, tenant), brand=brand)
+    assert f"background: {expected}" in html
+
+
+def test_keevah_theme_with_only_a_brand_colour_is_the_v1_21_email(db, tenant, monkeypatch):
+    monkeypatch.setattr(settings, "public_base_url", "https://k.example.com")
+    brand_tenant(db, tenant, footer=None, logo=False)
+    tenant.theme = "keevah"
+    db.commit()
+    brand = email_brand(db, tenant)
+    assert brand.color == for_white_text("#ff8800") and brand.link_color == "#1d4ed8"
+    _, _, html = format_call_email(tenant, make_call_log(db, tenant), brand=brand)
+    assert f"background: {for_white_text('#ff8800')}" in html and 'style="color: #1d4ed8;">View in Keevah' in html
+
+
+def test_keevah_theme_with_nothing_set_is_an_unbranded_email(db, tenant):
+    brand_tenant(db, tenant, color=None, footer=None, logo=False)
+    tenant.theme = "keevah"
+    db.commit()
+    assert email_brand(db, tenant) is None
+    call = make_call_log(db, tenant)
+    assert format_call_email(tenant, call, brand=email_brand(db, tenant)) == format_call_email(tenant, call)
+
+
+@pytest.mark.parametrize("theme", ["keevah", "emerald", "high_contrast"])
+def test_no_brand_when_not_allowed_whatever_the_theme(db, tenant, theme):
+    brand_tenant(db, tenant, allowed=False)
+    tenant.theme = theme
+    db.commit()
+    assert email_brand(db, tenant) is None
+
+
+def test_a_brand_colour_beats_the_theme_primary_in_header_and_link(db, tenant, monkeypatch):
+    monkeypatch.setattr(settings, "public_base_url", "https://k.example.com")
+    brand_tenant(db, tenant, footer=None, logo=False)
+    tenant.theme = "emerald"
+    db.commit()
+    expected = for_white_text("#ff8800", "emerald")
+    assert expected != THEMES["emerald"]["light"]["primary"]
+    brand = email_branding = email_brand(db, tenant)
+    assert brand.color == expected and brand.link_color == expected
+    _, _, html = format_call_email(tenant, make_call_log(db, tenant), brand=email_branding)
+    assert f"background: {expected}" in html and f'style="color: {expected};">View in Keevah' in html
+
+
+@pytest.mark.parametrize("theme", ["no_such_theme", ""])
+def test_an_unknown_theme_behaves_like_keevah(db, tenant, theme, monkeypatch):
+    monkeypatch.setattr(settings, "public_base_url", "https://k.example.com")
+    brand_tenant(db, tenant, footer=None, logo=False)
+    tenant.theme = theme
+    db.commit()
+    brand = email_brand(db, tenant)
+    assert brand.color == for_white_text("#ff8800") and brand.link_color == "#1d4ed8"
+    format_call_email(tenant, make_call_log(db, tenant), brand=brand)
+    brand_tenant(db, tenant, color=None, footer=None, logo=False)
+    assert email_brand(db, tenant) is None

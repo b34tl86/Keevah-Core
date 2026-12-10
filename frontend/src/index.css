@@ -160,8 +160,9 @@
 }
 
 @theme inline {
-  /* One family does every job, display to labels; figures are tabular wherever numbers line up. */
-  --font-sans: "Fira Sans", ui-sans-serif, system-ui, sans-serif;
+  /* One family does every job, display to labels; figures are tabular wherever numbers line up. An organisation's
+     typeface (--org-font, src/theme/branding.ts) goes first, with Fira Sans always behind it. */
+  --font-sans: var(--org-font, "Fira Sans"), ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace; /* identifiers only: call IDs, extensions */
   --font-heading: var(--font-sans);
 

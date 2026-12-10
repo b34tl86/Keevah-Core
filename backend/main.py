@@ -52,6 +52,7 @@ from backend.routers import (
 from backend.services import (
     ai_notice,
     asterisk_config,
+    brand_fonts,
     call_facts,
     call_tally,
     caller_numbers,
@@ -182,6 +183,9 @@ def create_app() -> FastAPI:
     # List uploads: a 1 MB file plus room for the multipart framing, refused before the form is parsed.
     app.add_middleware(BodyLimit, pattern=r"/api/tenants/[^/]+/imports/", max_bytes=imports.MAX_BODY,
                        detail=imports.TOO_BIG)
+    # Font uploads (#22): a 500 KB file plus the framing, likewise.
+    app.add_middleware(BodyLimit, pattern=r"/api/tenants/[^/]+/branding/font/", max_bytes=brand_fonts.MAX_BODY,
+                       detail=brand_fonts.TOO_BIG)
     app.add_middleware(SecurityHeadersMiddleware, hsts=prod)
 
     app.include_router(auth.router)
