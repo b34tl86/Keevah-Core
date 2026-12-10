@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **About Keevah, with the manuals and Ask for help.** A new About Keevah page (under Manage, or More on a phone) shows how to get started, what each page is for and what changed in each release, and opens Keevah's two manuals section by section. Ask for help answers questions about using Keevah from those manuals only, shows the sections it used, and says so when they don't cover a question; the question is sent to Google's Gemini, and Keevah keeps nothing about it. Two new permissions under Settings → Roles & permissions, About Keevah and Ask for help, are on for every role to start with and can be unticked. (#62)
+
 ## [1.23.0] - 2026-12-10
 
 Each organisation can have its own look (themes, colours and fonts), and a call can be emailed to people on the staff directory.

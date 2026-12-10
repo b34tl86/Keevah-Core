@@ -23,7 +23,7 @@ import { PageHeader } from "@/components/common/PageHeader";
 import { Button } from "@/components/ui/button";
 import { useScrollToHash } from "@/hooks/use-scroll-to-hash";
 import { can } from "@/lib/capabilities";
-import { TONE_CLASSES, type Tone } from "@/lib/status";
+import { TONE_CLASSES } from "@/lib/status";
 import { AskPanel } from "./AskPanel";
 import { FEATURES, STEPS, visible, type Feature, type Step } from "./content";
 import { MANUALS_PATH } from "./guide-api";
@@ -43,9 +43,6 @@ const FEATURE_ICONS: Record<string, LucideIcon> = {
   palette: PaletteIcon,
   "user-plus": UserPlusIcon,
 };
-
-/** The card tiles' tones (t1–t4 in features.json), as the badges' tone pairs. */
-const TILE_TONES: Record<string, Tone> = { t1: "info", t2: "success", t3: "violet", t4: "warning" };
 
 /** A link in a step or card, in the dashboard's link colour (the Brand's): 44 px tall on a phone. */
 const pageLink =
@@ -249,11 +246,8 @@ function FeatureCard({ feature }: { feature: Feature }) {
   const Icon = FEATURE_ICONS[feature.icon];
   return (
     <li className="grid min-w-0 grid-cols-[2.25rem_minmax(0,1fr)] content-start gap-3 rounded-lg border bg-card p-3.5">
-      <span
-        aria-hidden="true"
-        data-tile
-        className={cn("grid size-9 place-items-center rounded-lg", TONE_CLASSES[TILE_TONES[feature.tone] ?? "neutral"])}
-      >
+      {/* Neutral, like every tile that isn't a state: green, amber, blue and violet mean something (DESIGN.md). */}
+      <span aria-hidden="true" data-tile className={cn("grid size-9 place-items-center rounded-lg", TONE_CLASSES.neutral)}>
         {Icon && <Icon className="size-4" />}
       </span>
       <div className="min-w-0">

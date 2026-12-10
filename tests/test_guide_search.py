@@ -34,6 +34,8 @@ ADMIN_QUESTIONS = [
     ("what music do callers hear while they wait", [("admin", "Waiting audio")]),
     ("upload our own hold music", [("admin", "Waiting audio")]),
     ("how do I add a document to the knowledge base", [("admin", "Knowledge")]),
+    ("who can use Ask for help", [("admin", "About Keevah and Ask for help")]),
+    ("is my question stored when I use Ask for help", [("admin", "About Keevah and Ask for help")]),
 ]
 
 USING_QUESTIONS = [

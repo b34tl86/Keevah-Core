@@ -50,11 +50,8 @@ describe("the guide's steps and cards", () => {
     for (const item of all.filter((i) => i.to === "/settings/staff")) expect(item.cap).toBe("settings.staff");
   });
 
-  it("uses real icons and tones t1 to t4", () => {
-    for (const f of FEATURES) {
-      expect(f.tone).toMatch(/^t[1-4]$/);
-      expect((lucide as Record<string, unknown>)[pascal(f.icon)], f.icon).toBeTruthy();
-    }
+  it("uses real icons", () => {
+    for (const f of FEATURES) expect((lucide as Record<string, unknown>)[pascal(f.icon)], f.icon).toBeTruthy();
   });
 
   it("drops what the person may not open and keeps what has no capability", () => {

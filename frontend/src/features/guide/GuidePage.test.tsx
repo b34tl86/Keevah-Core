@@ -176,13 +176,13 @@ describe("GuidePage", () => {
     expect(screen.getByRole("link", { name: /Updates/ })).toHaveAttribute("href", "/system");
   });
 
-  it("gives every card its icon, on a tile in the badges' tone pairs (t1-t4: info, success, violet, warning)", () => {
+  it("gives every card its icon, on a neutral tile: a colour there would read as a state (DESIGN.md)", () => {
     renderGuide();
     const tiles = [...screen.getByRole("region", { name: "What you can do with Keevah" }).querySelectorAll("[data-tile]")];
     expect(tiles).toHaveLength(9);
     for (const tile of tiles) expect(tile.querySelector("svg"), tile.closest("li")?.textContent ?? "").not.toBeNull();
     const tones = tiles.map((t) => /bg-tone-([a-z]+)-bg/.exec(t.className)?.[1]);
-    expect(tones).toEqual(["info", "info", "success", "success", "violet", "violet", "warning", "warning", "info"]);
+    expect(new Set(tones)).toEqual(new Set(["neutral"]));
   });
 });
 

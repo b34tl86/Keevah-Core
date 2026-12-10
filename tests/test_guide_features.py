@@ -28,8 +28,8 @@ def test_four_steps_and_nine_features_with_unique_ids():
     for step in data["steps"]:
         assert {"id", "title", "text", "linkLabel", "to"} <= set(step) <= {"id", "title", "text", "linkLabel", "to", "cap"}
     for feat in data["features"]:
-        assert {"id", "icon", "tone", "title", "text", "linkLabel", "to"} <= set(feat) <= {
-            "id", "icon", "tone", "title", "text", "linkLabel", "to", "cap"}
+        assert {"id", "icon", "title", "text", "linkLabel", "to"} <= set(feat) <= {
+            "id", "icon", "title", "text", "linkLabel", "to", "cap"}
 
 
 def test_every_cap_is_a_real_capability():

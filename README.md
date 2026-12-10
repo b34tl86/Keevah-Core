@@ -430,8 +430,11 @@ organisation.
 | Usage, Setup and test calls, the audit log | ✓ | ✓ | | | |
 | Webhooks and API tokens (Settings → Integrations) | ✓ | ✓ | | | |
 | Caller data requests: find, export and erase one caller's data (Settings → Privacy) | ✓ | ✓ | | | |
+| About Keevah (getting started, what's new, the manuals) and Ask for help (questions answered from the manuals) | ✓ | ✓ | ✓ | ✓ | ✓ |
 
 **Extra access.** Under Settings → Members, an Owner or Admin can tick **View contacts**, **Add and edit contacts**, **Merge and delete contacts** and **View appointments** for one person, on top of their role. Add and edit and Merge and delete include View. Nobody can give what they don't hold themselves; Owners and Admins already have all four. An operator can switch Appointments off for a whole organisation, and it then disappears for everyone there.
+
+**About Keevah** (under Manage, or More on a phone) shows how to get started, what each page is for and what's new, and opens the two manuals ([docs/admin-and-settings.md](docs/admin-and-settings.md) and [docs/using-keevah.md](docs/using-keevah.md)). Its **Ask for help** button answers questions from those manuals only; the question goes to Google's Gemini with the platform's Gemini key, and Keevah keeps nothing about it. Both are permissions (Help, under Settings → Roles & permissions) that every role has to start with; untick them on a role, or give them to one person as extra access. See [About Keevah and Ask for help](docs/admin-and-settings.md#about-keevah-and-ask-for-help).
 
 Owners and admins can also make the organisation's own roles under **Settings → Roles & permissions**: start from a
 built-in (or from empty), name it, and tick what it can do, each permission explained in a line. Built-in roles
@@ -1037,6 +1040,8 @@ cd frontend && npm ci && npm test        # dashboard
 ```
 
 The suite covers authentication and session revocation, CSRF, rate limits, RBAC and tenant isolation, encryption at rest, the API, the audit log and lockout, opening hours and time zones, data retention, serving the dashboard (and keeping unknown API paths JSON 404s), and SSE. The dashboard tests cover the API client (CSRF, one shared session refresh, timeouts, field errors), route guards, every page against a mocked API, and colour contrast. On the telephony side it covers the AudioSocket and FastAGI protocols, resampling, the Gemini bridge (against the SDK's real message types), the full call session (pacing, barge-in, every tool, warm transfer, fallbacks, dead-lettering) and the AMI client (against a fake AMI server).
+
+Before a release, `KEEVAH_EVAL_KEY=<a Gemini key> python scripts/guide_eval.py` asks Ask for help 25 typical questions against the real model and prints each answer with its sources, for a person to read. It isn't part of the suite: it needs the key, which it takes only from that variable.
 
 ## Troubleshooting
 

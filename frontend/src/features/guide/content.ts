@@ -5,7 +5,7 @@ import type { Me } from "@/types/api";
 import data from "./features.json";
 
 export type Step = { id: string; title: string; text: string; linkLabel: string; to: string; cap?: Capability | Capability[] };
-export type Feature = Step & { icon: string; tone: string };
+export type Feature = Step & { icon: string };
 
 export const STEPS = data.steps as Step[];
 export const FEATURES = data.features as Feature[];

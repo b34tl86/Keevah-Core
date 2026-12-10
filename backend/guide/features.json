@@ -6,14 +6,14 @@
     {"id": "test-call", "title": "Make a test call", "text": "Ring your number, then check what Keevah did in Call logs.", "linkLabel": "Open Call logs", "to": "/call-logs", "cap": "calls.view"}
   ],
   "features": [
-    {"id": "live-calls", "icon": "radio", "tone": "t1", "title": "Live calls", "text": "Watch calls as they happen and, where your role allows, take one over.", "linkLabel": "Open Overview", "to": "/", "cap": "dashboard.view"},
-    {"id": "call-logs", "icon": "phone", "tone": "t1", "title": "Call logs and summaries", "text": "Every call, with a summary, transcript and who it was put through to. With permission, email one to a colleague.", "linkLabel": "Open Call logs", "to": "/call-logs", "cap": "calls.view"},
-    {"id": "messages", "icon": "message-square", "tone": "t2", "title": "Messages to return", "text": "Messages Keevah took, ready for someone to call back. Mark each one returned.", "linkLabel": "Open Messages", "to": "/messages", "cap": "calls.view"},
-    {"id": "appointments", "icon": "calendar-check", "tone": "t2", "title": "Appointments", "text": "Keevah books into your calendar while the caller is on the line.", "linkLabel": "Open Appointments", "to": "/appointments", "cap": "appointments.view"},
-    {"id": "knowledge", "icon": "book-open", "tone": "t3", "title": "Knowledge", "text": "Notes, documents and web pages Keevah uses to answer callers, and the questions it couldn't answer.", "linkLabel": "Open Knowledge", "to": "/settings/knowledge", "cap": "knowledge.view"},
-    {"id": "staff-directory", "icon": "users", "tone": "t3", "title": "Staff directory", "text": "Names, extensions, departments and email addresses.", "linkLabel": "Open Staff directory", "to": "/settings/staff", "cap": "settings.staff"},
-    {"id": "reports", "icon": "chart-column", "tone": "t4", "title": "Reports", "text": "Ready-made reports on calls, departments and outcomes, plus reports you build yourself.", "linkLabel": "Open Reports", "to": "/reports", "cap": "reports.view"},
-    {"id": "branding", "icon": "palette", "tone": "t4", "title": "Branding and themes", "text": "Your logo, colours, typeface and theme across the dashboard and emails.", "linkLabel": "Open Branding", "to": "/settings/branding", "cap": "branding.manage"},
-    {"id": "members", "icon": "user-plus", "tone": "t1", "title": "Members and roles", "text": "Invite colleagues and choose what each person can do.", "linkLabel": "Open Members", "to": "/settings/members", "cap": "members.view"}
+    {"id": "live-calls", "icon": "radio", "title": "Live calls", "text": "Watch calls as they happen and, where your role allows, take one over.", "linkLabel": "Open Overview", "to": "/", "cap": "dashboard.view"},
+    {"id": "call-logs", "icon": "phone", "title": "Call logs and summaries", "text": "Every call, with a summary, transcript and who it was put through to. With permission, email one to a colleague.", "linkLabel": "Open Call logs", "to": "/call-logs", "cap": "calls.view"},
+    {"id": "messages", "icon": "message-square", "title": "Messages to return", "text": "Messages Keevah took, ready for someone to call back. Mark each one returned.", "linkLabel": "Open Messages", "to": "/messages", "cap": "calls.view"},
+    {"id": "appointments", "icon": "calendar-check", "title": "Appointments", "text": "Keevah books into your calendar while the caller is on the line.", "linkLabel": "Open Appointments", "to": "/appointments", "cap": "appointments.view"},
+    {"id": "knowledge", "icon": "book-open", "title": "Knowledge", "text": "Notes, documents and web pages Keevah uses to answer callers, and the questions it couldn't answer.", "linkLabel": "Open Knowledge", "to": "/settings/knowledge", "cap": "knowledge.view"},
+    {"id": "staff-directory", "icon": "users", "title": "Staff directory", "text": "Names, extensions, departments and email addresses.", "linkLabel": "Open Staff directory", "to": "/settings/staff", "cap": "settings.staff"},
+    {"id": "reports", "icon": "chart-column", "title": "Reports", "text": "Ready-made reports on calls, departments and outcomes, plus reports you build yourself.", "linkLabel": "Open Reports", "to": "/reports", "cap": "reports.view"},
+    {"id": "branding", "icon": "palette", "title": "Branding and themes", "text": "Your logo, colours, typeface and theme across the dashboard and emails.", "linkLabel": "Open Branding", "to": "/settings/branding", "cap": "branding.manage"},
+    {"id": "members", "icon": "user-plus", "title": "Members and roles", "text": "Invite colleagues and choose what each person can do.", "linkLabel": "Open Members", "to": "/settings/members", "cap": "members.view"}
   ]
 }

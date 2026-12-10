@@ -93,7 +93,7 @@ today:
 | System | Automatic rollback: when an update fails its health check, put the previous version back (code only) and email the super admins | Platform (super admin, Settings → Version) | Added (off by default) |
 | System | GitHub access: a GitHub token for checking and downloading releases from a private repository, tried with GitHub before it's saved, kept encrypted | Platform (super admin, System health → Updates → GitHub access) | Added |
 | Gemini | Live, summary and backup summary models, with a check | Platform (super admin) | Added (Settings → AI models; `.env` gives the defaults) |
-| Gemini | API key | Deployment | Deployment (stays in `.env` by choice) |
+| Gemini | API key: calls, summaries, knowledge and Ask for help all use it; kept encrypted, never shown again (only its last four characters) | Platform (super admin, Settings → AI models or the first-run setup) | Added (until one is saved there, the server's settings file applies) |
 | Telephony | FastAGI / AudioSocket addresses, local Asterisk AMI | Deployment | Deployment (health shown in System health) |
 | Regional | Time zone (opening hours, "calls today", date filters, every time shown) | Per organisation. A super admin looking at one organisation sees its zone; across every organisation they see their own (My account → Time zone), UTC until they set it | Added |
 | Regional | Date format, a time zone for members | — | Missing (day month year, 24-hour clock) |
@@ -126,7 +126,8 @@ Navigation since the 2026-10-24 redesign:
 - **Reception:** Group dashboard (super admins: every organisation, server status and a table by
   organisation, for any dates) or Overview (everyone else: their own organisation's dashboard), Call logs.
   A super admin opens one organisation's dashboard at `/organisations/<id>`.
-- **Manage:** Settings, Audit log, System health (super admins; it also holds Updates, Backups and Outage alerts)
+- **Manage:** Settings, Audit log, System health (super admins; it also holds Updates, Backups and Outage alerts),
+  About Keevah (see About Keevah and Ask for help)
 - **User menu:** My account, Sign out
 
 **Settings** is one area with its own menu:
@@ -454,8 +455,8 @@ Settings → Access → Roles & permissions (needs "Manage roles and permissions
 - **Built-in roles** (Owner, Admin, Manager, Receptionist, Staff) are the same everywhere and can't be changed or
   deleted. Duplicate one to make a variant.
 - **New role:** start from any role or from empty, give it a name and description, and tick its permissions. They're
-  grouped as Dashboard, Live calls, Call logs, Messages, Knowledge, Contacts, Help, Reception, People, Reports,
-  Integrations and Privacy, each with a line saying what it allows. Platform work
+  grouped as Dashboard, Live calls, Call logs, Messages, Knowledge, Contacts, Reception, People, Reports,
+  Integrations, Privacy and Help, each with a line saying what it allows. Platform work
   (organisations, AI models, the email server, backups, AI cost, System health) stays with super admins and isn't in
   the list.
 - **Nobody gives what they don't have.** Permissions you don't hold are shown but can't be ticked; the API refuses
@@ -962,6 +963,44 @@ call's page shows the bookings made, moved or cancelled on it (also with `appoin
 **The organisation switch.** Operators turn Appointments on or off for an organisation with **Appointments for this organisation** (Settings → Phone system → Organisation; operators only). Off, the sidebar entry, Settings → Appointments and the bookings on calls disappear for everyone there, operators included, the API answers "Appointments isn't turned on for this organisation." (403), and the receptionist doesn't offer booking. Nothing is deleted. **Settings → Calendar apps → New organisations get Appointments** sets what an organisation created from now on starts with (on by default); organisations that exist keep their own setting. The change is audited as `platform.defaults_updated`. Someone limited to some departments sees only bookings
 made on calls they can see.
 
+### About Keevah and Ask for help
+
+**About Keevah** (in the menu under Manage; under More on a phone) is a page about Keevah itself: the first things to
+do (**Start here**), what each page is for (**What you can do**) and what changed in each release (**What's new**).
+Steps and cards for pages you can't open are left out. **Read the manuals**, at the top of the page, opens this manual
+and "Using Keevah day to day", section by section.
+
+**Who can use it.** Two permissions, in the **Help** group under Settings → Roles & permissions:
+
+- **About Keevah** (`guide.view`): the page and the manuals.
+- **Ask for help** (`guide.ask`): the **Ask for help** button on the page. It includes About Keevah.
+
+Every built-in role has both. Roles your organisation made before this version were given both once, when Keevah was
+updated; untick them on a role to take them away, and they don't come back. Either can also be given to one person as
+**Extra access** (see Roles and permissions). A department limit doesn't narrow them, and super admins have both.
+
+**Asking a question.** Press **Ask for help**, type a question about using Keevah (up to 500 characters) and press
+**Send**. Ask for help reads only the two manuals, never your calls, callers, members or settings. It answers in a few
+short paragraphs, with numbered steps where the manual has them. Under the answer, **From the manual:** links to the
+sections it came from, and a button opens each page it points to that you can open. When the manuals don't cover the
+question, it says "The guide doesn't cover that." rather than guessing, and names the closest section when there is
+one. You can ask a follow-up: it sees the last few questions and answers. **New conversation** starts again.
+
+**What is sent, and what is kept.** Your question, and the last few questions and answers, are sent to Google's Gemini
+with the parts of the manuals that match it, using the same Gemini key as calls (Settings → AI models). If that key is
+on Google's free tier, Google may use what is sent to improve its products. So, as the panel says, don't type caller
+names, phone numbers or other personal details. Keevah doesn't store questions or answers: they aren't saved, logged or
+put in the audit log, and the conversation is gone when you leave the page.
+
+**When it can't answer**, the panel says why:
+
+- No Gemini key: "AI help isn't set up. Ask your administrator to add a Gemini key in Settings → AI models." A super
+  admin adds it there.
+- Each person can ask 20 questions an hour. After that: "You've asked a lot of questions. Try again in a few minutes."
+- Many people asking at once: "Help is busy right now. Try again in a moment."
+- Gemini not answering, or no connection: "Help isn't available right now. Try again in a moment."
+- An answer that ran out of room says "The answer was cut short; ask a narrower question."
+
 ## 4. Permission matrix (enforced by the API)
 
 Everything an organisation uses needs a permission (a capability, named below as `calls.view` and so on), and the
@@ -1005,6 +1044,8 @@ an organisation you can't use gives "Organisation not found", and a missing perm
 | `roles.manage`: Settings → Roles & permissions | ✓ | ✓ | | | |
 | `usage.view`, `setup.run` (Setup checklist, test calls), `audit.view` | ✓ | ✓ | | | |
 | `callers.data_requests`: Settings → Privacy → Caller data requests (find, export, erase, don't record); never for department-limited people | ✓ | ✓ | | | |
+| `guide.view`: the About Keevah page and the manuals | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `guide.ask`: Ask for help, answered from the manuals by Google's Gemini, 20 questions an hour per person (includes `guide.view`) | ✓ | ✓ | ✓ | ✓ | ✓ |
 
 **Report downloads.** A download of 5,000 rows or more (ready-made reports and templates alike) becomes a background job, and people with Download reports (`reports.export`) see their own under Downloads on the Reports page. The all-organisations view never creates one: over 5,000 rows (5,000 calls for a summary report, which has no long table) it asks for one organisation. Only the person who asked can download the file, while their access is unchanged, for 24 hours. The "ready" email goes to them alone, with no caller data and no attachment, only when the email server uses TLS; it links to Downloads when the public address is set, and otherwise says where to find it. The files are in `<data folder>/report-exports/<organisation id>/` (mode 700) and are never in an organisation backup. A caller erase deletes the downloads that name the caller (directly or through a template) and bumps the organisation's erase marker: every other ready download expires, and builds in progress are discarded and rebuilt. Clear history deletes every download of the organisation, and bumps the marker too, so a build in progress is never marked ready. Removing the member who asked, permanently deleting their account and Remove organisation delete the downloads concerned. Data retention expires the downloads whose dates reach into the days it purges; it doesn't bump the erase marker, so other downloads keep their 24 hours. Deleting a template fails its waiting or running downloads; a finished file stays until its 24 hours end. A job still waiting or being prepared 7 days after it was asked for (as after a backup restore) fails at the hourly sweep, so it never builds or emails anyone. Caps: 2 being prepared per person, 5 per organisation and 20 on the server. Background Excel and CSV stop at 100,000 rows and PDF at 5,000. The work runs in one separate process, one build at a time, started by the process that runs the timed jobs; it runs at lowered priority except on Windows, which has no such setting there (nor the no-follow file open used elsewhere). In a streamed Excel file, column widths come from the first 1,000 rows. There are no new permissions.
 
@@ -1028,6 +1069,7 @@ An organisation's admins change a person's sign-in details (email, password, two
 belongs to no other organisation. Otherwise only the person (My account) or a super admin can.
 
 - **Upgrade:** the built-in Manager now holds `reports.build`, so a custom role with `members.change_role` but without `reports.build` can no longer give or manage Managers; tick Build and save reports on that role to restore it.
+- **Upgrade:** the organisation's own roles were given `guide.view` and `guide.ask` once, when Keevah was updated to the version with About Keevah. A role that unticks them afterwards keeps them off.
 
 The table below is the earlier, per-feature view; where it says "Admin" read Owner and Admin, and "Viewer" Staff.
 
