@@ -174,13 +174,14 @@ async def send_email(
 
 def format_call_email(tenant: Tenant, log: CallLog, *, details: bool = True, summary: bool = True,
                       transcript: bool | None = None, sent_by: str | None = None,
-                      brand: EmailBrand | None = None) -> tuple[str, str, str]:
+                      brand: EmailBrand | None = None, link: bool = True) -> tuple[str, str, str]:
     """Generate (subject, plain_text, html) for a finished call.
 
     details: who called (name, company, number, callback number, reference). summary: the intent, AI summary, action
     items and voicemail. transcript: None follows the organisation's setting. sent_by: a member sent it by hand.
     brand: the organisation's colour, logo and footer line (#22); None leaves the email as it always was.
-    The time, length and outcome of the call and the link to it are always there."""
+    link: False leaves out "View in Keevah", for someone with no account to sign in with.
+    The time, length and outcome of the call are always there."""
     caller_disp = log.caller_name or "Unknown caller"
     if log.caller_company:
         caller_disp += f" ({log.caller_company})"
@@ -245,7 +246,7 @@ def format_call_email(tenant: Tenant, log: CallLog, *, details: bool = True, sum
 
     wanted = bool(tenant.email_include_transcript) if transcript is None else transcript
     include_transcript = wanted and bool(log.transcripts)
-    call_link = public_url(f"/call-logs/{log.id}") if log.id else None
+    call_link = public_url(f"/call-logs/{log.id}") if link and log.id else None
     if call_link:
         lines.append("")
         lines.append(f"View in Keevah: {call_link}")
@@ -449,15 +450,17 @@ def deliver_call_summary(db: Session, tenant: Tenant, call_log: CallLog) -> tupl
 
 
 def send_call_to_member(db: Session, tenant: Tenant, call_log: CallLog, config: SmtpConfig, to: str, sent_by: str, *,
-                        details: bool, summary: bool, transcript: bool) -> tuple[bool, str]:
-    """Emails the chosen parts of a call to one member, over an encrypted connection only (the caller checks with
-    is_encrypted first). A failure goes in the audit log. Returns (sent, why not)."""
+                        details: bool, summary: bool, transcript: bool, link: bool = True) -> tuple[bool, str]:
+    """Emails the chosen parts of a call to one person, over an encrypted connection only (the caller checks with
+    is_encrypted first). link=False leaves out "View in Keevah", for a staff-directory person with no account. A
+    failure goes in the audit log. Returns (sent, why not)."""
     brand = email_brand(db, tenant)
     subject, plain_text, html_content = format_call_email(
-        tenant, call_log, details=details, summary=summary, transcript=transcript, sent_by=sent_by, brand=brand)
+        tenant, call_log, details=details, summary=summary, transcript=transcript, sent_by=sent_by, brand=brand,
+        link=link)
     ok, msg = _send_call_email(config, to, subject, plain_text, html_content, brand)
     if ok:
-        log.info("Emailed call %s to a member, %s", call_log.id, to)
+        log.info("Emailed call %s to %s", call_log.id, to)
         return True, ""
     _record_failure(db, tenant, call_log.id, msg, to=to)
     return False, msg
