@@ -100,7 +100,7 @@ CAP_INFO: dict[Cap, CapInfo] = {
                             "Open the About Keevah page: how to get started, what Keevah can do and what's new."),
     Cap.GUIDE_ASK: CapInfo("Help", "Ask for help",
                            "Ask questions about using Keevah and get answers from its manuals. Questions are sent "
-                           "to Google's Gemini."),
+                           "to Google's Gemini. Includes About Keevah."),
     Cap.SETTINGS_VIEW: CapInfo("Reception", "Open settings",
                                "See the organisation's settings. Changing them needs the permissions below."),
     Cap.SETTINGS_RECEPTION: CapInfo("Reception", "Edit reception settings",

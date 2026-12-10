@@ -46,8 +46,21 @@ describe("the guide's steps and cards", () => {
     }
   });
 
-  it("opens the staff directory only with settings.staff", () => {
-    for (const item of all.filter((i) => i.to === "/settings/staff")) expect(item.cap).toBe("settings.staff");
+  it("opens the staff directory as its page does: the step with settings.staff, the card with it or settings.sharing", () => {
+    const staff = all.filter((i) => i.to === "/settings/staff");
+    expect(staff.map((i) => [i.id, i.cap])).toEqual([
+      ["step-staff", "settings.staff"],
+      ["staff-directory", ["settings.staff", "settings.sharing"]],
+    ]);
+    // Someone given only "Manage who calls can be emailed to" sees the card, not the step.
+    const sharing = me(["settings.sharing"]);
+    expect(visible(STEPS, sharing).map((i) => i.id)).not.toContain("step-staff");
+    expect(visible(FEATURES, sharing).map((i) => i.id)).toEqual(["staff-directory"]);
+  });
+
+  it("names the dashboard, not Overview, on the live calls card: super admins get the Group dashboard there", () => {
+    const live = FEATURES.find((f) => f.id === "live-calls")!;
+    expect([live.to, live.linkLabel]).toEqual(["/", "Open the dashboard"]);
   });
 
   it("uses real icons", () => {

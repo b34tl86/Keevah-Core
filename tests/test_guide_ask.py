@@ -130,6 +130,18 @@ def test_the_pages_offered_are_those_the_person_can_open(owner_client, staff_cli
     assert all(line.startswith("[[page:/") for line in _listed(staffs, guide_ask.OPEN_PAGES))
 
 
+def test_a_receptionist_given_who_calls_can_be_emailed_to_can_open_the_staff_directory(app, db, tenant, gemini):
+    """/settings/staff opens with settings.sharing alone (the card "Who calls can be emailed to"), so the chat lists it
+    as a page this person can open, though the "Add your people" step on the same path needs settings.staff."""
+    person = make_member(db, tenant, "desk@test.com", "receptionist", extra_caps=["settings.sharing"])
+    assert ask(authenticate(TestClient(app), person)).status_code == 200
+    contents = gemini.calls[0]["contents"]
+    assert "[[page:/settings/staff]] Staff directory" in _listed(contents, guide_ask.OPEN_PAGES)
+    assert "Staff directory" not in _listed(contents, guide_ask.CLOSED_PAGES)
+    # And the link the model gives is kept for them.
+    assert guide_ask.tidy("Staff directory [[page:/settings/staff]].", frozenset({Cap.SETTINGS_SHARING}))[1]
+
+
 def test_staff_asking_about_members_get_the_members_page_as_one_they_cant_open(staff_client, gemini):
     question = "How do I invite a member to our organisation?"
     assert guide_search.rank(question, guide_corpus.load())

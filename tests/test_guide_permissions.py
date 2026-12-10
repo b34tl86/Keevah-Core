@@ -32,6 +32,16 @@ def test_both_are_person_grantable():
     assert BOTH <= set(PERSON_GRANTABLE)
 
 
+def test_ask_for_help_says_it_includes_about_keevah_on_the_roles_page_and_in_extra_access():
+    """Ticking Ask for help on a role ticks About Keevah when saved (with_implied): the Roles page says so, in the same
+    words as the extra access hint on Settings → Members (frontend/src/features/members/api.ts)."""
+    from backend.permissions import CAP_INFO
+
+    assert CAP_INFO[Cap.GUIDE_ASK].explanation == (
+        "Ask questions about using Keevah and get answers from its manuals. Questions are sent to Google's Gemini. "
+        "Includes About Keevah.")
+
+
 def test_backfill_adds_both_to_every_custom_role_once(db, tenant):
     role = custom_role(db, tenant, "Plain", Cap.CALLS_VIEW)
     guide_caps_backfill.backfill(db)

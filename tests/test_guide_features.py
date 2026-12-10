@@ -41,6 +41,21 @@ def test_every_cap_is_a_real_capability():
         assert set(caps) <= real, item["id"]
 
 
+def test_the_staff_directory_opens_as_its_page_does():
+    """The page opens with settings.staff (the list) or settings.sharing (who calls can be emailed to): the card says
+    so. The step "Add your people" is about the list, so it needs settings.staff alone."""
+    by_id = {i["id"]: i for i in _items()}
+    assert by_id["step-staff"]["cap"] == "settings.staff"
+    assert by_id["staff-directory"]["cap"] == ["settings.staff", "settings.sharing"]
+    assert {i["id"] for i in _items() if i["to"] == "/settings/staff"} == {"step-staff", "staff-directory"}
+
+
+def test_the_live_calls_card_opens_the_dashboard():
+    """"/" is Overview for members and the Group dashboard for super admins: the link names neither."""
+    live = next(i for i in _items() if i["id"] == "live-calls")
+    assert (live["to"], live["linkLabel"]) == ("/", "Open the dashboard")
+
+
 def test_every_to_is_an_app_path():
     for item in _items():
         assert re.fullmatch(r"/\S*", item["to"]), item["id"]
