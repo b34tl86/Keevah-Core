@@ -80,7 +80,8 @@ CAP_INFO: dict[Cap, CapInfo] = {
     Cap.CALLS_TRANSCRIPTS: CapInfo("Call logs", "Read transcripts", "Read word for word what was said on each call."),
     Cap.CALLS_EXPORT: CapInfo("Call logs", "Export call logs", "Download calls as a spreadsheet (CSV)."),
     Cap.CALLS_RESEND_EMAIL: CapInfo("Call logs", "Email and share calls",
-                                    "Send a call's summary again, or share a call with a colleague."),
+                                    "Send a call's summary again, or email a call to members and to staff-directory "
+                                    "people, whose names and email addresses it shows."),
     Cap.CALLS_BLOCK: CapInfo("Call logs", "Block callers",
                              "Block a number from the call log, unblock it, and keep numbers that are never blocked."),
     Cap.CALLS_MARK_RETURNED: CapInfo("Messages", "Mark messages as returned",
