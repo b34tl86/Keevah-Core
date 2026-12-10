@@ -60,26 +60,39 @@ const first = (text: string, n: number) => Array.from(text).slice(0, n).join("")
 
 const size = (body: AskRequest) => new TextEncoder().encode(JSON.stringify(body)).length;
 
+/** The turns from the first question on: a history never starts with an answer. */
+const fromQuestion = (turns: Turn[]) => {
+  const at = turns.findIndex((turn) => turn.role === "user");
+  return at < 0 ? [] : turns.slice(at);
+};
+
 /**
  * What a question sends: the question trimmed, and the last HISTORY_TURNS turns before it, each cut to its first
- * TURN_CHARS characters. In another script a character can take 3 bytes, and a control character 6 in JSON, so
- * while the request would be over BODY_MAX the oldest turns go first.
+ * TURN_CHARS characters, starting at a question. In another script a character can take 3 bytes, and a control
+ * character 6 in JSON, so while the request would be over BODY_MAX (in bytes) the oldest question goes, with its answer.
  */
 export function askRequest(question: string, earlier: readonly Turn[]): AskRequest {
   const body: AskRequest = {
     question: question.trim(),
-    history: earlier
-      .slice(-HISTORY_TURNS)
-      .map((turn) => ({ role: turn.role, text: first(turn.text.trim(), TURN_CHARS).trim() }))
-      .filter((turn) => turn.text),
+    history: fromQuestion(
+      earlier
+        .slice(-HISTORY_TURNS)
+        .map((turn) => ({ role: turn.role, text: first(turn.text.trim(), TURN_CHARS).trim() }))
+        .filter((turn) => turn.text),
+    ),
   };
-  while (body.history.length > 0 && size(body) > BODY_MAX) body.history = body.history.slice(1);
+  while (body.history.length > 0 && size(body) > BODY_MAX) {
+    body.history = fromQuestion(body.history.slice(body.history[1]?.role === "assistant" ? 2 : 1));
+  }
   return body;
 }
 
 export function askGuide(body: AskRequest, signal?: AbortSignal): Promise<AskAnswer> {
   return request<AskAnswer>("/api/guide/ask", { method: "POST", body, signal, timeoutMs: ASK_TIMEOUT_MS });
 }
+
+/** A 403: the person can't use Ask for help (any more). Asking again won't help. */
+export const isNoAccess = (error: unknown) => error instanceof ApiError && error.status === 403;
 
 /** What the panel says when a question gets no answer. Gemini down or slow, no connection and anything unexpected
  * are all "not available right now". */

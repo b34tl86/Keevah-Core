@@ -4,10 +4,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import type { Block, Inline } from "./guide-api";
-
-/** The same test as the server's safe_href (guide_blocks.py): a page of the dashboard, or an https address. */
-const LOCAL_HREF = /^\/(?![/\\])[^\s<>"'`\\]*$/;
-const WEB_HREF = /^https:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?(?:[/?#][^\s<>"'`\\]*)?$/;
+import { isPage, isWebAddress } from "./safe-href";
 
 const LINK =
   "rounded-sm text-tone-info-fg underline underline-offset-4 outline-none hover:no-underline focus-visible:ring-3 focus-visible:ring-ring/50";
@@ -19,14 +16,14 @@ function InlineRun({ inline }: { inline: Inline }) {
   }
   if (inline.bold) node = <strong className="font-semibold">{node}</strong>;
   const href = inline.href;
-  if (href && LOCAL_HREF.test(href)) {
+  if (href && isPage(href)) {
     return (
       <Link to={href} className={LINK}>
         {node}
       </Link>
     );
   }
-  if (href && WEB_HREF.test(href)) {
+  if (href && isWebAddress(href)) {
     return (
       <a href={href} target="_blank" rel="noopener noreferrer" className={LINK}>
         {node}
