@@ -921,6 +921,7 @@ person acting is always an active super admin and can't deactivate themselves, t
 admin can't be deactivated through the API.
 
 ## 5. What changed in this round
+<!-- guide:skip -->
 
 Backend:
 - `backend/models/audit.py`: `audit_events` table. Updates and deletes are refused at ORM level.
@@ -1114,6 +1115,7 @@ Spec: `docs/superpowers/specs/2026-10-27-people-and-permissions-design.md`; plan
 - **Health, backups, removal:** System health → Waiting audio; `waiting_audio/` in whole-server and one-organisation backups (`waiting_audio_files` in `ORG_ROWS`); Remove organisation deletes the folder.
 
 ## 6. Verification
+<!-- guide:skip -->
 
 Run on 2026-10-23:
 - Backend: `pytest` gave **359 passed**. 47 of these are new: audit log, lockout, My account, System, rate limit, FastAGI health.
@@ -1145,6 +1147,7 @@ Second round, run on 2026-10-24 against exactly what was committed (other work i
   - the retention warning shown before saving a shorter period.
 
 ## 7. Deploying
+<!-- guide:skip -->
 
 1. `pip install -r requirements.txt`. This adds `numpy`, which is used by the new audio resampler, and `tzdata`.
 2. Restart the backend. New tables and columns are added automatically at start-up, and existing data is untouched. Organisations start on UTC, always open, keeping call history forever, so nothing changes until an admin sets them.
@@ -1159,6 +1162,7 @@ For the commercial launch pack (2026-10-26): `pip install -r requirements.txt` a
 To roll back, deploy the previous code. The two new tables are simply ignored, and you can drop `audit_events` and `system_settings` if you want them gone.
 
 ## 8. Still missing, most important first
+<!-- guide:skip -->
 
 1. ~~Organisation changes aren't audited~~. Done: changes, connection tests and deactivation are now recorded.
 2. ~~No data retention~~. Done: per-organisation retention with an hourly purge. The audit log is still kept forever.

@@ -1,8 +1,10 @@
 """Finding the manuals' sections for a question (#62): the help chat's retrieval step.
 
-Words. The question and each section are lowercased, apostrophes dropped ("can't" is "cant"), split on anything that is
-not a letter or a digit, stop words and bare numbers dropped, a few spellings made one (SYNONYMS), and given a light
-suffix strip, so "blocking", "blocked" and "blocks" are all "block". A question word the manuals never use is matched
+Words. The question and each section are folded the same way (compatibility forms made plain, case folded, accents
+dropped: "ＰÁSSWORD" is "password"), apostrophes dropped ("can't" is "cant"), spellings that span words made one word
+(PHRASES: "log in", "sign-in" and "login" are "signin"; "e-mail" is "email"), split on anything that is not a letter or
+a digit, stop words and bare numbers dropped, a few spellings made one (SYNONYMS), and given a light suffix strip, so
+"blocking", "blocked" and "blocks" are all "block". A question word the manuals never use is matched
 loosely, at FUZZY_WEIGHT: a word of 5+ letters to a word one edit away with the same first letter ("emial" is "email",
 "pasword" is "password"; a swap of two letters is one edit), and a word of 3+ letters to the words it starts ("cal" is
 "call", "caller", …).
@@ -31,6 +33,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -47,6 +50,7 @@ K1 = 1.2  # how fast repeating a word in the body stops adding (BM25)
 B = 0.75  # how much a long body is marked down (BM25)
 TYPO_MIN_LETTERS = 5  # shorter words are not guessed at by edit distance
 PREFIX_MIN_LETTERS = 3  # a word this long or longer can stand for the words it starts
+MAX_SECTIONS = 6  # rank() never sends more, whatever `limit` asks for
 CHARS_PER_TOKEN = 4
 MIN_SHARE = 800  # characters: below this a section's share is too small to be useful, so fewer sections are sent
 
@@ -64,13 +68,21 @@ whats wheres hows whos whys im ive id ill youre youve theyre thats theres heres 
 wouldnt shouldnt isnt arent wasnt werent havent hasnt
 """.split())
 
-# Words people type for what the manuals call something else; applied before stemming.
+# Spellings of one thing that span words, made one word before the text is split. The manuals say "sign in" and
+# "sign-in"; people also type "log in", "login", "logged in". ("logs in" is left alone: "call logs in …".)
+PHRASES = (
+    (re.compile(r"\b(?:sign(?:s|ed|ing)?|log(?:ged|ging)?)(?:\s+|-)?in\b"), "signin"),
+    (re.compile(r"\b(?:sign(?:s|ed|ing)?|log(?:ged|ging)?)(?:\s+|-)?(?:out|off)\b"), "signout"),
+    (re.compile(r"\be(?:\s+|-)mail"), "email"),  # "e-mail", "e mail", "e-mailing"
+)
+
+# Words people type for what the manuals call something else; applied after PHRASES, before stemming.
 SYNONYMS = {
     "color": "colour", "colors": "colours",
     "organization": "organisation", "organizations": "organisations",
     "recognize": "recognise", "recognized": "recognised",
-    "login": "sign in", "logon": "sign in", "logout": "sign out", "signin": "sign in", "signout": "sign out",
-    "2fa": "two step sign in", "mfa": "two step sign in",
+    "logon": "signin", "logoff": "signout",
+    "2fa": "two step signin", "mfa": "two step signin",
     "employee": "staff", "employees": "staff",
     "coworker": "colleague", "coworkers": "colleagues",
     # The dashboard says both "Search calls" and "find box" for the same thing; the headings say "Finding", "Find".
@@ -108,11 +120,21 @@ def _stem(word: str) -> str:
     return word
 
 
+def _fold(text: str) -> str:
+    """One form for what reads the same: compatibility forms made plain (fullwidth "ｐａｓｓ", the "ﬁ" ligature),
+    case folded ("İ", "ß"), and accents dropped ("émail", "pásword")."""
+    text = unicodedata.normalize("NFKD", unicodedata.normalize("NFKC", text).casefold())
+    return "".join(c for c in text if not unicodedata.combining(c))
+
+
 def _typed(text: str) -> list[str]:
-    """The text's words as written (lowercased, synonyms swapped in), without stop words or bare numbers ("2." in a
-    list of steps says nothing about the topic)."""
+    """The text's words as written (folded, apostrophes dropped, PHRASES and SYNONYMS swapped in), without stop words
+    or bare numbers ("2." in a list of steps says nothing about the topic)."""
+    text = _APOSTROPHE.sub("", _fold(text))
+    for pattern, word in PHRASES:
+        text = pattern.sub(word, text)
     out = []
-    for word in _WORD.findall(_APOSTROPHE.sub("", text.lower())):
+    for word in _WORD.findall(text):
         out += [w for w in _WORD.findall(SYNONYMS.get(word, word)) if w not in STOP_WORDS and not w.isdigit()]
     return out
 
@@ -218,16 +240,20 @@ def _score(terms: list[_Term], entry: _Indexed, average: float) -> float:
     return total / most if most else 0.0
 
 
-def scores(question: str, sections: Sequence[Section]) -> list[tuple[Section, float]]:
-    """Every section that matches the question at all, with its score, best first (ties in `sections` order)."""
+def _scored(question: str, sections: Sequence[Section]) -> tuple[list[_Term], list[tuple[Section, float]]]:
     index = _index(tuple(sections))
     terms = _terms(question or "", index)
     if not terms:
-        return []
+        return terms, []
     scored = [(i, _score(terms, e, index.average)) for i, e in enumerate(index.entries)]
     scored = [(i, sc) for i, sc in scored if sc > 0]
     scored.sort(key=lambda pair: (-pair[1], pair[0]))
-    return [(index.sections[i], sc) for i, sc in scored]
+    return terms, [(index.sections[i], sc) for i, sc in scored]
+
+
+def scores(question: str, sections: Sequence[Section]) -> list[tuple[Section, float]]:
+    """Every section that matches the question at all, with its score, best first (ties in `sections` order)."""
+    return _scored(question, sections)[1]
 
 
 def closest(question: str, sections: Sequence[Section]) -> Section | None:
@@ -238,17 +264,16 @@ def closest(question: str, sections: Sequence[Section]) -> Section | None:
 
 
 def rank(question: str, sections: Sequence[Section], limit: int = 6, token_budget: int = 6000) -> list[Hit]:
-    """The sections that answer the question, best first: at most `limit`, only those at or above MIN_SCORE, their
-    excerpts together within `token_budget` tokens."""
+    """The sections that answer the question, best first: at most `limit` (and never more than MAX_SECTIONS), only
+    those at or above MIN_SCORE, their excerpts together within `token_budget` tokens."""
     budget = token_budget * CHARS_PER_TOKEN
+    limit = min(limit, MAX_SECTIONS)
     if limit <= 0 or budget <= 0:
         return []
-    found = [(s, sc) for s, sc in scores(question, sections) if sc >= MIN_SCORE]
-    found = found[: max(1, min(limit, budget // MIN_SHARE))]
+    terms, found = _scored(question, sections)
+    found = [(s, sc) for s, sc in found if sc >= MIN_SCORE][: max(1, min(limit, budget // MIN_SHARE))]
     if not found:
         return []
-    index = _index(tuple(sections))
-    terms = _terms(question, index)
     wholes = [_heading_line(s) + "\n\n" + s.text for s, _ in found]
     shares = _shares([len(w) for w in wholes], budget)
     return [Hit(s, sc, whole if len(whole) <= share else _excerpt(s, terms, share))

@@ -8,6 +8,12 @@ as long; one never closed is refused) is text. The text between the `#` title an
 own, titled with the manual's title; text before the `#` title is refused. A heading with no text of its own before
 the next one is not a section, but it is still in its children's path.
 
+Internal notes (build logs, test runs, the developers' backlog) are marked with `<!-- guide:skip -->` as the first line
+under their heading (blank lines before it are fine): that section and its subsections, up to the next heading of the
+same or a higher level, are left out, so the help chat never reads them and the reading view never shows them. The
+marker anywhere else is refused, since it would hide nothing. A new internal section needs the marker, or the chat
+reads it.
+
 A section's title is its heading without a leading number ("3. ", "3.1. "), an issue reference ("(issue #16)",
 "(#52, #53)", "(#7 and #8)") or Markdown marks (backticks, asterisks).
 
@@ -39,6 +45,7 @@ MANUALS: tuple[tuple[Manual, str], ...] = (
 )
 FEATURES = "backend/guide/features.json"
 
+SKIP = "<!-- guide:skip -->"  # the first line under a heading: the section and its subsections are internal notes
 _HEADING = re.compile(r"^(#{1,3})\s+(.+?)(?:\s+#+)?\s*$")  # "## Title ##" closes with hashes after a space
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _NUMBER = re.compile(r"^\d+(?:\.\d+)*\.\s+")  # "3. ", "3.1. "; not "24 hours"
@@ -73,14 +80,16 @@ def _slug(title: str) -> str:
 
 def split(manual: Manual, markdown: str, taken: set[str] | None = None) -> list[Section]:
     """One manual's sections, in order. `taken` holds the anchors already used (by the other manual), and gets these.
-    Raises ValueError for text before the first heading (it would belong to no section) and for a fence never closed
-    (it would swallow every heading after it)."""
+    Raises ValueError for text before the first heading (it would belong to no section), for a fence never closed
+    (it would swallow every heading after it) and for a SKIP marker that isn't the first line under a heading."""
     taken = set() if taken is None else taken
     sections: list[Section] = []
     path: tuple[str, ...] = ()
     chapter: str | None = None  # the ## heading above
     lines: list[str] = []
     fence: str | None = None  # the open fence's marks: "```", "~~~~"
+    skipping: int | None = None  # the level of the heading marked SKIP, until a heading at that level or higher
+    under: int | None = None  # the level of the heading just above, while only blank lines follow it
 
     def close() -> None:
         text = "\n".join(lines).strip()
@@ -101,18 +110,35 @@ def split(manual: Manual, markdown: str, taken: set[str] | None = None) -> list[
             # Closed only by the same character, at least as many, and nothing after it.
             if marks and marks.group(1)[0] == fence[0] and len(marks.group(1)) >= len(fence) and not marks.group(2).strip():
                 fence = None
-            lines.append(line)
+            if skipping is None:
+                lines.append(line)
             continue
         if marks and not (marks.group(1)[0] == "`" and "`" in marks.group(2)):  # a backtick fence's info has none
-            fence = marks.group(1)
-            lines.append(line)
+            fence, under = marks.group(1), None
+            if skipping is None:
+                lines.append(line)
             continue
         match = _HEADING.match(line)
         if match is None:
+            if skipping is not None:
+                continue
+            if line.strip() == SKIP:
+                if under is None:
+                    raise ValueError(f"The {manual} manual has {SKIP} that isn't the first line under a heading, "
+                                     f"so it would hide nothing: {path[-1] if path else 'before the first heading'}")
+                skipping, under = under, None
+                lines.clear()
+                continue
+            if line.strip():
+                under = None
             lines.append(line)
             continue
+        level = len(match.group(1))
+        if skipping is not None and level > skipping:
+            continue
+        skipping, under = None, level
         close()
-        level, title = len(match.group(1)), clean_title(match.group(2))
+        title = clean_title(match.group(2))
         if level < 3:
             chapter = title if level == 2 else None
             path = (title,)

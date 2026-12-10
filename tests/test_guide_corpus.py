@@ -1,4 +1,5 @@
 """The guide's manuals, split into sections (#62): what the help chat answers from and the reading view shows."""
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -68,6 +69,65 @@ def test_a_fence_left_open_is_refused():
         guide_corpus.split("using", "# Manual\n\n## One\n\n```\ncode\n\n## Two\n\nText.\n")
     with pytest.raises(ValueError, match="fence"):
         guide_corpus.split("using", "# Manual\n\n## One\n\n````\n```\n````` with words after it\n```\n")
+
+
+def test_a_section_marked_skip_is_left_out_with_its_subsections():
+    """Internal notes (build logs) are marked `<!-- guide:skip -->` under their heading: the chat never reads them and
+    the reading view never shows them. The skip runs to the next heading of the same or a higher level."""
+    text = ("# Manual\n\nIntro.\n\n## Build notes\n<!-- guide:skip -->\n\nRound one: refactored the widgets.\n\n"
+            "```\n## not a heading, still skipped\n```\n\n### Second round\n\nMore widgets.\n\n#### Detail\n\nDeep.\n\n"
+            "## Widgets\n\nHow to use widgets.\n\n### Kept child\n\nAlso about widgets.\n")
+    sections = guide_corpus.split("using", text)
+    assert [(s.title, s.path) for s in sections] == [
+        ("Manual", ("Manual",)), ("Widgets", ("Widgets",)), ("Kept child", ("Widgets", "Kept child"))]
+    assert not any("round" in s.text.lower() or "guide:skip" in s.text for s in sections)
+    # A skipped ### ends at the next ###, which keeps its chapter; blank lines may come before the marker.
+    text = "# M\n\n## Chapter\n\nIntro.\n\n### Notes\n\n<!-- guide:skip -->\n\nLog.\n\n### Usage\n\nUse it.\n"
+    assert [(s.title, s.path) for s in guide_corpus.split("using", text)] == [
+        ("Chapter", ("Chapter",)), ("Usage", ("Chapter", "Usage"))]
+
+
+def test_a_skip_marker_anywhere_but_under_a_heading_is_refused():
+    """A marker in the middle of a section would hide nothing, and the notes would reach the chat: refuse it."""
+    with pytest.raises(ValueError, match="guide:skip"):
+        guide_corpus.split("using", "# M\n\n## One\n\nText.\n\n<!-- guide:skip -->\n\nMore.\n")
+    # Inside a fenced block it is only text.
+    sections = guide_corpus.split("using", "# M\n\n## One\n\n```\n<!-- guide:skip -->\n```\n")
+    assert "guide:skip" in sections[0].text
+
+
+def test_skipped_sections_are_not_loaded_indexed_or_ranked(tmp_path, monkeypatch):
+    from backend.services import guide_search
+
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "admin-and-settings.md").write_text(
+        "# Admin\n\nIntro.\n\n## Widget build log\n<!-- guide:skip -->\n\nThe widget refactor, round two.\n\n"
+        "### Widget round three\n\nWidget widget widget.\n\n## Widgets\n\nHow to set up widgets.\n", encoding="utf-8")
+    (tmp_path / "docs" / "using-keevah.md").write_text("# Using\n\n## Calls\n\nRead calls.\n", encoding="utf-8")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+    anchors = [s.anchor for s in guide_corpus.load()]
+    assert "admin-widgets" in anchors
+    assert not [a for a in anchors if "build-log" in a or "round" in a]
+    assert [row["anchor"] for row in guide_corpus.index()] == anchors
+    assert guide_corpus.get("admin-widget-build-log") is None and guide_corpus.get("admin-widget-round-three") is None
+    assert [h.section.anchor for h in guide_search.rank("how do I set up widgets", guide_corpus.load())] == [
+        "admin-widgets"]
+    assert guide_search.closest("refactor round three", guide_corpus.load()) is None  # words only the notes have
+
+
+def test_the_manuals_build_notes_are_not_in_the_guide():
+    """The admin manual's round-by-round build notes, test runs, deployment steps and backlog are for developers."""
+    titles = [s.title for s in guide_corpus.load()]
+    assert not [t for t in titles if re.search(r"\bround\b", t, re.IGNORECASE)], titles
+    for title in ("What changed in this round", "People and permissions (R2 and R3)",
+                  "Roles, the Receptionist and Take call", "Verification", "Deploying",
+                  "Still missing, most important first"):
+        assert title not in titles
+    assert not any("guide:skip" in s.text for s in guide_corpus.load())
+    # What the administrators use is still there.
+    for title in ("Settings inventory", "Permission matrix (enforced by the API)", "Opening hours", "Staff"):
+        assert title in titles
 
 
 def test_text_before_the_first_heading_is_refused():
