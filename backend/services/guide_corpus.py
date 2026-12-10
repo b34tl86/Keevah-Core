@@ -4,9 +4,9 @@ shows at /about/guide/<anchor>.
 docs/admin-and-settings.md is for administrators, docs/using-keevah.md for receptionists and staff. Each starts with
 its `#` title and is split at its `##` and `###` headings. A `####` heading stays inside its section, so a topic of its
 own needs a `###`. A heading inside a fenced block (``` or ~~~, closed only by a fence of the same character at least
-as long) is text. The text between the `#` title and the first `##` is a section of its own, titled with the manual's
-title; text before the `#` title is refused. A heading with no text of its own before the next one is not a section,
-but it is still in its children's path.
+as long; one never closed is refused) is text. The text between the `#` title and the first `##` is a section of its
+own, titled with the manual's title; text before the `#` title is refused. A heading with no text of its own before
+the next one is not a section, but it is still in its children's path.
 
 A section's title is its heading without a leading number ("3. ", "3.1. "), an issue reference ("(issue #16)",
 "(#52, #53)", "(#7 and #8)") or Markdown marks (backticks, asterisks).
@@ -73,7 +73,8 @@ def _slug(title: str) -> str:
 
 def split(manual: Manual, markdown: str, taken: set[str] | None = None) -> list[Section]:
     """One manual's sections, in order. `taken` holds the anchors already used (by the other manual), and gets these.
-    Raises ValueError for text before the first heading: it would belong to no section."""
+    Raises ValueError for text before the first heading (it would belong to no section) and for a fence never closed
+    (it would swallow every heading after it)."""
     taken = set() if taken is None else taken
     sections: list[Section] = []
     path: tuple[str, ...] = ()
@@ -117,6 +118,8 @@ def split(manual: Manual, markdown: str, taken: set[str] | None = None) -> list[
             path = (title,)
         else:
             path = (chapter, title) if chapter else (title,)
+    if fence is not None:
+        raise ValueError(f"The {manual} manual has a {fence} fence that is never closed")
     close()
     return sections
 

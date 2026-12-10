@@ -406,6 +406,20 @@ still listed in Call logs, with the outcome **Blocked**.
 **My account** is under the round button with your initials at the top right (on a wide screen your name shows beside
 it). It holds your details, your password and how you sign in.
 
+### Joining from an invite email
+
+When someone invites you to their organisation, Keevah emails you a link. If you're new to Keevah the email is "You're invited to
+Keevah"; if you already use Keevah, it says "You've been added to … on Keevah". The link works once, for 72 hours.
+
+1. Open the link in the email.
+2. New to Keevah: type a **New password**, and again under **Confirm new password**, then press **Set password and
+   join**. Already using Keevah: press **Join …** (your organisation's name).
+3. Sign in with your work email and password.
+
+If you were signed in already, the page says the organisation "is now in your list of organisations", and **Switch to
+…** opens it. If the link has expired or was used, the page says "This link has expired or was already used.": ask
+whoever invited you to send a new invite.
+
 ### Your details
 
 1. Under **Profile**, change your **Name** or **Phone (optional)** and press **Save**.

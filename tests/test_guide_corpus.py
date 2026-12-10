@@ -62,6 +62,14 @@ def test_tilde_and_longer_fences_keep_their_headings_as_text():
         assert line in one
 
 
+def test_a_fence_left_open_is_refused():
+    """An unclosed fence would swallow every heading after it, so the rest of the manual would vanish into one section."""
+    with pytest.raises(ValueError, match="fence"):
+        guide_corpus.split("using", "# Manual\n\n## One\n\n```\ncode\n\n## Two\n\nText.\n")
+    with pytest.raises(ValueError, match="fence"):
+        guide_corpus.split("using", "# Manual\n\n## One\n\n````\n```\n````` with words after it\n```\n")
+
+
 def test_text_before_the_first_heading_is_refused():
     with pytest.raises(ValueError, match="before the first heading"):
         guide_corpus.split("using", "Stray words.\n\n# Manual\n\n## One\n\nText.\n")

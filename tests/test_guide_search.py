@@ -10,26 +10,20 @@ from backend.services.guide_search import MIN_SCORE, STOP_WORDS, Hit, closest, r
 
 # How-to questions as people type them, each with the sections (manual, title) that answer it: at least one must be in
 # the top three. Titles, not anchors, so a heading's anchor can change without touching this table; the expected
-# sections were chosen by reading the two manuals.
-#
-# Two topics have no section of their own yet: they are mentioned in passing inside long sections, and a title that
-# shares a word ("Opening a report", "Departments and transfers") outranks them. Marked strict, so the day the manual
-# gives them a ### heading these pass, and the mark must come off.
-_NO_SECTION_YET = "the manuals mention this only in passing; it needs a ### section of its own"
+# sections were chosen by reading the two manuals. A topic people ask about needs a ### section of its own: mentioned
+# only in passing inside a long section, it is outranked by any title that shares a word.
 ADMIN_QUESTIONS = [
     ("How do I add a staff member?", [("admin", "Staff")]),
-    # No Members section either, but these say where inviting is (Settings → Members, Invite someone) and how it works.
-    ("how do i invite someone to our organisation", [("admin", "Where things live in the dashboard"),
-                                                     ("admin", "Settings inventory"),
-                                                     ("admin", "People and permissions (R2 and R3)"),
-                                                     ("admin", "Roles and permissions"), ("admin", "Uploading lists")]),
+    ("how do i invite someone to our organisation", [("admin", "Inviting a member")]),
     ("How do I change the theme?", [("admin", "Settings → Branding")]),
-    pytest.param("what is a department limit", [("admin", "What the app is"), ("using", "Using Keevah day to day")],
-                 marks=pytest.mark.xfail(strict=True, reason=_NO_SECTION_YET)),
+    ("what is a department limit", [("admin", "Department limits")]),
     ("how do I upload staff from a file", [("admin", "Uploading lists")]),
-    pytest.param("how do I set opening hours", [("admin", "Where things live in the dashboard"),
-                                                ("admin", "Settings inventory")],
-                 marks=pytest.mark.xfail(strict=True, reason=_NO_SECTION_YET)),
+    ("how do I set opening hours", [("admin", "Opening hours")]),
+    ("what happens to calls when we're closed", [("admin", "Opening hours")]),
+    ("how do I change the AI notice callers hear", [("admin", "AI notice")]),
+    ("change the receptionist's voice", [("admin", "The receptionist's name and voice")]),
+    ("how long are calls kept", [("admin", "Data retention: how long calls are kept")]),
+    ("only let someone see the sales department's calls", [("admin", "Department limits")]),
     ("how do i make a new role with its own permissions", [("admin", "Roles and permissions")]),
     ("connect our google calendar so callers can book appointments", [("admin", "Settings → Calendar apps"),
                                                                        ("admin", "Settings → Appointments")]),
@@ -54,6 +48,7 @@ USING_QUESTIONS = [
     ("how do i shedule a report to be emailed every week", [("using", "Emailing a report on a schedule"),
                                                              ("admin", "Scheduled report emails")]),
     ("sign out my other devices", [("using", "Signed-in devices")]),
+    ("i got an invite email, what do i do", [("using", "Joining from an invite email")]),
 ]
 
 OFF_TOPIC = [

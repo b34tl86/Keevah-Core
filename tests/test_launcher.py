@@ -525,14 +525,13 @@ def bundled_guide(tmp_path, monkeypatch):
     def manual(title: str, sections: int) -> str:
         return f"# {title}\n" + "".join(f"\n## {title} {n}\n\nText {n}.\n" for n in range(sections))
 
-    def write(admin: int, using: int, features: bool = True) -> None:
+    def write(admin: int, using: int, features: str | None = '{"steps": [{"id": "a"}], "features": [{"id": "b"}]}'):
         (tmp_path / "docs").mkdir(exist_ok=True)
         (tmp_path / "docs" / "admin-and-settings.md").write_text(manual("Admin", admin), encoding="utf-8")
         (tmp_path / "docs" / "using-keevah.md").write_text(manual("Using", using), encoding="utf-8")
-        if features:
+        if features is not None:
             (tmp_path / "backend" / "guide").mkdir(parents=True, exist_ok=True)
-            (tmp_path / "backend" / "guide" / "features.json").write_text(
-                '{"steps": [{"id": "a"}], "features": [{"id": "b"}]}', encoding="utf-8")
+            (tmp_path / "backend" / "guide" / "features.json").write_text(features, encoding="utf-8")
 
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
@@ -559,8 +558,16 @@ def test_the_self_check_fails_without_the_day_to_day_manual(bundled_guide):
 
 
 def test_the_self_check_fails_without_the_feature_list(bundled_guide):
-    bundled_guide(admin=6, using=6, features=False)
-    with pytest.raises(AssertionError, match="feature list"):
+    bundled_guide(admin=6, using=6, features=None)
+    with pytest.raises(AssertionError, match="feature list isn't in the bundle"):
+        launcher.check_guide()
+
+
+@pytest.mark.parametrize("features", ['{"steps": [], "features": [{"id": "b"}]}',
+                                      '{"steps": [{"id": "a"}], "features": []}'])
+def test_the_self_check_fails_with_an_empty_feature_list(bundled_guide, features):
+    bundled_guide(admin=6, using=6, features=features)
+    with pytest.raises(AssertionError, match="feature list is empty"):
         launcher.check_guide()
 
 
