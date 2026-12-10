@@ -160,6 +160,18 @@ def test_typos_still_match_when_close():
     assert all(s.title != "Light or dark theme" for s, _ in scores("night", guide_corpus.load()))
 
 
+def test_unknown_words_are_those_the_manuals_never_use_exactly():
+    """A typo or prefix guess still ranks, but unknown_words counts it as unknown: the follow-up rule takes only the
+    manuals' own words."""
+    sections = guide_corpus.load()
+    assert guide_search.unknown_words("can I undo it?", sections) == (1, [])
+    assert guide_search.unknown_words("who can do that?", sections) == (0, [])
+    assert guide_search.unknown_words("sing it", sections) == (1, ["sing"])  # only the start of "single"
+    assert guide_search.unknown_words("tell me a story about it", sections) == (1, ["story"])  # a guess at "store"
+    assert guide_search.unknown_words("write a poem", sections) == (2, ["poem"])
+    assert scores("sing", sections)  # the guess still ranks
+
+
 def test_stop_words_are_dropped():
     assert {"how", "do", "i", "the", "a", "my", "what", "where"} <= STOP_WORDS
     sections = guide_corpus.load()

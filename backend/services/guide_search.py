@@ -275,11 +275,11 @@ def plain_words(text: str) -> list[str]:
 
 
 def unknown_words(question: str, sections: Sequence[Section]) -> tuple[int, list[str]]:
-    """How many words the question has besides stop words (each once), and those of them that match nothing in the
-    sections, not even as a typo or the start of a word."""
+    """How many words the question has besides stop words (each once), and those of them the sections never use
+    exactly: a typo or prefix guess ("sing" for "single") counts as unknown here, though it ranks."""
     words = _question_words(question)
     terms = _terms(question, _index(tuple(sections)))
-    return len(words), [typed for (typed, _), t in zip(words, terms) if not t.stems]
+    return len(words), [typed for (typed, _), t in zip(words, terms) if not t.stems or t.weight < 1]
 
 
 def scores(question: str, sections: Sequence[Section]) -> list[tuple[Section, float]]:

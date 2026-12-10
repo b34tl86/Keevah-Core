@@ -778,10 +778,12 @@ or Make, as they happen. It needs "Manage webhooks and API tokens": Owners and A
 include it. Someone limited to some departments can't add a webhook or change one, switching it on or off included
 ("Only someone who sees every department's calls can set this up: it sends or reads all of them.").
 
-- **Add webhook:** the **Address** (a full web address; a production server takes only `https://` addresses, and
-  never `localhost` or a private network address), a **Name (optional)**, and **Send when**: A call starts, A call
-  ends, A caller leaves a message, A call is put through to staff, An appointment is booked, An appointment is moved,
-  An appointment is cancelled. **Include transcript** sends word for word what was said; only someone who can read
+- **Add webhook:** the **Address**, a **Name (optional)**, and **Send when**: A call starts, A call ends, A caller
+  leaves a message, A call is put through to staff, An appointment is booked, An appointment is moved, An
+  appointment is cancelled. On a normal install Keevah only accepts a public `https://` address: never `localhost`
+  or a private network address, also checked again each time it sends. The person who runs the server can allow
+  private addresses in its settings file, which is meant for trying a webhook out on a development machine (where
+  `http://` is accepted too). **Include transcript** sends word for word what was said; only someone who can read
   transcripts can turn it on. Up to 10 webhooks per organisation.
 - **The signing secret** is shown once, when the webhook is added: give it to whoever looks after the other system,
   which checks each request's signature with it. You won't see it again. **New signing secret**, in the webhook's
@@ -1082,8 +1084,8 @@ sections it came from, each opening in a new tab so the conversation stays as it
 points to that you can open. When the manuals don't cover the question, it says "The guide doesn't cover that." rather
 than guessing, and names the closest section when there is one. You can ask a follow-up: it sees the last few
 questions and answers, and a short follow-up such as "Who can do that?" is matched to the manuals together with your
-previous question. A follow-up about something the manuals don't cover still gets "The guide doesn't cover that."
-**New conversation** starts again.
+last full question (not another follow-up). A follow-up about something the manuals don't cover still gets "The
+guide doesn't cover that." **New conversation** starts again.
 
 **What is sent, and what is kept.** Your question, and the last few questions and answers, are sent to Google's Gemini
 with the parts of the manuals that match it, using the same Gemini key as calls (Settings → AI models). If that key is

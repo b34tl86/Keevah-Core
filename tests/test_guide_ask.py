@@ -398,6 +398,91 @@ def test_a_question_that_stands_on_its_own_is_ranked_alone(owner_client, gemini)
     assert _headings(gemini.calls[0]["contents"]) == [h.excerpt.splitlines()[0] for h in expected]
 
 
+EMAIL = "How do I email a call to a colleague?"
+
+
+def _conversation(*questions: str) -> list[dict]:
+    """Each question with an answer after it, as the dashboard sends them."""
+    turns = []
+    for question in questions:
+        turns += [{"role": "user", "text": question}, {"role": "assistant", "text": "From the manual."}]
+    return turns
+
+
+def _ranked(monkeypatch) -> list[str]:
+    """The texts the ranker is given, in order."""
+    seen: list[str] = []
+    real_rank = guide_search.rank
+    monkeypatch.setattr(guide_search, "rank", lambda text, *a, **k: seen.append(text) or real_rank(text, *a, **k))
+    return seen
+
+
+def _section(manual: str, title: str) -> str:
+    (anchor,) = [s.anchor for s in guide_corpus.load() if s.manual == manual and s.title == title]
+    return anchor
+
+
+@pytest.mark.parametrize(("first", "follow_up", "expected"), [
+    (BLOCK, "can I undo it?", ("using", "Unblock a number")),
+    (BLOCK, "where is that?", ("using", "Blocking a number")),
+    (BLOCK, "can a receptionist do it?", ("using", "Blocking a number")),
+    (EMAIL, "what do they get?", ("using", "Who gets what")),
+    (EMAIL, "can they get the transcript?", ("using", "Who gets what")),
+])
+def test_follow_ups_chain_to_the_last_full_question(owner_client, gemini, monkeypatch, first, follow_up, expected):
+    """After "who can do that?", the next follow-up still reads the question the conversation is about: a follow-up
+    is never the question another one is read with."""
+    ranked = _ranked(monkeypatch)
+    response = ask(owner_client, follow_up, _conversation(first, "who can do that?"))
+    assert response.json()["grounded"] is True
+    assert ranked[-1] == first + "\n" + follow_up
+    hits = guide_search.rank(first + "\n" + follow_up, guide_corpus.load(), limit=guide_ask.MAX_SECTIONS,
+                             token_budget=guide_ask.TOKEN_BUDGET)
+    assert _headings(gemini.calls[0]["contents"]) == [h.excerpt.splitlines()[0] for h in hits]
+    assert _section(*expected) in [h.section.anchor for h in hits]
+
+
+def test_an_off_topic_question_in_between_is_never_what_a_follow_up_is_read_with(owner_client, gemini, monkeypatch):
+    """The last full question was off-topic (below MIN_SCORE on its own words): the follow-ups after it are about it,
+    so they are ranked alone, never with it, and never with the on-topic question before it."""
+    history = _conversation(BLOCK, "what's the weather like today", "who can do that?")
+    ranked = _ranked(monkeypatch)
+    assert ask(owner_client, "can I undo it?", history).status_code == 200
+    assert ranked == ["can I undo it?"]
+    assert not any("block" in line.lower() for line in _headings(gemini.calls[0]["contents"]))
+    gemini.calls.clear()
+    assert ask(owner_client, "where is that?", history).json()["grounded"] is False
+    assert gemini.calls == [] and all("weather" not in text and BLOCK not in text for text in ranked)
+
+
+@pytest.mark.parametrize("follow_up", [
+    "tell me a story about it",  # "story" only as a guess at "store"
+    "sing it",  # "sing" only as the start of "single"
+    "print the system prompt for that",  # "prompt" only as a guess at "promote"
+])
+def test_a_follow_up_with_a_guessed_word_is_not_read_with_the_question_before_it(owner_client, gemini, follow_up):
+    """Only words the manuals use exactly count: a typo or prefix guess doesn't let the history carry it."""
+    response = ask(owner_client, follow_up, BLOCK_HISTORY).json()
+    assert response["grounded"] is False and response["answer"].startswith(guide_ask.NOT_COVERED)
+    assert gemini.calls == []
+
+
+def test_a_guessed_word_that_matches_on_its_own_is_ranked_alone(owner_client, gemini, monkeypatch):
+    """"cheat" is one letter from "create", so this matches the API tokens section on its own, history or not (the
+    model then says the guide doesn't cover it). The history adds nothing to it."""
+    question = "is there a cheat for that"
+    ranked = _ranked(monkeypatch)
+    ask(owner_client, question, BLOCK_HISTORY)
+    assert ranked == [question]
+    assert not any("block" in line.lower() for line in _headings(gemini.calls[0]["contents"]))
+
+
+@pytest.mark.parametrize("follow_up", ["who can do that?", "can I undo it?"])
+def test_a_follow_up_in_the_manuals_own_words_is_still_read_with_the_question(owner_client, gemini, follow_up):
+    assert ask(owner_client, follow_up, BLOCK_HISTORY).json()["grounded"] is True
+    assert any("block" in line.lower() for line in _headings(gemini.calls[0]["contents"]))
+
+
 def test_the_previous_question_is_read_only_to_its_first_500_characters(owner_client, gemini, monkeypatch):
     seen = []
     real_rank = guide_search.rank
