@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.23.0] - 2026-12-10
+
+Each organisation can have its own look (themes, colours and fonts), and a call can be emailed to people on the staff directory.
+
 ### Added
 - **Themes, colours and fonts per organisation.** Under Settings → Branding, an organisation with branding allowed picks one of six themes, each with a light and a dark version: Keevah, Corporate Blue, Emerald, Slate, Sand and High Contrast. It can add an Accent and a Sidebar colour to its Brand colour; Keevah keeps text on each one readable (7:1 on High Contrast) and says what it changed. It can use Inter, IBM Plex Sans, Noto Sans or IBM Plex Sans Arabic instead of Fira Sans, or upload its own font after ticking that it has the right to use it. The preview switches between light and dark, and desktop and phone, and nothing changes until Save. Call emails take the theme's colours. Organisations branded before look exactly as they did. (#22)
 - **Email a call to people on the staff directory too.** "Email this call to a member" now lists, after the members, staff-directory people whose email address is on a domain that Owners or Admins (people who can invite members) already sign in with. Addresses at the common public email, internet-provider and relay domains (Gmail, Outlook, Yahoo, BT, Comcast, Orange, Duck and others, and any part of them) are never listed: invite those people as members instead. Keevah takes the address from the staff directory and checks it again when sending; if it changed since the dialog showed it, nothing is sent and the dialog unticks that person, so they are picked again from the list, which shows the new address. They get the caller details and summary, never the transcript or a "View in Keevah" link.
