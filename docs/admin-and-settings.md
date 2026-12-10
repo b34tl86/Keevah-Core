@@ -5,10 +5,10 @@ dashboard. It is written for Owners and Admins, and for super admins, who run Ke
 Everyday work (messages, call logs, live calls and your own account) is in the other manual, "Using Keevah day to
 day".
 
-It has four parts. Section 1 says what Keevah is and who may do what. Section 2 lists every setting in one table.
-Section 3 goes through the dashboard page by page, with a section for each feature: how to use it, and who can.
-Section 4 is the permission matrix: which role may use each part of Keevah. Sections 5 to 8 are notes for the people
-who build and deploy Keevah.
+It has four parts. "What the app is" says what Keevah is and who may do what. "Settings inventory" lists every
+setting in one table. "Where things live in the dashboard" goes through the dashboard page by page, with a section
+for each feature: how to use it, and who can. "Permission matrix" says which role may use each part of Keevah. The
+parts after it are notes for the people who build and deploy Keevah.
 
 ## 1. What the app is
 
@@ -28,7 +28,7 @@ from the database (the dashboard only hides what you can't use):
 | Manager | Dashboard and calls (with export), departments, opening hours and knowledge; reads the reception settings; takes live calls. Can't manage people, see usage, run Setup or read the audit log. |
 | Receptionist | Dashboard, live calls, call logs and transcripts, marking messages returned; takes a live call to their own extension or sends it to the fallback. No settings, people, knowledge or usage, and no export. |
 | Staff | Dashboard and calls, and marking messages returned. Export is off by default. |
-| The organisation's own roles | Whatever their Owners and Admins tick under Settings → Roles & permissions (section 3, "Roles and permissions"). |
+| The organisation's own roles | Whatever their Owners and Admins tick under Settings → Roles & permissions (see "Roles and permissions"). |
 
 Everyone but Owners and Admins also has three switches in each organisation: can read transcripts, can export call
 logs, and which departments' calls they see (all, or a chosen list). Someone limited to departments sees only
@@ -42,10 +42,12 @@ Every setting Keevah has, in one table, with who sets it and where. The Status c
 today:
 
 - **Working** and **Added**: available now, in the place the row names. Added marks the newer ones; both work the same.
-- **Missing**: Keevah doesn't have it yet. The note says what happens instead.
+- **Missing**: Keevah doesn't have it. The note says what happens instead.
 - **Deployment**: set in the server's settings file (`.env`, or `keevah.env` in the packaged app) by whoever runs
   the server, and applied after a restart. Where useful, the dashboard shows it read-only.
 - **Code constants**: fixed in Keevah itself; no setting changes them.
+- **The fallback until a super admin saves Settings → Backups**: set in the server's settings file, and used only
+  until a super admin saves the same setting on Settings → Backups, which then takes over.
 
 | Area | Setting | Scope | Status |
 |---|---|---|---|
@@ -96,14 +98,14 @@ today:
 | Telephony | FastAGI / AudioSocket addresses, local Asterisk AMI | Deployment | Deployment (health shown in System health) |
 | Regional | Time zone (opening hours, "calls today", date filters, every time shown) | Per organisation. A super admin looking at one organisation sees its zone; across every organisation they see their own (My account → Time zone), UTC until they set it | Added |
 | Regional | Date format, a time zone for members | — | Missing (day month year, 24-hour clock) |
-| Knowledge | Documents (PDF, Word; 20 MB, 50 per organisation), URL links (10 per organisation, 200 pages each), notes (1,000 characters, 100 per organisation) | Per organisation (Settings → Organisation → Knowledge) | Added |
+| Knowledge | Documents (PDF, Word; 20 MB, 50 per organisation), URL links (10 per organisation, 200 pages each), notes (1,000 characters, 100 per organisation) | Per organisation (Settings → Knowledge, under Receptionist) | Added |
 | Knowledge | Couldn't answer: questions the receptionist couldn't answer, numbers blanked out | Per organisation | Added |
 | Knowledge | URL links: See the pages and text, with View text on each page (exactly what was read from it) and "Little text" on pages that look built by JavaScript | Per organisation | Added |
 | Knowledge | Ask Keevah: try a question and see its sources and the passages its answer came from | Per organisation | Added |
 | Data | Call record retention: forever or 30 days to 7 years, hourly purge, audited | Per organisation | Added |
 | Data | Audit log retention | Platform | Missing (the audit log is kept forever) |
 | Data | CSV export (a `test_call` column marks test calls) | Per organisation | Working (now audited; still capped at 50,000 rows without a warning) |
-| Usage | Calls and call minutes per month, this month and the last 12 (each call rounded up to the minute, in the organisation's own months; test calls not counted) | Per organisation (Settings → Organisation → Usage) | Added |
+| Usage | Calls and call minutes per month, this month and the last 12 (each call rounded up to the minute, in the organisation's own months; test calls not counted) | Per organisation (Settings → Usage, under Alerts and records) | Added |
 | Usage | AI cost estimate per organisation for a month, CSV, and the rates (per minute, per call, currency; from the month saved, the month as it is in UTC+14; earlier months keep theirs) | Platform (super admin, Settings → Platform → Usage & AI cost) | Added |
 | AI receptionist | AI notice wording (empty is the standard one; one line, up to 240 characters, only `{receptionist_name}` and `{organisation}`, must say AI and "transcribed" or "recorded"), Listen, Reset to default. On by default; the organisation can switch it off (its own compliance decision). | Per organisation | Added |
 | AI receptionist | Waiting audio (#27): hold tone (default), built-in music (four generated tracks), an upload, or silence; waiting messages (typed, spoken in the receptionist's voice, or uploaded) every 15 to 300 seconds; uploads (MP3, WAV, M4A, OGG; 20 MB, 10 minutes; rights confirmation); previews; a test call; each department's own on the Departments page | Per organisation (Settings → Waiting audio) | Added |
@@ -244,8 +246,8 @@ speaking with an AI, and that the call is recorded, is a legal requirement.
 
 Settings → **Knowledge** (under Receptionist) is what the receptionist knows about your organisation, such as its
 products, services, prices and policies, and answers callers from. "View knowledge" (`knowledge.view`) opens the page
-and Ask Keevah; adding, changing and removing need "Add and edit knowledge" (`knowledge.edit`). Owners, Admins and Managers
-have both; Receptionists and Staff have neither.
+and Ask Keevah; adding, changing and removing need "Add and edit knowledge" (`knowledge.edit`). Owners, Admins and
+Managers have both; Receptionists and Staff have neither.
 
 It has three kinds of source:
 
@@ -255,8 +257,9 @@ It has three kinds of source:
   **Couldn't read**. Scanned or image-only pages aren't read, as there is no text recognition. To replace a
   document, **Remove** it and upload the new version.
 - **URL links**: a web page and the pages beneath it, up to 10 links and 200 pages each. Type the **Web address**
-  and press **Add a URL link**. Keevah reads the pages beneath the address you gave, never other sites, obeys the
-  site's `robots.txt`, and refuses internal or private addresses. It doesn't run a page's JavaScript: a page that
+  and press **Add a URL link**. Keevah reads the pages beneath the address you gave, and no other site. If that
+  address redirects to another site, it follows it and reads the pages beneath the new address. It obeys the site's
+  `robots.txt`, and refuses internal or private addresses. It doesn't run a page's JavaScript: a page that
   gave little text is flagged **Little text**, and is best added as a note. **See the pages and text** lists every
   page read, and **View text** on a page shows exactly what Keevah read from it. A link is read once: press
   **Update** to read it again.
@@ -264,8 +267,8 @@ It has three kinds of source:
   it under **Note**, and press **Save note**. **Edit** and **Remove** are on each note. A note wins over documents
   and URL links when they disagree, so use one to correct what a document gets wrong.
 
-**On a call**, the receptionist answers only from your own documents, URL links and notes, never from general
-knowledge. While looking something up she says she'll check, then answers in a sentence or two. She never makes up an
+**On a call**, the receptionist answers only from her instructions and your own documents, URL links and notes,
+never from general knowledge. While looking something up she says she'll check, then answers in a sentence or two. She never makes up an
 email address, phone number, website, name or address: she gives them only exactly as they are written in her
 instructions or in what she found, and otherwise says she doesn't have them and offers to take a message or put the
 caller through. Nothing here is ever shared with another organisation. An organisation with no knowledge gets no
@@ -276,15 +279,17 @@ your knowledge, with how often each was asked, and nothing about who asked (emai
 blanked out). Press **Answer with a note** to write the answer as a note, or **Dismiss** to clear it; a question comes
 back if it is asked again.
 
-**Ask Keevah**, at the top of the page, puts a question the way a caller would and shows the answer they would hear,
-with the passages it came from (**Show the passages it came from**). Type it and press **Ask**: use it to check an
-answer before a caller asks. Each person can ask 10 questions a minute.
+**Ask Keevah**, at the top of the page, puts a question the way a caller would and shows the answer from the same
+search a caller's question gets; the receptionist's own words on a call may differ slightly. **Show the passage it
+came from** (or **Show the 3 passages it came from**) shows what it found. Type the question and press **Ask**: use it
+to check an answer before a caller asks. Each person can ask 10 questions a minute.
 
 ### Opening hours
 
 Settings → **Opening hours** (under Receptionist). Changing the hours needs "Edit opening hours" (`settings.hours`):
-Owners, Admins and Managers, unless they're limited to some departments. The **Time zone** on the same page can only
-be changed by an Owner or Admin.
+Owners, Admins and Managers, unless they're limited to some departments. The **Time zone** on the same page needs
+"Edit reception settings" (`settings.reception`): Owners and Admins, and any role given it. Without it the page says
+"Only an owner or admin can change it."
 
 1. Open **Settings**, then **Opening hours**.
 2. Check the **Time zone**. Opening hours use it, and the receptionist is told the local time on every call.
@@ -329,7 +334,8 @@ Changing it needs "Edit reception settings" (`settings.reception`): Owners and A
 A typed message is spoken in the receptionist's voice. It is recorded in the background after you save, and until it
 is ready it is left out of calls ("Being recorded in the receptionist's voice…").
 
-**Uploads**, on the same page, take effect at once, not with Save changes:
+**Uploads**, on the same page: uploading and deleting a file happen at once, but choosing an upload for callers to
+hear (under What callers hear, or as a recorded message) takes effect only when you press **Save changes**.
 
 1. Under **File**, choose an MP3, WAV, M4A or OGG file, up to 20 MB and 10 minutes. (A server without the ffmpeg
    converter takes WAV only, and the page says so.)
@@ -342,7 +348,9 @@ can't be deleted: choose something else in its place and save first.
 
 **Test call**, also on the page: type an **Extension to ring**, choose what to **Play** (the organisation's waiting
 audio or a department's), and press **Ring**. Keevah rings the extension, plays the saved waiting audio with a message
-if there is one, and hangs up. It plays what is saved, so save your changes first.
+if there is one, and hangs up. It plays what is saved, so save your changes first. Test calls, these and Setup's
+together, go one at a time and at most 5 an hour for an organisation, and an Admin can ring only extensions and local
+UAE numbers.
 
 **Each department's own.** On Settings → **Departments**, **Waiting audio by department** lets a department play
 something else: **The organisation's waiting audio** (the default), **Hold tone**, one of the built-in tracks, one of
@@ -350,8 +358,10 @@ your uploads, or **Silence (not recommended)**. When a department has its own, *
 says whether the organisation's waiting messages play there too. The same permission applies.
 
 When the phone system itself has the call (a cold transfer, a caller pressing 0, or the way to the fallback), callers
-hear the same choice, where Keevah looks after the phone system's music-on-hold settings. Silence with no messages
-gives ringing there, and staff dialling out to an outside number always hear ringing.
+hear the same audio, where Keevah looks after the phone system's music-on-hold settings: a cold transfer to a
+department plays that department's choice, and pressing 0 and the fallback always play the organisation's. Silence
+with no messages gives ringing there, and staff dialling out to an outside number always hear ringing. Where Keevah
+doesn't look after those settings, callers hear the phone system's own music on hold.
 
 ### Departments and transfers
 
@@ -446,7 +456,8 @@ Settings → Access → Roles & permissions (needs "Manage roles and permissions
 - **Built-in roles** (Owner, Admin, Manager, Receptionist, Staff) are the same everywhere and can't be changed or
   deleted. Duplicate one to make a variant.
 - **New role:** start from any role or from empty, give it a name and description, and tick its permissions. They're
-  grouped as Dashboard, Live calls, Call logs, Messages, Knowledge, Reception, People and Reports, each with a line
+  grouped as Dashboard, Live calls, Call logs, Messages, Knowledge, Contacts, Help, Reception, People, Reports,
+  Integrations and Privacy, each with a line
   saying what it allows (`GET /api/permissions`, from `CAP_INFO` in `backend/permissions.py`). Platform work
   (organisations, AI models, the email server, backups, AI cost, System health) stays with super admins and isn't in
   the list.
@@ -489,8 +500,9 @@ status (**Active**, **Invited**, **Invite failed** or **Switched off**) and when
 you set a password for them and press **Add**.
 
 **Set a password is for someone new to Keevah.** For an email that already has a Keevah account, Keevah refuses it:
-"This person already has a Keevah account. Send an invite instead." They join from an invite with the account they
-have. Only a super admin can add an existing account directly.
+"This person already has a Keevah account. Send an invite instead." In the dashboard, someone who already has an
+account always joins from an invite, with the account they have, so adding them needs Keevah's email set up (see How
+they get in, above).
 
 **The invite email.** A new person gets "You're invited to Keevah" with a link to choose a password; someone who
 already has a Keevah account gets "You've been added to … on Keevah" and joins with the account they have. The link
@@ -532,7 +544,8 @@ aren't limited by department.
 **A department renamed or removed.** It stays ticked for them, shown as "No longer a department: …", until someone
 unticks it. Someone still ticked for the old name keeps seeing the calls recorded under it, but not the department's
 new calls: untick the old name and tick the new one. Someone ticked for the new name doesn't see calls recorded under
-the old name. While an old name is still ticked, any other change to their departments is refused ("There's no
+the old name, except calls put through to the department's extension when it kept the same one. While an old name is
+still ticked, any other change to their departments is refused ("There's no
 department called …"), so untick it first.
 
 ### Staff
@@ -714,7 +727,8 @@ Settings → **Data retention** (under Alerts and records). Changing it needs "E
 - Each deletion is recorded in the audit log, and the audit log itself is kept whatever the period.
 - A report download that covered the deleted days is prepared again, or expires.
 - Retention deletes calls, and contacts saved from calls, only. Appointments (with the caller's name, number, email
-  and notes), Couldn't answer questions and the dashboard's call counts stay, and earlier backups keep a copy until
+  and notes), Couldn't answer questions and the dashboard's call counts stay (except for someone limited to some
+  departments, whose dashboard is worked out from the calls themselves), and earlier backups keep a copy until
   they're replaced. To remove one caller's data everywhere, use Caller data requests, below.
 - Super admins also have a **Danger zone** at the foot of this page, with **Clear history** and **Remove
   organisation**.

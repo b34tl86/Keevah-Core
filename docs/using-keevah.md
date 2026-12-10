@@ -41,8 +41,9 @@ name, with the dates under it and when the numbers were last updated.
 
 Above the numbers, a computer shows today at a glance: who answers (the receptionist's name and voice), the local
 time, **Open** (until when) or **Closed** (when it reopens), or **Always open** when no opening hours are set, and
-today's hours as a strip. A phone shows the same on one line. Live calls and Messages to return have sections of
-their own in this manual.
+today's hours as a strip. A phone shows one line with **Open** or **Closed** and today's strip; press it for the rest.
+Live calls and Messages to return have sections of their own in this manual. Super admins open Keevah on the **Group
+dashboard**, the same numbers for every organisation together.
 
 ### Choosing the dates
 
@@ -61,23 +62,34 @@ The five numbers at the top count the calls in the dates you chose. Test calls a
 |---|---|
 | Calls received | Every call that reached the receptionist. |
 | Handled by the receptionist | Calls she dealt with: answered and done, put through to staff, or a message taken. The note gives it as a share of all calls. |
-| Hung up early | Calls where the caller hung up before being helped. |
+| Hung up early | Calls where the caller said nothing: they hung up straight away, or stayed silent until Keevah ended the call. |
 | Minutes on the phone | The total length of the calls. |
 | Average call | The average length of a call, in minutes and seconds. |
 
 Under each number, a line compares it with the same number of days just before, for example "↑ 18% on the 7 days
-before". When the dates include today, the days before are counted only up to the same hour ("yesterday by this
-time"), so the comparison is fair. When there were fewer than 10 before, it gives the plain difference instead of a
-percentage, such as "↑ 3 calls on yesterday by this time". "Same as …" means no change.
+before" for dates that ended before today. When the dates include today, the last of the days before is counted only
+up to the same hour, and the line says so: "on yesterday by this time", or "on the 7 days before by this time". When
+there were fewer than 10 before, it gives the plain difference instead of a percentage, such as "↑ 3 calls on
+yesterday by this time". "Same as …" means no change. The average call has no comparison when either period had no
+calls, and gives the plain difference in seconds when there were fewer than 10 calls before. On a phone the numbers
+are smaller: no share of calls under Handled, and no trend lines.
+
+**Recent calls**, lower down, is different: it lists the last 20 calls whatever the dates, test calls (marked
+**Test**) and blocked calls included.
 
 **Calls per hour** (for one day) or **Calls per day** (for several) draws the calls over the dates; **Show as a
 table** gives the same figures as a table.
 
 ### Put through, and how calls ended
 
-- **How calls ended** splits the calls into **Answered and done** (the receptionist dealt with the caller herself),
-  **Put through to staff**, **Message taken** and **Hung up early**.
-- **Put through to staff** lists the departments calls were put through to, with how many each. When anyone was put
+- **How calls ended** splits the calls into **Answered and done** (the receptionist dealt with the caller herself;
+  a caller who spoke and then hung up without being put through or leaving a message counts here too), **Put
+  through to staff**, **Message taken** and **Hung up early**. Its **Put through to staff** counts every call put
+  through to someone, including calls sent to the fallback extension, calls staff took from the dashboard, and staff
+  dialling out through Keevah.
+- The **Put through to staff** list (a tab, when there is also Put through to people) shows the departments calls were
+  put through to, with how many each, so it can count fewer: calls staff took from the dashboard and staff dialling
+  out aren't in it, and a call to an extension no department has shows as its number ("ext 100"). When anyone was put
   through by name, a second tab, **Put through to people**, lists them by person (up to ten rows, the quietest people
   together on the last). A call put through to a person counts under their department too. Both count from each
   call's own record, so renaming or moving someone later doesn't change past figures.
@@ -88,7 +100,8 @@ table** gives the same figures as a table.
   else** and **No reason recorded** come last.
 - **Busiest times**, shown when you choose two days or more, shades each hour of each day of the week by how many
   calls it had on average, with a sentence naming the busiest. **Show as a table** gives the numbers.
-- **Recent calls** lists the last 20 calls; select one to open it, or **All calls** for Call logs.
+- **Recent calls** lists the last 20 calls, whatever the dates; select one to open it, or **All calls** for Call
+  logs.
 
 ### Who sees which numbers
 
@@ -164,7 +177,7 @@ a phone, the search box is at the top and **Filter** opens the other filters; **
 | Completed | Handled by the AI receptionist. |
 | Transferred | Put through to staff. |
 | Message taken | The caller left a message. |
-| Abandoned | The caller hung up early. |
+| Abandoned | The caller said nothing: they hung up straight away, or stayed silent until Keevah ended the call. |
 | Blocked | The number is on a blocklist, so the call was turned away before the AI answered. |
 | Needs attention | The caller seemed frustrated or stuck: they asked for a person, repeated themselves, or were unhappy. |
 | Likely spam | The caller said nothing, or the same number kept making very short calls or rang many times. |
@@ -495,21 +508,25 @@ says so when the invite was cancelled, or sent again (only the newest link works
 3. If two-step sign-in is on for you, Keevah asks for the **6-digit code** from your authenticator app: type it and
    press **Sign in**. Without your phone, press **Use a recovery code instead**.
 
-Keevah then opens the Overview, your organisation's dashboard. If your session had ended while you were working, the
-page says "Sign in to continue where you left off.", and you go back to the page you were on. If you belong to more
-than one organisation, choose the one you want in the top bar.
+Keevah then opens the Overview, your organisation's dashboard (super admins get the Group dashboard). If Keevah sent
+you to sign in from another page, for example because your session had ended, the sign-in page says "Sign in to
+continue where you left off.", and you go back to that page. If you belong to more than one organisation, choose the
+one you want in the top bar.
 
 If your role must use two-step sign-in and you haven't set it up, Keevah asks you to now (**Set up two-step
 sign-in**): scan the code with an authenticator app, type the code, press **Turn on two-step sign-in**, save your
-recovery codes and press **Continue**.
+recovery codes, tick **I've saved these codes somewhere safe** (**Continue** stays greyed out until you do) and press
+**Continue**.
 
 When signing in doesn't work:
 
 - "That email and password don't match an active account." Check both and try again. Forgotten the password: see
   "If you forget your password" below. If they're right, your account, or your place in the organisation, may be
   switched off: ask an Owner or Admin.
-- "Too many failed sign-in attempts. Try again in 10 minutes." (or however long): after too many wrong passwords the
-  account is locked for a while. Wait, then try again.
+- "Too many failed sign-in attempts. Try again in 10 minutes." (or however long): after too many wrong passwords or
+  two-step codes, the account is locked for a while. Wait, then try again.
+- "Too many sign-in attempts. Wait a minute and try again." Too many tries from your connection in a short time:
+  wait a minute.
 - "Your sign-in form expired. Reload the page and try again." Reload the page and sign in again.
 
 ### Your details
