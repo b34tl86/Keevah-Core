@@ -26,6 +26,7 @@ from backend.routers import (
     contacts,
     dashboard,
     first_run,
+    guide,
     imports,
     integrations,
     internal,
@@ -188,6 +189,8 @@ def create_app() -> FastAPI:
     # Font uploads (#22): a 500 KB file plus the framing, likewise.
     app.add_middleware(BodyLimit, pattern=r"/api/tenants/[^/]+/branding/font/", max_bytes=brand_fonts.MAX_BODY,
                        detail=brand_fonts.TOO_BIG)
+    # Ask for help (#62): a question and the conversation so far, refused unread when over 16 KB.
+    app.add_middleware(BodyLimit, prefix="/api/guide", max_bytes=guide.MAX_BODY, detail=guide.TOO_BIG)
     app.add_middleware(SecurityHeadersMiddleware, hsts=prod)
 
     app.include_router(auth.router)
@@ -225,6 +228,7 @@ def create_app() -> FastAPI:
     app.include_router(report_templates.router)  # before reports: POST /api/reports/templates is not a report key
     app.include_router(reports.router)
     app.include_router(report_schedules.router)
+    app.include_router(guide.router)
 
     # Last: the React dashboard answers every path the API routers didn't.
     register_spa(app)

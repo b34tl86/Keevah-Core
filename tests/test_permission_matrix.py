@@ -114,6 +114,10 @@ ROWS: list[Row] = [
     Row("GET", "/api/usage", outsider(ADMINS, HIDDEN)),
     Row("GET", "/api/voices", outsider(EVERYONE, ALLOW)),  # signed in: the catalogue names no organisation
     Row("GET", "/api/voices/{voice_name}/preview", outsider(ADMINS, HIDDEN)),
+    # --- About Keevah and Ask for help (#62): guide.view and guide.ask, which every built-in role holds
+    Row("GET", "/api/guide/sections", outsider(EVERYONE, HIDDEN)),
+    Row("GET", "/api/guide/sections/{anchor}", outsider(EVERYONE, HIDDEN)),
+    Row("POST", "/api/guide/ask", outsider(EVERYONE, HIDDEN)),  # past the guard: 422, no body
     # --- knowledge
     Row("GET", "/api/knowledge", outsider(MANAGERS, HIDDEN)),
     Row("POST", "/api/knowledge/ask", outsider(MANAGERS, HIDDEN)),
@@ -438,6 +442,14 @@ def _a_shared_template(world, db):
 
     owner = world.people["owner"]  # the one person who may reach this schedule
     world.ids["schedule_id"] = make_schedule(db, template, owner, [owner]).id
+
+
+@pytest.fixture(autouse=True)
+def _a_guide_section(world):
+    """A section of the manuals, for the reading view's route (a name it doesn't know is 404 for everyone)."""
+    from backend.services import guide_corpus
+
+    world.ids["anchor"] = guide_corpus.load()[0].anchor
 
 
 @pytest.fixture(autouse=True)
