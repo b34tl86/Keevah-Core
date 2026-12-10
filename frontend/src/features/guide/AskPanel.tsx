@@ -5,7 +5,7 @@
 // the About Keevah page: nothing is written to the browser's storage.
 //
 // Phones: Enter sends (the keyboard's key says Send); a question is one paragraph, so there's no new-line key there.
-import { Loader2Icon, XIcon } from "lucide-react";
+import { ExternalLinkIcon, Loader2Icon, XIcon } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Link } from "react-router";
 import { cn } from "cn";
@@ -394,8 +394,10 @@ function AnswerView({ answer }: { answer: AskAnswer }) {
   );
 }
 
-/** The manual's sections the answer came from, each to its page in the reading view. The reading view's link colour,
- * which holds 4.5:1 on the answer's ground in every theme (an organisation's Brand doesn't change it). */
+/** The manual's sections the answer came from, each to its page in the reading view, in a new tab: the conversation
+ * lives only in this page's memory, so leaving the page would lose it (the page buttons above do leave it). The
+ * reading view's link colour, which holds 4.5:1 on the answer's ground in every theme (an organisation's Brand doesn't
+ * change it). */
 function Sources({ sources }: { sources: AskAnswer["sources"] }) {
   return (
     <div className="border-t border-board-rule pt-2 text-xs">
@@ -407,12 +409,16 @@ function Sources({ sources }: { sources: AskAnswer["sources"] }) {
           return (
             <li key={source.anchor} className="min-w-0">
               {isPage(to) ? (
-                <Link
-                  to={to}
-                  className="inline-flex min-h-11 items-center rounded-sm font-medium text-tone-info-fg underline underline-offset-4 outline-none hover:no-underline focus-visible:ring-3 focus-visible:ring-ring/50 md:min-h-6"
+                <a
+                  href={to}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`${source.title} (opens in a new tab)`}
+                  className="inline-flex min-h-11 items-center gap-0.5 rounded-sm font-medium text-tone-info-fg underline underline-offset-4 outline-none hover:no-underline focus-visible:ring-3 focus-visible:ring-ring/50 md:min-h-6"
                 >
                   {source.title}
-                </Link>
+                  <ExternalLinkIcon className="size-3 shrink-0" aria-hidden="true" />
+                </a>
               ) : (
                 <span className="inline-flex min-h-11 items-center md:min-h-6">{source.title}</span>
               )}

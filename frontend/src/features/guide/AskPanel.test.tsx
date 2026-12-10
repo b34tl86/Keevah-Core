@@ -125,12 +125,17 @@ describe("Ask for help", () => {
     ]);
 
     expect(within(log).getByText("From the manual:")).toBeInTheDocument();
-    const source = within(log).getByRole("link", { name: "Staff directory" });
+    const source = within(log).getByRole("link", { name: "Staff directory (opens in a new tab)" });
     expect(source).toHaveAttribute("href", "/about/guide/admin-staff-directory");
     // The reading view's link colour: it holds 4.5:1 on the answer's ground in every theme (checked below).
     expect(source).toHaveClass("text-tone-info-fg", "underline");
-    expect(within(log).getByRole("link", { name: "Departments" })).toHaveAttribute("href", "/about/guide/admin-departments");
-    expect(within(log).getByRole("link", { name: "Open Staff directory" })).toHaveAttribute("href", "/settings/staff");
+    // In a new tab, so the conversation (kept only in this page's memory) stays where it is.
+    expect(source).toHaveAttribute("target", "_blank");
+    expect(source).toHaveAttribute("rel", "noopener noreferrer");
+    expect(within(log).getByRole("link", { name: "Departments (opens in a new tab)" })).toHaveAttribute("href", "/about/guide/admin-departments");
+    const page = within(log).getByRole("link", { name: "Open Staff directory" });
+    expect(page).toHaveAttribute("href", "/settings/staff");
+    expect(page).not.toHaveAttribute("target"); // a page of the dashboard opens here, as any page link does
     expect(within(log).queryByText("The answer was cut short; ask a narrower question.")).toBeNull();
 
     await askAndWait(user, input, dialog, "Can I do it from my phone?", "Yes.");
@@ -381,12 +386,12 @@ describe("Ask for help", () => {
     });
     const { user, dialog, input, log } = await openAsk();
     await askAndWait(user, input, dialog, QUESTION, LAST_LINE);
-    expect(within(log).getByRole("link", { name: "Spaced" })).toHaveAttribute("href", "/about/guide/a%20b%23c");
+    expect(within(log).getByRole("link", { name: "Spaced (opens in a new tab)" })).toHaveAttribute("href", "/about/guide/a%20b%23c");
     // A quote isn't safe in an address: the title stays, as words.
-    expect(within(log).queryByRole("link", { name: "Quoted" })).toBeNull();
+    expect(within(log).queryByRole("link", { name: /Quoted/ })).toBeNull();
     expect(within(log).getByText("Quoted")).toBeInTheDocument();
     OFF_SITE.forEach((anchor, i) => {
-      const href = within(log).getByRole("link", { name: `Odd ${i}` }).getAttribute("href")!;
+      const href = within(log).getByRole("link", { name: `Odd ${i} (opens in a new tab)` }).getAttribute("href")!;
       expect(href, JSON.stringify(anchor)).toMatch(/^\/about\/guide\/[^/]+$/);
       expect(isPage(href)).toBe(true);
     });
