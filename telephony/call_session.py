@@ -26,7 +26,7 @@ from telephony.audio import (
     ringback_pcm,
 )
 from telephony.audiosocket import KIND_AUDIO, KIND_DTMF, KIND_ERROR, KIND_HANGUP, encode_frame, read_frame
-from telephony.consult import ACCEPTED, DECLINED, NO_ANSWER, ConsultContext, ConsultResult
+from telephony.consult import ACCEPTED, DECLINED, NO_ANSWER, ConsultContext, ConsultResult, await_outcome
 from telephony import frustration
 from telephony.guard import extraction_attempt
 from telephony.hours import office_status
@@ -118,7 +118,7 @@ class Consults(Protocol):
     """The service's consult registry (telephony/service.py), as a call uses it for warm transfers."""
 
     def open_consult(self, call_uuid: str, summary: dict, *, ask_notes: bool, settings: dict,
-                     caller_channel: str = "") -> ConsultContext: ...
+                     caller_channel: str = "", direct: bool = False) -> ConsultContext: ...
 
     def close_consult(self, consult_id: str) -> None: ...
 
@@ -1094,11 +1094,8 @@ class CallSession:
             answered = False
         if not answered:  # no answer, or an Asterisk without [keevah-consult]: nobody is put through
             return NO_ANSWER
-        deadline = time.monotonic() + timing.consult_decision
-        try:
-            # The colleague's leg asks /consult within moments of answering; if it never does, nobody is there.
-            await asyncio.wait_for(consult.started.wait(), min(timing.consult_start, timing.consult_decision))
-        except TimeoutError:
+
+        def never_reached_the_consult() -> None:
             if self._warned_no_consult:
                 log.info("Call %s: %s answered, but its leg never reached the consult either", self.ctx.call_uuid,
                          extension)
@@ -1109,24 +1106,16 @@ class CallSession:
                             "asterisk/extensions.conf.example and run 'asterisk -rx \"dialplan reload\"'. Until then "
                             "colleagues' phones ring and go silent when answered, and callers are offered a message.",
                             self.ctx.call_uuid, extension)
-            return NO_ANSWER
-        # Their leg's decision, or its end without one (e.g. its audio never connected and the dialplan moved on).
-        ended = asyncio.create_task(consult.wait_closed())
-        try:
-            await asyncio.wait({consult.result, ended}, timeout=max(0.0, deadline - time.monotonic()),
-                               return_when=asyncio.FIRST_COMPLETED)
-        finally:
-            ended.cancel()
-        if not consult.result.done():
-            log.info("Call %s: no decision from %s", self.ctx.call_uuid, extension)
-            return DECLINED if consult.person_heard else NO_ANSWER
-        if consult.result.result().outcome != ACCEPTED:
-            return consult.result.result().outcome
-        self._hold = False  # a yes: the waiting audio fades out before the caller is put through
-        # A yes. Keeva thanks the colleague, their leg's audio ends, and /consult-result runs on_bridge before
-        # Bridge() takes the caller, closing our socket. Never close it ourselves first.
-        with suppress(TimeoutError):
-            await asyncio.wait_for(consult.wait_closed(), timing.consult_bridge)
+
+        def fade_out() -> None:
+            self._hold = False  # a yes: the waiting audio fades out before the caller is put through
+
+        # A yes waits for their leg's audio to end: /consult-result then runs on_bridge before Bridge() takes the
+        # caller, closing our socket.
+        outcome = await await_outcome(consult, answered_at=time.monotonic(), timing=timing,
+                                      on_missing=never_reached_the_consult, on_yes=fade_out, who=extension)
+        if outcome != ACCEPTED:
+            return outcome
         return ACCEPTED if self.transferred_to else DECLINED  # not bridged: their leg was gone before the caller was
 
     async def _until_the_ai_speaks(self, since: float) -> None:
