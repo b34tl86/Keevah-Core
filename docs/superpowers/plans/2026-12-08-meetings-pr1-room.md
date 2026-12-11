@@ -15,6 +15,16 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-07-meetings-design.md`, "Delivery" item 1 only. Facts about today's code: `.superpowers/sdd/meetings-facts.md` (not committed; read it if you're dispatched).
 
+## After merging master (2026-12-11, e07e605)
+Master gained About Keevah (#62) and staff sharing (#63). Where this changes the plan:
+- **`PERSON_GRANTABLE` already has nine entries:** the contacts four, `branding.manage`, `settings.staff`, `settings.sharing`, `guide.view` and `guide.ask`. The two meeting caps are appended after `guide.ask`, making eleven. Every built-in role already holds `guide.view` and `guide.ask`, and Managers hold `settings.staff`, so tests compare each role's overlap with `PERSON_GRANTABLE` exactly rather than asserting it is empty.
+- **`with_implied`** already adds `contacts.view` (edit/delete), `settings.staff` (from `settings.departments`) and `guide.view` (from `guide.ask`). The meetings implication is added beside them; the frontend `members/api.ts` mirrors all of them.
+- **`CAP_GROUPS`** has a new "Help" group. The meeting caps stay in "Live calls".
+- **Docs:** the extra-access paragraph in `docs/admin-and-settings.md` (now near line 478, "the nine permissions") becomes eleven and names the two meeting caps; its "Rolling back" note (near line 1178) gains the meeting caps. The permission matrix is now near line 1100.
+- **The manuals feed Ask for help.** `docs/using-keevah.md` ("Taking over a live call") gets a "### Bring someone into the call" subsection in Task 10, so the help chat can answer it. Manual sections must start with a heading and parse under `tests/test_guide_corpus.py` and `tests/test_guide_blocks.py`.
+- **About Keevah's "What's new"** is built from dated CHANGELOG releases only, so the `[Unreleased]` entry needs nothing else. `backend/guide/features.json` (mirrored in the frontend) lists pages, not settings sections; meetings add no page, so it is unchanged.
+- The line numbers in `.superpowers/sdd/meetings-facts.md` predate the merge: find code by name, not by line.
+
 ## Architecture decisions
 
 1. **How the caller gets into the room: AMI Redirect, after the presser is confirmed in the room.**
