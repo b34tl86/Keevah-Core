@@ -478,6 +478,12 @@ export const SETTINGS: readonly Setting[] = [
   },
   { ...BRANDING, label: "Email footer", id: "brand-footer", words: ["footer line", "signature", "address in emails"] },
   { ...BRANDING, label: "Logos", id: "brand-logos", words: ["upload logo", "dark logo", "picture", "image"] },
+  {
+    ...BRANDING,
+    label: "Sign-in page",
+    id: "brand-signin",
+    words: ["login page", "sign in page", "sign-in link", "login link", "welcome line", "welcome message"],
+  },
   { ...BRANDING, label: "Preview", id: "brand-preview", words: ["how it looks"] },
 
   // ---- Organisation → Contacts, Users, Usage

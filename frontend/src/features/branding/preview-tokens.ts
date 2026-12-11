@@ -25,3 +25,5 @@ export function emailColour(brand: string | null, theme: string): string {
   const own = themeOf(theme);
   return own === themeOf("keevah") ? DEFAULT_EMAIL_COLOR : own.light.primary!;
 }
+
+export type PreviewScreen = "desktop" | "phone";

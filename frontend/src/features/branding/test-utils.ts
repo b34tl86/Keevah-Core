@@ -23,6 +23,9 @@ export const settings = (overrides: Partial<BrandingSettings> = {}): BrandingSet
   font: "fira_sans",
   fonts: [],
   fonts_total_bytes: 0,
+  signin_welcome: null,
+  signin_path: "/o/acme",
+  signin_url: null,
   ...overrides,
 });
 
@@ -72,6 +75,7 @@ export function mockBranding(initial: BrandingSettings = settings()) {
       if (body.accent_color !== undefined) next.accent_color = body.accent_color;
       if (body.sidebar_color !== undefined) next.sidebar_color = body.sidebar_color;
       if (body.font !== undefined) next.font = body.font;
+      if (body.signin_welcome !== undefined) next.signin_welcome = body.signin_welcome;
       current = withColours(next);
       return HttpResponse.json(current);
     }),

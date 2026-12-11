@@ -627,3 +627,12 @@ describe("per-person access and platform defaults", () => {
     );
   });
 });
+
+describe("the sign-in page event", () => {
+  it("words a welcome line change", () => {
+    expect(eventLabel("branding.signin_changed")).toBe("Changed the organisation's sign-in page");
+    expect(eventSummary(event("branding.signin_changed", { changes: { signin_welcome: [null, "Welcome to Acme"] } }))).toBe(
+      "Welcome line: none → Welcome to Acme",
+    );
+  });
+});

@@ -97,6 +97,7 @@ const LABELS: Record<string, string> = {
   "tenant.branding_allowed": "Changed whether branding is allowed",
   "tenant.branding_updated": "Changed the organisation's branding",
   "branding.theme_changed": "Changed the organisation's theme",
+  "branding.signin_changed": "Changed the organisation's sign-in page",
   "branding.font_uploaded": "Uploaded a font",
   "branding.font_removed": "Removed a font",
   "tenant.deactivated": "Deactivated an organisation",
@@ -260,6 +261,7 @@ const FIELD_LABELS: Record<string, string> = {
   sidebar_color: "Sidebar colour",
   font: "Typeface",
   email_footer: "Email footer",
+  signin_welcome: "Welcome line",
   logo_light: "Light logo",
   logo_dark: "Dark logo",
   can_read_transcripts: "Can read transcripts",
@@ -588,7 +590,7 @@ export function eventSummary(event: AuditEvent): string {
     const file = typeof d.filename === "string" && d.filename ? d.filename : null;
     return [slotLabel(d.slot), file, replaced, reset].filter(Boolean).join(" · ");
   }
-  if ((event.action === "tenant.branding_updated" || event.action === "branding.theme_changed") && d.changes && typeof d.changes === "object") {
+  if ((event.action === "tenant.branding_updated" || event.action === "branding.theme_changed" || event.action === "branding.signin_changed") && d.changes && typeof d.changes === "object") {
     // A logo says "changed" or "removed"; the colour and footer carry before and after.
     return Object.entries(d.changes as Record<string, unknown>).map(([field, v]) => Array.isArray(v)
       ? `${fieldLabel(field)}: ${brandingValue(field, v[0])} → ${brandingValue(field, v[1])}` : `${fieldLabel(field)} ${String(v)}`).join(" · ");
