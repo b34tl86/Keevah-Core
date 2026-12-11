@@ -316,3 +316,14 @@ def test_department_limited_manager_sees_meeting_of_own_department(app, db, room
     assert add(theirs, kind="staff", name="Sam Lee").status_code == 404
     assert theirs.delete(f"/api/live-calls/{LIVE}/meeting/people/{PERSON}", headers=H).status_code == 404
     assert theirs.post(f"/api/live-calls/{LIVE}/meeting/leave", headers=H).status_code == 404
+
+
+def test_an_operators_meeting_actions_are_audited_in_the_organisation(app, db, room, telephony, super_admin):
+    client = authenticate(TestClient(app), super_admin)
+    start_meeting(room)
+    assert add(client, kind="staff", name="Sam Lee").status_code == 200
+    assert client.delete(f"/api/live-calls/{LIVE}/meeting/people/{PERSON}", headers=H).status_code == 200
+    assert client.post(f"/api/live-calls/{LIVE}/meeting/end", headers=H).status_code == 200
+    events = audits(db)
+    assert [e.action for e in events] == ["meetings.person_added", "meetings.person_dropped", "meetings.ended"]
+    assert {e.tenant_id for e in events} == {room.id}

@@ -301,10 +301,9 @@ async def meeting_add(
             registry.release(call_uuid)
     ok = result in ("added", "no_answer", "declined", "host_no_answer")
     if ok and not was_meeting and result != "host_no_answer":
-        audit_service.record_in(db, scope, "meetings.started", request=request, target_type="call",
+        _audit(db, scope, tenant, "meetings.started", request=request, target_type="call",
                                 target_id=call_uuid, details={"kind": target["kind"], "label": target["label"]})
-    audit_service.record_in(
-        db, scope, "meetings.person_added", request=request, target_type="call", target_id=call_uuid,
+    _audit(db, scope, tenant, "meetings.person_added", request=request, target_type="call", target_id=call_uuid,
         outcome="success" if result in ("added", "no_answer", "declined") else "failure",
         details={"kind": target["kind"], "label": target["label"], "result": result})
     db.commit()
@@ -313,10 +312,10 @@ async def meeting_add(
     _meeting_failure(result, was_meeting=was_meeting, max_people=tenant.meetings_max_people)
 
 
-async def _drop(db: Session, scope: OrgScope, request: Request, call_uuid: str, person_id: str, *,
+async def _drop(db: Session, scope: OrgScope, tenant: Tenant, request: Request, call_uuid: str, person_id: str, *,
                 details: dict | None = None, gone: str) -> dict:
     result = await telephony_control.meeting_drop(call_uuid, person_id, by=_who(scope), user_id=scope.user.id)
-    audit_service.record_in(db, scope, "meetings.person_dropped", request=request, target_type="call",
+    _audit(db, scope, tenant, "meetings.person_dropped", request=request, target_type="call",
                             target_id=call_uuid, outcome="success" if result == "dropped" else "failure",
                             details=details or {"person_id": person_id})
     db.commit()
@@ -333,9 +332,9 @@ async def meeting_drop(
     scope: OrgScope = Depends(org_scope(Cap.CALLS_MEETINGS, allow_platform=True)),
 ):
     """Take one person out of the meeting. {"result": "dropped"}; 404 when they have already left."""
-    live, _tenant = _meeting_call(db, scope, call_uuid)
+    live, tenant = _meeting_call(db, scope, call_uuid)
     _meeting_card(live)
-    return await _drop(db, scope, request, call_uuid, person_id, gone="That person has already left.")
+    return await _drop(db, scope, tenant, request, call_uuid, person_id, gone="That person has already left.")
 
 
 @router.post("/{call_uuid}/meeting/leave")
@@ -345,12 +344,12 @@ async def meeting_leave(
     scope: OrgScope = Depends(org_scope(Cap.CALLS_MEETINGS, allow_platform=True)),
 ):
     """Leave the meeting you are in. {"result": "dropped"}; 404 when you aren't in it."""
-    live, _tenant = _meeting_call(db, scope, call_uuid)
+    live, tenant = _meeting_call(db, scope, call_uuid)
     mine = next((p for p in _meeting_card(live).get("people", [])
                  if p.get("user_id") == scope.user.id and p.get("state") in ("in", "ringing")), None)
     if mine is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "You're not in this meeting.")
-    return await _drop(db, scope, request, call_uuid, mine["id"], details={"left": True}, gone=MEETING_ENDED)
+    return await _drop(db, scope, tenant, request, call_uuid, mine["id"], details={"left": True}, gone=MEETING_ENDED)
 
 
 @router.post("/{call_uuid}/meeting/end")
@@ -360,12 +359,17 @@ async def meeting_end(
     scope: OrgScope = Depends(org_scope(Cap.CALLS_MEETINGS, allow_platform=True)),
 ):
     """End the meeting for everyone, the caller included. {"result": "ended"}."""
-    live, _tenant = _meeting_call(db, scope, call_uuid)
+    live, tenant = _meeting_call(db, scope, call_uuid)
     _meeting_card(live)
     result = await telephony_control.meeting_end(call_uuid, by=_who(scope))
-    audit_service.record_in(db, scope, "meetings.ended", request=request, target_type="call", target_id=call_uuid,
+    _audit(db, scope, tenant, "meetings.ended", request=request, target_type="call", target_id=call_uuid,
                             outcome="success" if result == "ended" else "failure", details={"result": result})
     db.commit()
     if result == "ended":
         return {"result": "ended"}
     _meeting_failure(result)
+
+
+def _audit(db: Session, scope: OrgScope, tenant: Tenant, action: str, **kw) -> None:
+    """A meeting line in the call's organisation, also for a platform operator (whose scope has none)."""
+    audit_service.record(db, action, tenant_id=tenant.id, actor=scope.user, actor_role=scope.actor_role, **kw)
