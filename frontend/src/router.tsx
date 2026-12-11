@@ -51,6 +51,8 @@ export const routes: RouteObject[] = [
         path: "set-password",
         lazy: async () => ({ Component: (await import("@/features/login/AcceptInvitePage")).AcceptInvitePage }),
       },
+      // Anything else goes to the sign-in page, which owns the stylesheet the server links for every path here.
+      { path: "*", lazy: async () => ({ Component: (await import("@/features/login/LoginPage")).SigninRedirect }) },
     ],
   },
   // Public: the first visit (creates the first super admin), then the Gemini key and the first organisation.

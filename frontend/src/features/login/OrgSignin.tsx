@@ -4,7 +4,7 @@ import { Navigate, Outlet, useLocation, useParams } from "react-router";
 import { Spinner } from "@/components/ui/spinner";
 import { SHORT_NAME } from "@/theme/branding";
 import { loadFontSheets, type FontKey } from "@/theme/fonts";
-import { SigninContext, signinLookQuery, type SigninValue } from "./signin-look";
+import { SigninContext, signinLookQuery, useSignin, type SigninValue } from "./signin-look";
 
 const SHEET_LINKS = "link[data-org-signin]";
 
@@ -23,6 +23,17 @@ export function OrgSignin() {
   const short = raw.toLowerCase();
   if (!SHORT_NAME.test(short)) return <Navigate to={`/login${search}`} replace />;
   return <Branded key={short} short={short} />;
+}
+
+/**
+ * Any other path under /o/<short name> (/o/acme/login, a typo): the organisation's sign-in page, keeping ?next. The
+ * server links the stylesheet for every page path under /o/<short>, and only OrgSignin removes it, so none of them
+ * may fall through to the app's own pages.
+ */
+export function SigninRedirect() {
+  const { paths } = useSignin();
+  const { search } = useLocation();
+  return <Navigate to={paths.signIn + search} replace />;
 }
 
 /** Signing in works as on /login: only the look, the welcome line and where the links go differ. */

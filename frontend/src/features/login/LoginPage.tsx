@@ -215,4 +215,4 @@ export function LoginPage() {
 }
 
 // The branded sign-in page's route element comes in this chunk (router.tsx, OrgSignin.tsx).
-export { OrgSignin } from "./OrgSignin";
+export { OrgSignin, SigninRedirect } from "./OrgSignin";

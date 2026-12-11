@@ -18,6 +18,8 @@ const routes: RouteObject[] = [
   ...appRoutes.filter((r) => SIGNIN.has(r.path ?? "")),
   { path: "/", element: <p>Overview page</p> },
   { path: "/calls", element: <p>Calls page</p> },
+  // The app's own catch-all, inside RequireAuth.
+  { path: "*", element: <p>Not found page</p> },
 ];
 
 const KEY = "ng:brand:last";
@@ -430,5 +432,33 @@ describe("rememberSignin", () => {
   it("never stores a name that isn't a short name", () => {
     rememberSignin("//evil.com");
     expect(localStorage.getItem(KEY)).toBeNull();
+  });
+});
+
+describe("any other path under /o/<short name>", () => {
+  // The server links the stylesheet for every page path under /o/<short>, so each of them must end on a sign-in page,
+  // which removes it on the way out.
+  it("lands on the branded sign-in page, keeping ?next, and leaves no stylesheet after signing in", async () => {
+    const served = addLink("/o/acme/theme.css");
+    mockLook();
+    mockSignIn();
+    const { user, router } = renderRoutes(routes, { path: "/o/acme/login?next=%2Fcalls", me: null });
+    expect(await findHeading("Sign in")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/o/acme");
+    expect(router.state.location.search).toBe("?next=%2Fcalls");
+    expect(screen.getAllByAltText(ALT).length).toBeGreaterThan(0);
+    expect(signinLinks()).toEqual([served]);
+    await enterPassword(user);
+    expect(await screen.findByText("Calls page")).toBeInTheDocument();
+    expect(signinLinks()).toHaveLength(0);
+  });
+
+  it("a signed-in visit goes on into the app without the stylesheet", async () => {
+    addLink("/o/acme/theme.css");
+    mockLook();
+    const { router } = renderRoutes(routes, { path: "/O/ACME/whatever/else", me: makeMe("admin") });
+    expect(await screen.findByText("Overview page", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/");
+    expect(signinLinks()).toHaveLength(0);
   });
 });
