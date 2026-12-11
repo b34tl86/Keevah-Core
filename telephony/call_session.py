@@ -268,6 +268,7 @@ class CallSession:
         self.meeting_uuid: str | None = None
         self._starting_meeting: asyncio.Task | None = None  # start_meeting_on_request, while it runs
         self._admitting: asyncio.Task | None = None  # the caller's move into the room; outlives the call's own tasks
+        self._audio_ended = False  # Asterisk closed the call's audio: the caller hung up, or was moved elsewhere
 
         self.info: dict[str, str] = {}
         self.voicemail_message: str | None = None
@@ -492,6 +493,7 @@ class CallSession:
             except TimeoutError:
                 frame = None
             if frame is None or frame[0] == KIND_HANGUP:
+                self._audio_ended = True
                 self._end_reason = self._end_reason or "caller_hangup"
                 return
             kind, payload = frame
@@ -505,6 +507,7 @@ class CallSession:
                     await self.bridge.send_audio(resampler.convert(audio))
             elif kind == KIND_ERROR:
                 log.error("Call %s: AudioSocket error frame %r", self.ctx.call_uuid, payload)
+                self._audio_ended = True
                 self._end_reason = self._end_reason or "caller_hangup"
                 return
             elif kind == KIND_DTMF:
@@ -525,8 +528,7 @@ class CallSession:
                 "this line. Apologise briefly and offer to take a message.]"))
             return False
         log.info("Call %s: caller pressed 0 for a member of staff", self.ctx.call_uuid)
-        # e.g. during a no_input goodbye: they are there after all. Not a caller being moved into a meeting's room.
-        if self._end_reason not in ("transferred", "meeting"):
+        if self._end_reason != "transferred":  # e.g. during a no_input goodbye: they are there after all
             self._end_reason = "caller_pressed_0"
         self._outbuf.clear()  # stop talking; they are on their way to a person (the notice finishes first)
         return True
@@ -1303,7 +1305,6 @@ class CallSession:
         self._taking_over = True  # Keeva can't move or end the call meanwhile
         self._transferring = True  # the caller waits quietly while it rings; that isn't silence
         self._starting_meeting = asyncio.current_task()  # the call ending stops it first (_stop_tools)
-        previous = self._end_reason
         meeting = None
         try:
             await self._live(status="transferring")
@@ -1326,8 +1327,8 @@ class CallSession:
             if rung == "added":
                 # The presser is in the room. Asterisk closes this call's audio as it moves the caller there, ending
                 # the call and this task with it, so the move is a task of its own (_finish waits for it).
-                self.meeting_uuid, self._end_reason = self.ctx.call_uuid, "meeting"
-                self._admitting = asyncio.create_task(self._admit(meeting, previous), name="meeting-admit")
+                self.meeting_uuid = self.ctx.call_uuid
+                self._admitting = asyncio.create_task(self._admit(meeting), name="meeting-admit")
                 if await asyncio.shield(self._admitting):
                     log.info("Call %s: %s made it a meeting", self.ctx.call_uuid, by)
                     return "started"
@@ -1358,17 +1359,17 @@ class CallSession:
                 self._taking_over = False
                 self._transferring = False
 
-    async def _admit(self, meeting: Meeting, previous: str | None) -> bool:
-        """The caller's move into the meeting's room. Not there: the meeting is forgotten (the presser's leg hung up)
-        and the call is Keeva's again, with the ending it had."""
+    async def _admit(self, meeting: Meeting) -> bool:
+        """The caller's move into the meeting's room. Once they may have left Keeva (moved, or their audio to Keeva
+        closed with the move unconfirmed) the call is a meeting, whether or not they're seen in the room yet. Only a
+        caller certainly still with Keeva makes it fail: the meeting is forgotten (the presser's leg hung up) and the
+        call is Keeva's again."""
         try:
-            if await self.meetings.admit_caller(meeting):
+            if await self.meetings.admit_caller(meeting, left_keeva=lambda: self._audio_ended):
                 return True
         except Exception:
             log.exception("Call %s: moving the caller into the meeting failed", self.ctx.call_uuid)
         self.meeting_uuid = None
-        if self._end_reason == "meeting":
-            self._end_reason = previous
         await self.meetings.discard(self.ctx.call_uuid)
         return False
 
@@ -1657,6 +1658,8 @@ class CallSession:
     async def _finish(self) -> dict:
         if self._admitting is not None:
             await asyncio.wait({self._admitting})  # the caller's move into a meeting: the record depends on how it went
+        if self.meeting_uuid is not None:
+            self._end_reason = "meeting"  # however the call's audio ended as the caller was moved
         self._hold = False  # a wait still open when the call ended (hung up, service restarting) counts up to here
         duration = int(time.monotonic() - self._t0)
         spoken = list(getattr(self.bridge, "transcripts", None) or [])

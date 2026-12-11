@@ -152,6 +152,18 @@ async def test_members_permission_denied_is_unknown(caplog):
     await server.stop()
 
 
+async def test_members_without_app_confbridge_says_so_once(caplog):
+    """Review Focus 2: without app_confbridge, Asterisk has no ConfbridgeList action at all."""
+    server = await server_with(errors={"ConfbridgeList": "Invalid/unknown command"})
+    rooms = rooms_for(server)
+    with caplog.at_level(logging.WARNING, "telephony.rooms"):
+        assert await rooms.members(ROOM) is None
+        assert await rooms.members(ROOM) is None
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1 and "app_confbridge" in warnings[0] and "module show like confbridge" in warnings[0]
+    await server.stop()
+
+
 async def test_members_other_failure_is_unknown():
     server = await server_with(errors={"ConfbridgeList": "Something broke"})
     assert await rooms_for(server).members(ROOM) is None

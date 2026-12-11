@@ -183,6 +183,31 @@ async def test_ring_never_reaching_consult_warns_once(rig, caplog):
     assert [p.state for p in meeting.people[2:]] == ["no_answer", "no_answer"]
 
 
+async def test_only_a_caller_certainly_still_with_keeva_fails_to_be_admitted(rig):
+    """admit_caller fails only when the move was refused and the caller's audio to Keeva is still open. A move refused
+    after their audio closed (Asterisk moved them; its answer was lost) opens the meeting, and the poll decides: a read
+    without them ends it, and their channel is hung up with everyone's, as nobody saw them leave."""
+    meeting = rig.create()
+    assert await rig.registry.ring(meeting, HOST, by="Sam Lee", user_id=5, direct=True) == "added"
+    refused = []
+
+    async def refuse(channel, room):
+        refused.append(channel)
+        return False
+
+    rig.rooms.move_in = refuse
+    assert await rig.registry.admit_caller(meeting, left_keeva=lambda: False) is False
+    assert not meeting.opened and rig.backend.live == []
+    rig.registry.call_finished(UUID, call_payload())
+    assert await rig.registry.admit_caller(meeting, left_keeva=lambda: True) is True
+    assert meeting.opened and refused == [CHANNEL, CHANNEL]
+    await until(lambda: rig.backend.ingested)
+    assert CHANNEL in rig.rooms.hung_up and meeting.people[1].channel in rig.rooms.hung_up
+    ((_, record),) = rig.backend.ingested
+    assert record["meeting"]["end_reason"] == "last_left" and record["meeting"]["people"][0]["outcome"] == "failed"
+    assert_valid_ingest(record)
+
+
 async def test_the_presser_answering_into_nothing_is_hung_up(rig):
     """The presser's own phone (direct: answering is the yes) answers on an Asterisk without [keevah-meeting]: its leg
     never reaches the consult, so it's hung up and the ring "failed", rather than left wherever it went."""

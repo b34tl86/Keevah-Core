@@ -61,7 +61,7 @@ class AsteriskRooms:
         self._ami = ami_factory
         self.ring_timeout = ring_timeout
         self._closing: set[asyncio.Task] = set()
-        self._warned_denied: set[str] = set()
+        self._warned: set[tuple[str, str]] = set()  # (cause, room) already explained in the log
 
     async def ring_in(self, trunk: str, dial: str, room: str, consult_id: str, label: str, *, channel_id: str,
                       ring_timeout: int | None = None) -> bool:
@@ -168,13 +168,23 @@ class AsteriskRooms:
         return [n for n in names if n.startswith(ROOM_PREFIX)]
 
     def _warn_unreadable(self, room: str, exc: AmiError) -> None:
-        if "permission denied" in str(exc).lower():
-            if room not in self._warned_denied:
-                self._warned_denied.add(room)
-                log.warning("Asterisk won't show meeting rooms: add reporting to write in the Keevah user's "
-                            "manager.conf, then run: asterisk -rx \"manager reload\"")
+        """Why a room can't be read, once per room for the two causes an installation can fix."""
+        message = str(exc).lower()
+        if "permission denied" in message:
+            self._warn_once("reporting", room, "Asterisk won't show meeting rooms: add reporting to write in the "
+                                               "Keevah user's manager.conf, then run: asterisk -rx \"manager reload\"")
+        elif "unknown command" in message:  # Asterisk's "Invalid/unknown command": no such AMI action
+            self._warn_once("confbridge", room, "Asterisk has no ConfBridge, so nobody can join a meeting's room: "
+                                                "app_confbridge isn't loaded. Check with: asterisk -rx \"module show "
+                                                "like confbridge\", then load it: asterisk -rx \"module load "
+                                                "app_confbridge.so\"")
         else:
             log.warning("Could not read meeting room %s: %s", room or "list", exc)
+
+    def _warn_once(self, cause: str, room: str, warning: str) -> None:
+        if (cause, room) not in self._warned:
+            self._warned.add((cause, room))
+            log.warning(warning)
 
     def _in_background(self, coro) -> None:
         task = asyncio.create_task(coro)

@@ -2418,19 +2418,24 @@ async def test_pressing_0_while_the_presser_rings_forgets_the_meeting_first(tmp_
     assert_valid_ingest(payload)
 
 
-@pytest.mark.parametrize("missing", ["meeting_context", "confbridge", "reporting"])
-async def test_old_dialplan_keeps_keeva(tmp_path, caplog, missing):
+@pytest.mark.parametrize(("missing", "named"), [
+    ("meeting_context", "[keevah-meeting]"),
+    ("confbridge", "app_confbridge"),
+    ("reporting", "add reporting to write"),
+])
+async def test_old_dialplan_keeps_keeva(tmp_path, caplog, missing, named):
     """Review Focus 2: an Asterisk without [keevah-meeting] (the presser's leg answers but never reaches /consult),
-    without app_confbridge (a yes, but the room never shows them) or without the reporting permission (the room
-    can't be read). The caller is never moved, the presser's leg is hung up, and Keeva carries on: "unavailable"."""
+    without app_confbridge (the dialplan's ConfBridge() goes nowhere, and AMI has no ConfbridgeList) or without the
+    reporting permission (the room can't be read). The caller is never moved, the presser's leg is hung up, Keeva
+    carries on ("unavailable"), and a warning names what's missing."""
     rooms = FakeRooms(reaches_consult=missing != "meeting_context", join_on_accept=missing != "confbridge")
-    rooms.fail_members = missing == "reporting"
+    rooms.ami_error = {"confbridge": "Invalid/unknown command", "reporting": "Permission denied"}.get(missing)
     store = tmp_path / "meetings"
     bridge = FakeBridge()
     session, reader, rooms = build_meeting(rooms, bridge=bridge, store=store)
     call = await talking(session)
 
-    with caplog.at_level(logging.INFO, logger="telephony.meetings"):
+    with caplog.at_level(logging.INFO):
         result = await asyncio.wait_for(session.start_meeting_task(HOST_EXTENSION, by="Sam Lee", user_id=5), 5)
     assert result == "unavailable"
     host = rooms.rung[0]["channel_id"]
@@ -2438,9 +2443,8 @@ async def test_old_dialplan_keeps_keeva(tmp_path, caplog, missing):
     assert session.meetings.meetings == {} and not any(store.glob("*"))
     assert bridge.notes[-1] == STILL_WITH_YOU and statuses(session.backend)[-1] == "in_progress"
     assert not session.taking_over and not session._transferring and not session._hold
-    if missing == "meeting_context":
-        warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
-        assert any("[keevah-meeting]" in w for w in warnings)
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert sum(named in w for w in warnings) == 1  # named, once
 
     hang_up(reader)
     payload = await asyncio.wait_for(call, 3)
@@ -2476,6 +2480,70 @@ async def test_redirect_fails_keeps_keeva(tmp_path):
     assert session.backend.ingested == [(7, payload)] and "kind" not in payload
     assert payload["end_reason"] == "caller_hangup"
     assert_valid_ingest(payload)
+
+
+async def test_caller_moved_but_never_seen(tmp_path):
+    """The Redirect went through but the room can't be read: the caller may well be in it, so the call is a meeting
+    and the poll decides. Unknown reads carry on; a read without the caller ends the meeting, and their channel is hung
+    up with the presser's, so nobody is left alone in the room. The record is the meeting's, with the call's."""
+    session, reader, rooms = build_meeting(store=tmp_path / "meetings")
+    backend, registry = session.backend, session.meetings
+    move_in = rooms.move_in
+
+    async def moved_but_unreadable(channel, room):
+        rooms.fail_members = True  # from now on Asterisk can't say who's in the room
+        return await move_in(channel, room)
+
+    rooms.move_in = moved_but_unreadable
+    call = await talking(session)
+    session.start_meeting_task(HOST_EXTENSION, by="Sam Lee", user_id=5)
+    payload = await asyncio.wait_for(call, 3)
+    try:
+        assert await session.became_meeting() and payload["end_reason"] == "meeting"
+        meeting = registry.meetings[UUID]
+        assert meeting.opened and meeting.caller().state == "ringing"  # moved, never seen
+        assert meeting.call_payload == payload and backend.ingested == []
+        reads = rooms.member_reads
+        await until(lambda: rooms.member_reads >= reads + 3)  # the poll looks, can't tell, and carries on
+        assert meeting.ended_at is None and backend.ingested == [] and CHANNEL not in rooms.hung_up
+
+        rooms.leave(meeting.room, CHANNEL)  # the caller isn't there after all
+        rooms.fail_members = False
+        await until(lambda: backend.ingested)
+        assert rooms.rung[0]["channel_id"] in rooms.hung_up and CHANNEL in rooms.hung_up
+        ((_, record),) = backend.ingested
+        assert record["kind"] == "meeting" and record["end_reason"] == "meeting"
+        assert record["meeting"]["end_reason"] == "last_left" and record["meeting"]["people"][0]["outcome"] == "failed"
+        assert record["transcripts"] == payload["transcripts"]
+        assert_valid_ingest(record)
+    finally:
+        await registry.stop()
+
+
+@pytest.mark.parametrize("reply", ["refused", "raised"])
+async def test_a_move_asterisk_made_but_didnt_confirm_is_a_meeting(tmp_path, reply):
+    """AMI's answer to the move was an error, or never came, but Asterisk did move the caller: their audio to Keeva
+    has closed, so the call is a meeting, not a failure that would forget them in the room."""
+    session, reader, rooms = build_meeting(store=tmp_path / "meetings")
+    move_in = rooms.move_in
+
+    async def unconfirmed(channel, room):
+        await move_in(channel, room)  # Asterisk moved them: they're in the room, and their audio to Keeva closed
+        if reply == "raised":
+            raise TimeoutError("no answer from AMI")
+        return False
+
+    rooms.move_in = unconfirmed
+    call = await talking(session)
+    session.start_meeting_task(HOST_EXTENSION, by="Sam Lee", user_id=5)
+    payload = await asyncio.wait_for(call, 3)
+    try:
+        assert await session.became_meeting()
+        meeting = session.meetings.meetings[UUID]
+        assert meeting.opened and meeting.caller().state == "in" and meeting.call_payload == payload
+        assert payload["end_reason"] == "meeting" and session.backend.ingested == [] and rooms.hung_up == []
+    finally:
+        await session.meetings.stop()
 
 
 async def test_meetings_off(tmp_path):

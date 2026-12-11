@@ -1,8 +1,9 @@
 """Fakes for the meetings tests: FakeRooms stands in for telephony.rooms.AsteriskRooms."""
 import asyncio
 
+from backend.services.ami_service import AmiError
 from telephony.consult import ACCEPTED, ConsultResult
-from telephony.rooms import RoomMember
+from telephony.rooms import AsteriskRooms, RoomMember
 
 
 def member(channel="PJSIP/acme-pbx-0000001", uniqueid="1760000000.1", number="1001", name="Sam"):
@@ -31,6 +32,10 @@ class FakeRooms:
         self.join_on_accept = join_on_accept
         self.members_by_room: dict[str, list[RoomMember]] = {}
         self.fail_members = False  # members() and rooms() answer None: Asterisk couldn't say
+        # members() fails as Asterisk's AMI would with this error ("Permission denied": no reporting; "Invalid/unknown
+        # command": no app_confbridge), explained in the log as AsteriskRooms does, and answers None.
+        self.ami_error: str | None = None
+        self._asterisk = AsteriskRooms(lambda: None)
         self.member_reads = 0  # members() calls, failed ones included: one per poll tick, and the joins' checks
         self.rung: list[dict] = []  # one per ring_in: trunk, dial, room, consult_id, label, channel_id, ring_timeout
         self.moved: list[tuple[str, str]] = []  # (channel, room)
@@ -89,6 +94,9 @@ class FakeRooms:
 
     async def members(self, room):
         self.member_reads += 1
+        if self.ami_error is not None:
+            self._asterisk._warn_unreadable(room, AmiError(self.ami_error))
+            return None
         return None if self.fail_members else list(self.members_by_room.get(room, []))
 
     async def hang_up(self, channel):

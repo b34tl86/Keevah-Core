@@ -22,6 +22,7 @@ import re
 import secrets
 import time
 import uuid
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -243,17 +244,28 @@ class MeetingRegistry:
         log.info("Call %s: becoming a meeting, asked for by %s", ctx.call_uuid, meeting.asked_by)
         return meeting
 
-    async def admit_caller(self, meeting: Meeting) -> bool:
-        """Move the caller from Keeva into the room. True once they're seen there: the meeting is open."""
+    async def admit_caller(self, meeting: Meeting, *, left_keeva: Callable[[], bool] = lambda: False) -> bool:
+        """Move the caller from Keeva into the room, and open the meeting: from then on it owns the call. False only
+        while the caller is certainly still with Keeva: the move failed and their audio to Keeva is still open
+        (left_keeva() False), as it wouldn't be had Asterisk moved them with its answer lost. A caller who may be in
+        the room but isn't seen there is the poll's to decide: an unknown read carries on, a read without them ends
+        the meeting (and _close hangs their channel up)."""
         caller = meeting.caller()
         try:
             moved = await self.rooms.move_in(caller.channel, meeting.room)
         except Exception:
             log.exception("Call %s: moving the caller into the meeting failed", meeting.call_uuid)
             moved = False
-        if not moved or not await self._wait_in_room(meeting, caller):
-            log.warning("Call %s: the caller didn't reach the meeting's room", meeting.call_uuid)
-            return False
+        if not moved:
+            await asyncio.sleep(JOIN_CHECK_SECONDS)  # a move that did happen has closed their audio to Keeva by now
+            if not left_keeva():
+                log.warning("Call %s: the caller couldn't be moved into the meeting's room", meeting.call_uuid)
+                return False
+            log.warning("Call %s: Asterisk didn't confirm the caller's move, but they've left Keeva; the meeting goes "
+                        "on", meeting.call_uuid)
+        if not await self._wait_in_room(meeting, caller):
+            log.warning("Call %s: the caller isn't seen in the meeting's room; it ends if the room is read without "
+                        "them", meeting.call_uuid)
         meeting.opened = True
         self._save(meeting)
         await self._post(meeting)
@@ -458,6 +470,9 @@ class MeetingRegistry:
         for person in meeting.people:
             if person.state == "ringing" and _seen(person, members):
                 person.state, person.joined_at, changed = "in", person.joined_at or now, True
+        caller = meeting.caller()
+        if caller.state == "ringing":  # moved here but never seen, and the room is read without them: not there
+            caller.state, changed = "failed", True
         for person in were_in:
             if person.state == "in" and not _seen(person, members):
                 person.state, person.left_at, changed = "left", now, True
@@ -516,7 +531,11 @@ class MeetingRegistry:
         meeting.ended_at, meeting.end_reason, meeting.ended_by = _utcnow(), reason, _short(by) or None
         await self._stop_tasks(meeting)
         staying = [p for p in meeting.people if p.state == "in"]
-        await asyncio.gather(*(self._hang_up(p.channel) for p in staying))
+        # A caller nobody saw leave (never seen in the room at all) may still be in it: hung up too, best effort, so
+        # nobody is left alone in a room.
+        caller = meeting.caller()
+        unseen = [caller] if caller.state not in ("in", "left") else []
+        await asyncio.gather(*(self._hang_up(p.channel) for p in (*staying, *unseen)))
         for person in staying:
             person.state, person.left_at = "left", meeting.ended_at
         self._save(meeting)
