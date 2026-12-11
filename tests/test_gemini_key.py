@@ -105,3 +105,54 @@ def test_the_telephony_service_uses_the_calls_key(monkeypatch):
     service.bridge_factory({**config, "gemini_api_key": KEY})  # the same key's connector is reused
     service.bridge_factory(config)
     assert seen == [KEY, "env-key-1234567890abcdef"]
+
+
+HELP = "AIzaSyD-help-key_0123456789abcdefHELP"
+
+
+def test_ask_for_help_uses_the_main_key_until_it_has_its_own(super_admin_client, db, google, monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "env-key-1234567890abcdef")
+    assert gemini_key.for_help(db) == "env-key-1234567890abcdef"
+    assert super_admin_client.get("/api/system/help-key").json() == {
+        "configured": False, "source": None, "last4": None}
+
+    response = super_admin_client.put("/api/system/help-key", json={"api_key": HELP}, headers=H)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"configured": True, "source": "dashboard", "last4": "HELP"}
+    assert HELP not in str(db.get(SystemSetting, "guide_gemini_api_key").value)
+    assert gemini_key.for_help(db) == HELP
+    assert gemini_key.current(db) == "env-key-1234567890abcdef"  # calls never get it
+    event = db.scalar(select(AuditEvent).where(AuditEvent.action == "settings.help_key_updated"))
+    assert event.details == {"last4": "HELP", "checked_with_google": True}
+
+
+def test_removing_the_help_key_goes_back_to_the_main_one(super_admin_client, db, google, monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "env-key-1234567890abcdef")
+    super_admin_client.put("/api/system/help-key", json={"api_key": HELP}, headers=H)
+    response = super_admin_client.delete("/api/system/help-key", headers=H)
+    assert response.status_code == 200, response.text
+    assert response.json()["configured"] is False
+    assert gemini_key.for_help(db) == "env-key-1234567890abcdef"
+    assert db.scalar(select(AuditEvent).where(AuditEvent.action == "settings.help_key_removed"))
+    assert super_admin_client.delete("/api/system/help-key", headers=H).status_code == 200  # nothing to remove
+
+
+def test_a_help_key_google_refuses_is_not_saved(super_admin_client, db, google):
+    google["verdict"] = "refused"
+    assert super_admin_client.put("/api/system/help-key", json={"api_key": HELP}, headers=H).status_code == 422
+    assert db.get(SystemSetting, "guide_gemini_api_key") is None
+
+
+def test_ask_for_help_asks_gemini_with_its_own_key(super_admin_client, db, google, monkeypatch):
+    from backend.services import guide_ask
+
+    used = []
+
+    def client_for(key):
+        used.append(key)
+        raise guide_ask.Busy  # stop before any request
+
+    monkeypatch.setattr(guide_ask, "_client", client_for)
+    super_admin_client.put("/api/system/help-key", json={"api_key": HELP}, headers=H)
+    super_admin_client.post("/api/guide/ask", json={"question": "how do I block a number"}, headers=H)
+    assert used == [HELP]

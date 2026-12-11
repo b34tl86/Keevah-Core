@@ -80,6 +80,8 @@ const LABELS: Record<string, string> = {
   "call_logs.message_unreturned": "Marked a message as waiting again",
   "settings.email_settings_updated": "Changed the email server",
   "settings.gemini_key_updated": "Changed the Gemini API key",
+  "settings.help_key_updated": "Changed the Ask for help key",
+  "settings.help_key_removed": "Removed the Ask for help key",
   "setup.first_admin_created": "Created the first account (first-run setup)",
   "settings.smtp_tested": "Sent a test email",
   "settings.security_policy_updated": "Changed the sign-in security policy",

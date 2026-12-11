@@ -560,7 +560,7 @@ department called …"), so untick it first.
 
 Settings → Staff directory. The people callers can ask for by name.
 
-**Who:** `settings.staff` (Owners, Admins and Managers, or anyone given **Manage staff directory** as a role permission or as extra access under Settings → Members) opens the page and edits the list, and uploads it (`/api/tenants/{id}/imports/staff/...` take `settings.departments` or `settings.staff`). It never gives dial-out PINs: the key buttons, the PIN filter and `staff_with_pin` in the organisation (empty without `settings.departments` or `dial_out.manage`) belong to `settings.departments`, as do Staff recognition, the Departments page and the PIN routes (`dial_out.manage`). `GET` and `PUT /api/tenants/{id}` accept `settings.view` or `settings.staff`; `staff_directory` takes `settings.departments` or `settings.staff`, every other field keeps its own permission. Renaming someone still removes their PIN. `settings.departments` implies `settings.staff` (`with_implied`, also applied when a stored role is read), so anyone who edits departments can always open this page, custom roles created later included; there is no upgrade step. A department limit does not narrow `settings.staff` given to one person: they edit the whole organisation's staff list. Without `settings.view`, `GET` and `PUT /api/tenants/{id}` return only the staff list and the department names and extensions (`tenant_view`, an allowlist: every other field is blank or its default), and saving a staff list does not rewrite the Asterisk config or record notices. `staff_with_pin` is filled for people with `settings.departments` or `dial_out.manage`. Someone who cannot see PINs gets a note under a renamed person: "Renaming may remove this person's dial-out PIN, if they have one."
+**Who:** `settings.staff` (Owners, Admins and Managers, or anyone given **Manage staff directory** as a role permission or as extra access under Settings → Members) opens the page and edits the list, and uploads it (`/api/tenants/{id}/imports/staff/...` take `settings.departments` or `settings.staff`). It never gives dial-out PINs: the key buttons, the PIN filter, `staff_with_pin` in the organisation and the PIN routes all take `dial_out.manage` (Owners and Admins), so Managers don't see PINs. Staff recognition and the Departments page take `settings.departments`. `GET` and `PUT /api/tenants/{id}` accept `settings.view` or `settings.staff`; `staff_directory` takes `settings.departments` or `settings.staff`, every other field keeps its own permission. Renaming someone still removes their PIN. `settings.departments` implies `settings.staff` (`with_implied`, also applied when a stored role is read), so anyone who edits departments can always open this page, custom roles created later included; there is no upgrade step. A department limit does not narrow `settings.staff` given to one person: they edit the whole organisation's staff list. Without `settings.view`, `GET` and `PUT /api/tenants/{id}` return only the staff list and the department names and extensions (`tenant_view`, an allowlist: every other field is blank or its default), and saving a staff list does not rewrite the Asterisk config or record notices. `staff_with_pin` is filled only for people with `dial_out.manage`. Someone who cannot see PINs gets a note under a renamed person: "Renaming may remove this person's dial-out PIN, if they have one."
 
 **Who calls can be emailed to** is a card on the same page, for people with "Manage who calls can be emailed to": see
 "Who calls can be emailed to" below.
@@ -1099,10 +1099,16 @@ last full question (not another follow-up). A follow-up about something the manu
 guide doesn't cover that." **New conversation** starts again.
 
 **What is sent, and what is kept.** Your question, and the last few questions and answers, are sent to Google's Gemini
-with the parts of the manuals that match it, using the same Gemini key as calls (Settings → AI models). If that key is
+with the parts of the manuals that match it, using the same Gemini key as calls unless Ask for help has its own
+(below). If the key it uses is
 on Google's free tier, Google may use what is sent to improve its products. So, as the panel says, don't type caller
 names, phone numbers or other personal details. Keevah doesn't store questions or answers: they aren't saved, logged or
 put in the audit log, and the conversation is gone when you leave the page.
+
+**Its own key (optional).** A super admin can give Ask for help a separate Gemini key under Settings → AI models →
+Ask for help key, so help questions don't use up the limit calls depend on. While one is saved, Ask for help uses only
+that key: if it reaches its limit, help is unavailable for a while and calls aren't affected. **Remove help key** goes
+back to the calls' key.
 
 **When it can't answer**, the panel says why:
 
@@ -1139,7 +1145,7 @@ an organisation you can't use gives "Organisation not found", and a missing perm
 | `calls.block`: block and unblock callers (Blocked numbers, Block this number), the allow list, and the block list in the Spam and blocked report | ✓ | ✓ | ✓ | ✓ | |
 | `settings.view`: read reception settings and the AI notice | ✓ | ✓ | ✓ | | |
 | `settings.reception`: PBX, persona, voice and samples, receptionist name, call handling, notifications, retention, time zone, PBX and email tests | ✓ | ✓ | | | |
-| `settings.departments`: departments, their options, the fallback extension, the staff matching options (extension length, prefixes, caller ID name), live transfer, and the staff list with its dial-out PINs | ✓ | ✓ | ✓ unless department-limited | | |
+| `settings.departments`: departments, their options, the fallback extension, the staff matching options (extension length, prefixes, caller ID name), live transfer, and the staff list (not its dial-out PINs) | ✓ | ✓ | ✓ unless department-limited | | |
 | `settings.staff`: Settings → Staff directory: see and edit the staff list (names, extensions, departments, email addresses) and upload it; never dial-out PINs, staff matching or Departments. Needs no `settings.view`. A role's copy goes with a department limit, like `settings.departments`; one given to a person alone does not | ✓ | ✓ | ✓ unless department-limited | extra | extra |
 | `settings.sharing`: Settings → Staff directory → Who calls can be emailed to: nobody, staff at the organisation's own domains (the default) or everyone on the staff directory, whatever the domain. Audited as `tenant.staff_share_mode_changed`. Needs no `settings.view`; a department limit does not narrow it | ✓ | ✓ | extra | extra | extra |
 | `settings.hours`: opening hours | ✓ | ✓ | ✓ unless department-limited | | |

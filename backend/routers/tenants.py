@@ -210,7 +210,7 @@ def tenant_view(db: Session, scope: OrgScope) -> TenantOut:
     TenantOut later stays hidden from them until it is added here. Every other field is blank or its default (the
     dashboard only sends back the fields a person may change, so blanks are never written)."""
     tenant = scope.tenant
-    pins = scope.can(Cap.DIAL_OUT_MANAGE) or scope.can(Cap.SETTINGS_DEPARTMENTS)
+    pins = scope.can(Cap.DIAL_OUT_MANAGE)
     if scope.can(Cap.SETTINGS_VIEW):
         return tenant_out(db, tenant, pins=pins)
     staff = scope.can(Cap.SETTINGS_STAFF)  # else settings.sharing alone: the setting, not the list
