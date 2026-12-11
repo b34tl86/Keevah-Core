@@ -1,4 +1,4 @@
-; Keevah - AMI user on the LOCAL Asterisk, used for warm transfers and test calls (Originate), fallback
+; Keevah - AMI user on the LOCAL Asterisk, used for warm transfers, meetings and test calls (Originate), fallback
 ; redirects, and reading each organisation's trunk (the test call's check before dialling, and the line alerts).
 ; Copy into /etc/asterisk/manager.conf and match ASTERISK_AMI_USERNAME / ASTERISK_AMI_SECRET in .env.
 ; Then: asterisk -rx "manager reload"
@@ -14,6 +14,7 @@ deny = 0.0.0.0/0.0.0.0
 permit = 127.0.0.1/255.255.255.255
 ; Redirect needs "call"; Originate (ringing an agent, or a test call) needs "originate";
 ; reading trunks (PJSIPShowEndpoint, PJSIPShowRegistrationsOutbound) needs "system".
-; Asterisk checks every action against "write" (not "read"), so all three go there.
+; reading who is in a meeting (ConfbridgeList, ConfbridgeListRooms) needs "reporting".
+; Asterisk checks every action against "write" (not "read"), so all four go there.
 read = call
-write = call,originate,system
+write = call,originate,system,reporting

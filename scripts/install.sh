@@ -454,19 +454,20 @@ refresh_transfer_context() {
 }
 
 # Asterisk runs a manager action only when the user's "write" holds its class. The trunk lookups behind test calls
-# and line alerts are "system", which installs before 1.16.4 put under "read", where it does nothing.
+# and line alerts are "system", which installs before 1.16.4 put under "read", where it does nothing. Reading who is in
+# a meeting's room (ConfbridgeList) is "reporting".
 refresh_manager_permissions() {
     local file=$AST_ETC/manager.conf updated
-    if grep -q '^write = call,originate,system$' "$file" 2>/dev/null; then return 0; fi
+    if grep -q '^write = call,originate,system,reporting$' "$file" 2>/dev/null; then return 0; fi
     if ! grep -qF "$MARK" "$file" 2>/dev/null; then
-        warn "Your own $file: give Keevah's manager user write = call,originate,system (test calls and line
-    alerts read each organisation's trunk with it), then run: asterisk -rx \"manager reload\""
+        warn "Your own $file: give Keevah's manager user write = call,originate,system,reporting (test calls, line
+    alerts and meetings read the trunk and the rooms with it), then run: asterisk -rx \"manager reload\""
         return 0
     fi
-    updated=$(sed -e 's/^write = call,originate$/write = call,originate,system/' -e 's/^read = call,system$/read = call/' "$file")
+    updated=$(sed -e 's/^write = call,originate$/write = call,originate,system,reporting/' -e 's/^write = call,originate,system$/write = call,originate,system,reporting/' -e 's/^read = call,system$/read = call/' "$file")
     printf '%s\n' "$updated" | put "$file" 640 root:asterisk
     asterisk -rx "manager reload" >/dev/null 2>&1 || true
-    ok "manager.conf updated: test calls and line alerts can read each organisation's trunk"
+    ok "manager.conf updated: test calls, line alerts and meetings can read the trunk and the rooms"
 }
 
 # Each organisation's waiting audio as Asterisk music on hold, written by the backend into $AST_KEEVAH

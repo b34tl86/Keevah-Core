@@ -13,9 +13,12 @@ from telephony.warm_transfer import AsteriskTransferer
 class FakeAmi:
     """Speaks enough AMI to exercise the client: banner, Login, Ping, Setvar, Redirect, Logoff."""
 
-    def __init__(self, username="keevah", secret="ami-pass", banner="Asterisk Call Manager/7.0.3", fail=(), delays=None):
+    def __init__(self, username="keevah", secret="ami-pass", banner="Asterisk Call Manager/7.0.3", fail=(), delays=None,
+                 lists=None, errors=None):
         self.username, self.secret, self.banner, self.fail = username, secret, banner, set(fail)
         self.delays = delays or {}
+        self.lists = lists or {}  # action -> its events, answered as an event list (ConfbridgeList)
+        self.errors = errors or {}  # action -> the Message of its "Response: Error"
         self.actions: list[dict] = []
         self.server = None
 
@@ -51,6 +54,14 @@ class FakeAmi:
                     writer.write(f"Response: Goodbye\r\nActionID: {aid}\r\n\r\n".encode())
                     await writer.drain()
                     break
+                elif authed and action in self.errors:
+                    writer.write(f"Response: Error\r\nActionID: {aid}\r\nMessage: {self.errors[action]}\r\n\r\n".encode())
+                elif authed and action in self.lists:
+                    writer.write(f"Response: Success\r\nActionID: {aid}\r\nEventList: start\r\n\r\n".encode())
+                    for event in self.lists[action]:
+                        body = "".join(f"{k}: {v}\r\n" for k, v in event.items())
+                        writer.write(f"Event: {action}Item\r\nActionID: {aid}\r\n{body}\r\n".encode())
+                    writer.write(f"Event: {action}Complete\r\nActionID: {aid}\r\nEventList: Complete\r\n\r\n".encode())
                 elif not authed or action in self.fail:
                     writer.write(f"Response: Error\r\nActionID: {aid}\r\nMessage: Failed\r\n\r\n".encode())
                 else:
