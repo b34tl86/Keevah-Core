@@ -20,7 +20,7 @@ from telephony.consult import ACCEPTED, ConsultResult
 from telephony.meetings import Meeting, MeetingRegistry, Person, Target
 from telephony.rooms import room_name
 from telephony.service import TelephonyService
-from tests.meeting_fakes import FakeRooms
+from tests.meeting_fakes import FakeRooms, member
 from tests.test_call_session import CHANNEL, FAST, UUID, FakeBackend, FakeConsults, assert_valid_ingest, until
 
 ROOM = room_name(UUID)
@@ -360,6 +360,46 @@ async def test_end_stops_ringing_legs(rig):
     assert_valid_ingest(payload)
     assert await rig.registry.end(UUID, by="Ola Smith") == "not_found"
     assert await rig.registry.add(UUID, GUEST, by="Sam Lee", user_id=5) == "not_found"
+
+
+async def joined_between_checks(rig, monkeypatch) -> tuple[Person, asyncio.Task]:
+    """A guest says yes and joins the room, and the poll sees them there ("in") while their ring is still between two
+    looks at the room."""
+    monkeypatch.setattr(meetings_module, "JOIN_CHECK_SECONDS", 5)  # one look, then a wait of consult_bridge (0.5 s)
+    meeting = await rig.open()
+    rig.registry.call_finished(UUID, call_payload())
+    rig.rooms.join_on_accept = False  # ConfBridge() is slow to show them: the ring's first look finds nobody
+    adding = asyncio.create_task(rig.registry.add(UUID, GUEST, by="Sam Lee", user_id=5))
+    await until(lambda: len(rig.rooms.leg_results) == 2)  # their yes
+    await asyncio.sleep(0.05)  # the ring has looked once and is waiting
+    guest = meeting.people[2]
+    rig.rooms.members_by_room[ROOM].append(member(channel="PJSIP/1002-00000009", uniqueid=guest.channel))
+    await until(lambda: guest.state == "in")  # the poll saw them
+    assert not adding.done()
+    return guest, adding
+
+
+async def test_end_hangs_up_someone_who_joined_while_their_ring_looked_for_them(rig, monkeypatch):
+    guest, adding = await joined_between_checks(rig, monkeypatch)
+    assert await rig.registry.end(UUID, by="Ola Smith") == "ended"
+    assert await asyncio.wait_for(adding, 2) == "ended"
+    assert guest.channel in rig.rooms.hung_up and rig.rooms.members_by_room[ROOM] == []  # nobody left alone in it
+    assert guest.state == "left" and guest.joined_at is not None and guest.left_at is not None
+    await until(lambda: rig.backend.ingested)
+    ((_, payload),) = rig.backend.ingested
+    assert payload["meeting"]["people"][2]["outcome"] == "joined"
+    assert_valid_ingest(payload)
+
+
+async def test_drop_of_someone_who_joined_while_their_ring_looked_for_them(rig, monkeypatch, caplog):
+    guest, adding = await joined_between_checks(rig, monkeypatch)
+    with caplog.at_level(logging.WARNING, logger="telephony.meetings"):
+        assert await rig.registry.drop(UUID, guest.id, by="Ola Smith", user_id=9) == "dropped"
+        assert await asyncio.wait_for(adding, 2) == "added"  # they were added, then dropped: not "failed"
+    assert guest.state == "left" and guest.dropped_by == "Ola Smith" and guest.joined_at is not None
+    assert rig.rooms.hung_up.count(guest.channel) == 1  # dropped once, not hung up again as "never joined"
+    assert not [r for r in caplog.records if r.name == "telephony.meetings"]
+    assert guest.record()["outcome"] == "joined"
 
 
 async def test_end_hangs_up_a_leg_still_being_asked(rig):

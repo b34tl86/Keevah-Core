@@ -321,7 +321,7 @@ class MeetingRegistry:
             result = "ended" if meeting.ended_at is not None else "no_answer"  # End or discard; else Drop
         finally:
             meeting.rings.pop(person.id, None)
-        if result != "added":
+        if result != "added" and person.state == "ringing":  # one the poll saw join stays joined: End hangs them up
             person.state = "no_answer" if result == "ended" else result
         log.info("Call %s: person %s (%s) %s", meeting.call_uuid, person.id, person.kind, result)
         self._save(meeting)
@@ -407,10 +407,10 @@ class MeetingRegistry:
             person.dropped_by = dropped_by
             asking.cancel()  # its phone stops ringing, or its answered leg is hung up (_ask)
             await asyncio.wait({asking})
-            if asking.cancelled():
+            if asking.cancelled() and person.state != "in":
                 log.info("Call %s: person %s dropped while their phone rang", meeting.call_uuid, person.id)
                 return "dropped"
-            person.dropped_by = None  # the ring ended on its own first: they joined (dropped below), or didn't
+            person.dropped_by = None  # they joined just before (dropped from the room below), or the ring ended
         if person.state != "in":
             return "not_found"
         if not await self._hang_up(person.channel):
@@ -467,6 +467,8 @@ class MeetingRegistry:
         """consult_bridge at most for `person` to show in the room (a yes's ConfBridge(), the caller's move)."""
         deadline = time.monotonic() + self.timing.consult_bridge
         while True:
+            if person.state in ("in", "left"):  # the poll saw them join meanwhile (and maybe they're gone again)
+                return True
             members = await self._members(meeting)
             if members is not None and _seen(person, members):
                 person.state, person.joined_at = "in", person.joined_at or _utcnow()
