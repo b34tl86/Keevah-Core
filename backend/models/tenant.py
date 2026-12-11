@@ -78,6 +78,9 @@ class Tenant(Base):
     # when the call was within return_calls_window_hours (24, 48 or 72). Off until the organisation turns it on.
     return_calls_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     return_calls_window_hours: Mapped[int] = mapped_column(Integer, default=48, server_default="48")
+    # Meetings (#57): staff may bring colleagues into a live call. Off until the organisation turns it on.
+    meetings_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    meetings_max_people: Mapped[int] = mapped_column(Integer, default=6, server_default="6")
     # Notice frustrated callers (issue #42): on by default. What Keeva does then: "offer" a person, or "transfer"
     # (put them through straight away: the right department if she knows it, else the fallback).
     frustration_detection: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")

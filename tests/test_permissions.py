@@ -27,6 +27,7 @@ MANAGER = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_
            Cap.CALLS_TAKE_OVER,  # sending a live call to the fallback (issue #16)
            Cap.CALLS_TAKE,  # and taking it to their own phone (issue #17)
            Cap.CALLS_BLOCK,  # blocking spam callers (issue #35)
+           Cap.CALLS_MEETINGS, Cap.CALLS_MEETINGS_OUTSIDE,  # meetings (#57)
            Cap.REPORTS_VIEW, Cap.REPORTS_EXPORT,  # ready-made reports (#49)
            Cap.REPORTS_BUILD,  # saved report templates
            Cap.REPORTS_SCHEDULE,  # scheduled report emails (#49)
@@ -34,7 +35,7 @@ MANAGER = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_
 STAFF = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_EXPORT, Cap.CALLS_MARK_RETURNED,
          Cap.GUIDE_VIEW, Cap.GUIDE_ASK}
 RECEPTIONIST = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_MARK_RETURNED,
-                Cap.CALLS_TAKE_OVER, Cap.CALLS_TAKE, Cap.CALLS_BLOCK, Cap.GUIDE_VIEW, Cap.GUIDE_ASK}
+                Cap.CALLS_TAKE_OVER, Cap.CALLS_TAKE, Cap.CALLS_BLOCK, Cap.CALLS_MEETINGS, Cap.GUIDE_VIEW, Cap.GUIDE_ASK}
 
 
 def builtin(key: str) -> RoleSpec:
@@ -178,11 +179,32 @@ def test_contacts_and_appointments_view_are_explained():
 def test_person_grantable_is_the_extras_and_no_limited_built_in_has_them():
     assert PERSON_GRANTABLE == (Cap.CONTACTS_VIEW, Cap.CONTACTS_EDIT, Cap.CONTACTS_DELETE, Cap.APPOINTMENTS_VIEW,
                                 Cap.BRANDING_MANAGE, Cap.SETTINGS_STAFF, Cap.SETTINGS_SHARING, Cap.GUIDE_VIEW,
-                                Cap.GUIDE_ASK)
-    # Managers already edit staff, and every built-in role holds the two help permissions
-    assert ROLE_CAPS["manager"] & set(PERSON_GRANTABLE) == {Cap.SETTINGS_STAFF, Cap.GUIDE_VIEW, Cap.GUIDE_ASK}
+                                Cap.GUIDE_ASK, Cap.CALLS_MEETINGS, Cap.CALLS_MEETINGS_OUTSIDE)
+    # Every built-in role holds the two help permissions, Managers already edit staff, and Managers and Receptionists
+    # start meetings (only Managers add outside numbers)
+    help_caps = {Cap.GUIDE_VIEW, Cap.GUIDE_ASK}
+    assert ROLE_CAPS["manager"] & set(PERSON_GRANTABLE) == help_caps | {
+        Cap.SETTINGS_STAFF, Cap.CALLS_MEETINGS, Cap.CALLS_MEETINGS_OUTSIDE}
+    assert ROLE_CAPS["receptionist"] & set(PERSON_GRANTABLE) == help_caps | {Cap.CALLS_MEETINGS}
+    assert ROLE_CAPS["staff"] & set(PERSON_GRANTABLE) == help_caps
+
+
+def test_meeting_caps_by_role():
+    for key in ("owner", "admin", "manager", "receptionist"):
+        assert Cap.CALLS_MEETINGS in ROLE_CAPS[key], key
+    assert Cap.CALLS_MEETINGS not in ROLE_CAPS["staff"]
+    for key in ("owner", "admin", "manager"):
+        assert Cap.CALLS_MEETINGS_OUTSIDE in ROLE_CAPS[key], key
     for key in ("receptionist", "staff"):
-        assert ROLE_CAPS[key] & set(PERSON_GRANTABLE) == {Cap.GUIDE_VIEW, Cap.GUIDE_ASK}
+        assert Cap.CALLS_MEETINGS_OUTSIDE not in ROLE_CAPS[key], key
+    assert (Cap.CALLS_MEETINGS, Cap.CALLS_MEETINGS_OUTSIDE) == ("calls.meetings", "calls.meetings_outside")
+    assert (CAP_INFO[Cap.CALLS_MEETINGS].group, CAP_INFO[Cap.CALLS_MEETINGS].label) == ("Live calls", "Start meetings")
+    assert CAP_INFO[Cap.CALLS_MEETINGS_OUTSIDE].label == "Add outside numbers to meetings"
+
+
+def test_meetings_outside_implies_meetings():
+    assert with_implied({Cap.CALLS_MEETINGS_OUTSIDE}) >= {Cap.CALLS_MEETINGS}
+    assert with_implied({Cap.CALLS_MEETINGS}) == {Cap.CALLS_MEETINGS}
 
 
 def test_with_implied_adds_contacts_view_to_edit_or_delete():

@@ -152,6 +152,7 @@ def telephony_config(tenant_id: int, request: Request, caller: str | None = Quer
         dial_out_enabled=bool(tenant.dial_out_enabled), outside_line_prefix=tenant.outside_line_prefix or "",
         contacts=[{"name": c.name, "number": c.number} for c in contacts.listed(db, tenant.id, contacts.DIALLABLE)]
         if tenant.dial_out_enabled else [],
+        meetings_enabled=bool(tenant.meetings_enabled), meetings_max_people=tenant.meetings_max_people or 6,
         frustration_detection=tenant.frustration_detection is not False,
         frustration_action="transfer" if tenant.frustration_action == "transfer" else "offer",
         ring_seconds=tenant.ring_seconds, max_call_minutes=tenant.max_call_minutes,

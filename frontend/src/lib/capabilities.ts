@@ -13,6 +13,8 @@ export type Capability =
   | "calls.resend_email"
   | "calls.take_over"
   | "calls.take"
+  | "calls.meetings"
+  | "calls.meetings_outside"
   | "settings.view"
   | "settings.reception"
   | "settings.departments"

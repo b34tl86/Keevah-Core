@@ -70,6 +70,9 @@ class TelephonyConfig(BaseModel):
     dial_out_enabled: bool = False
     outside_line_prefix: str = ""
     contacts: list[ContactEntry] = []
+    # Meetings (#57): the switch and the most people in one meeting.
+    meetings_enabled: bool = False
+    meetings_max_people: int = 6
     # Notice frustrated callers (issue #42), and what Keeva does then: "offer" a person or "transfer" at once.
     frustration_detection: bool = True
     frustration_action: Literal["offer", "transfer"] = "offer"

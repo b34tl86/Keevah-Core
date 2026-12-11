@@ -126,6 +126,8 @@ def run_migrations(eng: Engine) -> None:
         _ensure_column(conn, "tenants", "show_server_status", "BOOLEAN NOT NULL DEFAULT 0")
         _ensure_column(conn, "tenants", "return_calls_enabled", "BOOLEAN NOT NULL DEFAULT 0")
         _ensure_column(conn, "tenants", "return_calls_window_hours", "INTEGER NOT NULL DEFAULT 48")
+        _ensure_column(conn, "tenants", "meetings_enabled", "BOOLEAN NOT NULL DEFAULT 0")
+        _ensure_column(conn, "tenants", "meetings_max_people", "INTEGER NOT NULL DEFAULT 6")
         _ensure_column(conn, "call_logs", "return_call", "JSON")
         _ensure_column(conn, "call_logs", "return_call_matched", "BOOLEAN NOT NULL DEFAULT 0")
         _ensure_column(conn, "tenants", "email_include_transcript", "BOOLEAN NOT NULL DEFAULT 0")

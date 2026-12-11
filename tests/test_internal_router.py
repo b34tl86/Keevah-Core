@@ -60,6 +60,15 @@ def test_internal_config_returns_call_handling_config(client, tenant):
     assert not {"ami_password", "ami_password_enc"} & body.keys()
 
 
+def test_internal_config_carries_meetings(client, db, tenant):
+    body = client.get(f"/internal/config/{tenant.id}", headers=SECRET).json()
+    assert (body["meetings_enabled"], body["meetings_max_people"]) == (False, 6)
+    tenant.meetings_enabled, tenant.meetings_max_people = True, 9
+    db.commit()
+    body = client.get(f"/internal/config/{tenant.id}", headers=SECRET).json()
+    assert (body["meetings_enabled"], body["meetings_max_people"]) == (True, 9)
+
+
 def test_internal_config_404_for_inactive_tenant(client, db, tenant):
     tenant.is_active = False
     db.commit()

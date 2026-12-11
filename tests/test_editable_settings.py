@@ -40,6 +40,20 @@ def test_unworkable_call_timings_are_refused(admin_client, tenant, body):
     assert admin_client.put(f"/api/tenants/{tenant.id}", json=body, headers=H).status_code == 422
 
 
+def test_meetings_settings_save_and_bounds(admin_client, tenant):
+    body = admin_client.get(f"/api/tenants/{tenant.id}").json()
+    assert (body["meetings_enabled"], body["meetings_max_people"]) == (False, 6)
+    resp = admin_client.put(f"/api/tenants/{tenant.id}", json={"meetings_enabled": True, "meetings_max_people": 8},
+                            headers=H)
+    assert resp.status_code == 200
+    assert (resp.json()["meetings_enabled"], resp.json()["meetings_max_people"]) == (True, 8)
+    for bad in (2, 11):
+        assert admin_client.put(f"/api/tenants/{tenant.id}", json={"meetings_max_people": bad},
+                                headers=H).status_code == 422
+    body = admin_client.get(f"/api/tenants/{tenant.id}").json()
+    assert (body["meetings_enabled"], body["meetings_max_people"]) == (True, 8)
+
+
 def test_the_telephony_service_gets_the_call_timings_and_models(client, db, tenant):
     for field, value in CALL_HANDLING.items():
         setattr(tenant, field, value)
