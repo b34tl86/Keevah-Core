@@ -1,5 +1,6 @@
 import { screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { RequireAuth } from "@/auth/guards";
 import { makeMe, renderRoutes } from "@/test/render";
 import { UserMenu } from "./HeaderMenus";
 
@@ -47,7 +48,7 @@ describe("UserMenu sign-out", () => {
     if (signin) localStorage.setItem("ng:brand:last", JSON.stringify({ v: 2, tenantId: null, look: null, signin }));
     setWidth(1024);
     const { user, router } = renderRoutes(
-      [{ path: "/", element: <UserMenu /> }, { path: "/o/:short", element: <p>Branded</p> }, { path: "/login", element: <p>Plain</p> }],
+      [{ path: "/", element: <RequireAuth><UserMenu /></RequireAuth> }, { path: "/o/:short", element: <p>Branded</p> }, { path: "/login", element: <p>Plain</p> }],
       { me: makeMe("owner") },
     );
     await user.click(await screen.findByRole("button", { name: /^Account:/ }));
