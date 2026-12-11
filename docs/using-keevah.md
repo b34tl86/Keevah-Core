@@ -516,6 +516,10 @@ says so when the invite was cancelled, or sent again (only the newest link works
 3. If two-step sign-in is on for you, Keevah asks for the **6-digit code** from your authenticator app: type it and
    press **Sign in**. Without your phone, press **Use a recovery code instead**.
 
+Your organisation may give you its own sign-in link, which ends `/o/` and your organisation's short name. It works the
+same way, with your organisation's look. After you use it, signing out, or a session that has ended, brings you back to
+it.
+
 Keevah then opens the Overview, your organisation's dashboard (super admins get the Group dashboard). If Keevah sent
 you to sign in from another page, for example because your session had ended, the sign-in page says "Sign in to
 continue where you left off.", and you go back to that page. If you belong to more than one organisation, choose the

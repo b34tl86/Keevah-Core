@@ -13,7 +13,7 @@
     {"id": "knowledge", "icon": "book-open", "title": "Knowledge", "text": "Notes, documents and web pages Keevah uses to answer callers, and the questions it couldn't answer.", "linkLabel": "Open Knowledge", "to": "/settings/knowledge", "cap": "knowledge.view"},
     {"id": "staff-directory", "icon": "users", "title": "Staff directory", "text": "Names, extensions, departments and email addresses.", "linkLabel": "Open Staff directory", "to": "/settings/staff", "cap": ["settings.staff", "settings.sharing"]},
     {"id": "reports", "icon": "chart-column", "title": "Reports", "text": "Ready-made reports on calls, departments and outcomes, plus reports you build yourself.", "linkLabel": "Open Reports", "to": "/reports", "cap": "reports.view"},
-    {"id": "branding", "icon": "palette", "title": "Branding and themes", "text": "Your logo, colours, typeface and theme across the dashboard and emails.", "linkLabel": "Open Branding", "to": "/settings/branding", "cap": "branding.manage"},
+    {"id": "branding", "icon": "palette", "title": "Branding and themes", "text": "Your logo, colours, typeface and theme across the dashboard, your own sign-in page and emails.", "linkLabel": "Open Branding", "to": "/settings/branding", "cap": "branding.manage"},
     {"id": "members", "icon": "user-plus", "title": "Members and roles", "text": "Invite colleagues and choose what each person can do.", "linkLabel": "Open Members", "to": "/settings/members", "cap": "members.view"}
   ]
 }
