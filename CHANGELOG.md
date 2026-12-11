@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.24.0] - 2026-12-11
+
+Ask Keevah how to use Keevah, give each organisation its own sign-in page, and keep dial-out PINs to those who manage dialling out.
+
 ### Changed
 - **Only "Manage dialling out" shows dial-out PINs.** People who can edit departments but not manage dialling out, such as Managers, no longer see who has a PIN or the PIN buttons on the Staff directory. Owners and Admins are unaffected.
 - **Search and pages in the role popup.** The permission list under Settings → Roles & permissions has a search box and shows ten at a time.
