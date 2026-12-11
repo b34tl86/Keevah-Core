@@ -57,7 +57,7 @@ def no_live_ports(monkeypatch):
     monkeypatch.setattr(socket.socket, "connect_ex", guarded(socket.socket.connect_ex))
 
 
-SPA_INDEX = "<!doctype html><title>Keevah</title><div id=root></div>"
+SPA_INDEX = "<!doctype html><html><head><title>Keevah</title></head><body><div id=root></div></body></html>"
 
 
 @pytest.fixture(scope="session")
