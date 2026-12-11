@@ -1,4 +1,5 @@
 import { ClockIcon } from "lucide-react";
+import { lazy, Suspense } from "react";
 import { ToneBadge } from "@/components/common/badges";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -11,14 +12,17 @@ import { AttentionLine } from "@/features/dashboard/LiveCallDialog";
 import { useNow } from "@/hooks/use-now";
 import { callReasonLabel } from "@/lib/callReasons";
 import { elapsedSince, formatClock, humanize } from "@/lib/format";
-import { liveStatus } from "@/lib/status";
+import { liveCallStatus } from "@/lib/status";
 import type { LiveCall } from "@/types/api";
 import { useLiveCallsContext } from "./LiveCallsProvider";
 import { callerOf } from "./pick-call";
 
+// Meetings add a panel and a dialog; the sheet is in the app shell, so they load when a card is shown.
+const MeetingControls = lazy(() => import("@/features/dashboard/MeetingControls"));
+
 function CallCard({ call, organisation }: { call: LiveCall; organisation?: string }) {
   const now = useNow();
-  const status = liveStatus(call.status);
+  const status = liveCallStatus(call);
   const elapsed = formatClock(elapsedSince(call.started_at, now));
   return (
     <li className="grid gap-3 rounded-lg border p-3">
@@ -42,8 +46,15 @@ function CallCard({ call, organisation }: { call: LiveCall; organisation?: strin
       </div>
       {call.taken_by && <p className="text-sm text-muted-foreground">Being put through by {call.taken_by}</p>}
       <div className="grid gap-3 [&_button]:min-h-12">
-        <TakeCall call={call} />
-        <SendToFallback call={call} />
+        {call.status !== "meeting" && (
+          <>
+            <TakeCall call={call} />
+            <SendToFallback call={call} />
+          </>
+        )}
+        <Suspense fallback={null}>
+          <MeetingControls call={call} />
+        </Suspense>
       </div>
     </li>
   );

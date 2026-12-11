@@ -5,7 +5,7 @@ import type { Capability } from "@/lib/capabilities";
 export type Role = "super_admin" | "admin" | "viewer";
 /** "blocked": on a blocklist, turned away before the AI answered (issue #35); never usage. */
 export type Disposition = "completed" | "transferred" | "voicemail" | "abandoned" | "blocked";
-export type LiveStatus = "answered" | "in_progress" | "transferring" | "voicemail" | "ending" | "ended";
+export type LiveStatus = "answered" | "in_progress" | "transferring" | "voicemail" | "meeting" | "ending" | "ended";
 export type Speaker = "ai" | "caller";
 
 /** A built-in role's key. Decide from capabilities, never from these: roles are data (Settings → Roles). */
@@ -103,6 +103,23 @@ export interface Metrics {
 }
 
 /** SSE /api/events/calls and GET /api/live-calls. Fields fill in as the call goes on. */
+/** One person in a meeting (backend live card): the caller, a colleague, a department or an outside number. */
+export interface LivePerson {
+  id: string;
+  label: string;
+  kind: "caller" | "staff" | "department" | "outside";
+  state: "ringing" | "in" | "left" | "no_answer" | "declined" | "failed";
+  joined_at?: string | null;
+  user_id?: number | null;
+}
+
+export interface LiveMeeting {
+  asked_by?: string | null;
+  started_at?: string | null;
+  max_people: number;
+  people: LivePerson[];
+}
+
 export interface LiveCall {
   call_uuid: string;
   tenant_id: number;
@@ -125,6 +142,8 @@ export interface LiveCall {
   needs_attention?: boolean | null;
   /** Why, in a few words ("Asked for a person"). */
   attention_reason?: string | null;
+  /** Set once the call is a meeting (status "meeting"). */
+  meeting?: LiveMeeting | null;
 }
 
 /** backend/schemas/call_log.py StaffMatch: unavailable is a call that came without a staff list. */
@@ -1090,6 +1109,19 @@ export interface LiveCallOptions {
   can_take: boolean;
   /** Their own extension there; null when they haven't one. */
   extension: string | null;
+  /** Meetings: this person may start one, the organisation has them on, and the most people one holds. */
+  can_meet?: boolean;
+  can_meet_outside?: boolean;
+  meetings_enabled?: boolean;
+  meeting_max_people?: number;
+}
+
+/** GET /api/live-calls/meeting-choices: who can be added to a meeting. */
+export interface MeetingChoices {
+  staff: Array<{ name: string; department?: string | null }>;
+  departments: Array<{ key: string; name: string }>;
+  /** Outside numbers are allowed here (the Outside number choice shows only then). */
+  outside: boolean;
 }
 
 /** PUT /api/tenants/{id}/members/{user_id}/account: account stewards only. */

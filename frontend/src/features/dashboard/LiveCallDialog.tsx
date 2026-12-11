@@ -1,4 +1,5 @@
 import { ArrowRightIcon, ClockIcon } from "lucide-react";
+import { lazy, Suspense } from "react";
 import { Link } from "react-router";
 import { NeedsAttentionBadge, ToneBadge } from "@/components/common/badges";
 import { Button } from "@/components/ui/button";
@@ -8,11 +9,14 @@ import { useNow } from "@/hooks/use-now";
 import { callReasonLabel } from "@/lib/callReasons";
 import { elapsedSince, formatClock, formatTime, humanize, zoneLabel } from "@/lib/format";
 import { formatPhone } from "@/lib/phone";
-import { liveStatus } from "@/lib/status";
+import { liveCallStatus } from "@/lib/status";
 import { callerIdReceived, staffMatchLabel } from "@/features/call-logs/staff-match";
 import type { LiveCall } from "@/types/api";
 import { SendToFallback } from "./SendToFallback";
 import { TakeCall } from "./TakeCall";
+
+// Meetings add a panel and a dialog; they load when a live card is opened.
+const MeetingControls = lazy(() => import("./MeetingControls"));
 
 /**
  * A call in progress has no call-log record yet (it's written after hang-up), so it can't link
@@ -62,7 +66,7 @@ function LiveCallDetails({
   matchingLogId?: number | null;
 }) {
   const now = useNow();
-  const status = liveStatus(call.status);
+  const status = liveCallStatus(call);
   const elapsed = formatClock(elapsedSince(call.started_at, now));
   const rows: Array<[string, string | null | undefined]> = [
     ["Caller number", formatPhone(call.caller_id)],
@@ -153,8 +157,15 @@ function LiveCallDetails({
       ) : (
         <>
           <div className="grid gap-3">
-            <TakeCall call={call} />
-            <SendToFallback call={call} />
+            {call.status !== "meeting" && (
+              <>
+                <TakeCall call={call} />
+                <SendToFallback call={call} />
+              </>
+            )}
+            <Suspense fallback={null}>
+              <MeetingControls call={call} />
+            </Suspense>
           </div>
           <p className="text-sm text-muted-foreground">
             The transcript, AI summary and action items appear in Call logs once the call ends.

@@ -1,8 +1,8 @@
 import { queryOptions } from "@tanstack/react-query";
 import type { BoardRow } from "@/features/board/api";
 import { callLogKeys, callLogsQuery } from "@/features/call-logs/api";
-import { api } from "@/lib/api";
-import type { LiveCallOptions } from "@/types/api";
+import { api, request } from "@/lib/api";
+import type { LiveCall, LiveCallOptions, MeetingChoices } from "@/types/api";
 import { isPreset, type PeriodParams } from "./period";
 
 /** How many calls "Recent calls" lists. */
@@ -160,3 +160,42 @@ export const liveCallOptionsQuery = (tenantId: number) =>
     queryFn: ({ signal }) => api.get<LiveCallOptions>("/api/live-calls/options", { tenant_id: tenantId }, signal),
     staleTime: 60_000,
   });
+
+// ---------------------------------------------------------------- meetings: bringing people into a call (#57)
+
+/** Who can be added to a meeting in this organisation. */
+export const meetingChoicesQuery = (tenantId: number) =>
+  queryOptions({
+    queryKey: ["meeting-choices", tenantId] as const,
+    queryFn: ({ signal }) => api.get<MeetingChoices>("/api/live-calls/meeting-choices", { tenant_id: tenantId }, signal),
+    staleTime: 30_000,
+  });
+
+/** The backend may wait up to twice the ring time plus a couple of minutes for a person to answer. */
+const ADD_TIMEOUT_MS = 400_000;
+const ACT_TIMEOUT_MS = 30_000;
+
+export type MeetingWho = { kind: "staff"; name: string } | { kind: "department"; department: string } | { kind: "outside"; number: string };
+
+export interface AddResult {
+  result: "added" | "no_answer" | "declined" | "host_no_answer";
+  label: string;
+}
+
+const meetingPath = (call: Pick<LiveCall, "call_uuid">, rest: string) => `/api/live-calls/${encodeURIComponent(call.call_uuid)}/meeting/${rest}`;
+
+export const addToMeeting = (call: Pick<LiveCall, "call_uuid" | "tenant_id">, who: MeetingWho) =>
+  request<AddResult>(meetingPath(call, "people"), { method: "POST", body: who, query: { tenant_id: call.tenant_id }, timeoutMs: ADD_TIMEOUT_MS });
+
+export const dropFromMeeting = (call: Pick<LiveCall, "call_uuid" | "tenant_id">, personId: string) =>
+  request<{ result: string }>(meetingPath(call, `people/${encodeURIComponent(personId)}`), {
+    method: "DELETE",
+    query: { tenant_id: call.tenant_id },
+    timeoutMs: ACT_TIMEOUT_MS,
+  });
+
+export const leaveMeeting = (call: Pick<LiveCall, "call_uuid" | "tenant_id">) =>
+  request<{ result: string }>(meetingPath(call, "leave"), { method: "POST", query: { tenant_id: call.tenant_id }, timeoutMs: ACT_TIMEOUT_MS });
+
+export const endMeeting = (call: Pick<LiveCall, "call_uuid" | "tenant_id">) =>
+  request<{ result: string }>(meetingPath(call, "end"), { method: "POST", query: { tenant_id: call.tenant_id }, timeoutMs: ACT_TIMEOUT_MS });
