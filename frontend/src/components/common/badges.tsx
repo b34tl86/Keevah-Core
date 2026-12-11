@@ -50,6 +50,11 @@ export function SpamBadge() {
   return <ToneBadge tone="warning">Likely spam</ToneBadge>;
 }
 
+/** The call became a meeting (#57): a plain word in a neutral pill, since it is neither good nor bad. */
+export function MeetingBadge() {
+  return <ToneBadge tone="neutral">Meeting</ToneBadge>;
+}
+
 /** The call was not in English only (#54): "Spoken in Arabic". */
 export function SpokenBadge({ text }: { text: string }) {
   return <ToneBadge tone="neutral">{text}</ToneBadge>;

@@ -1,6 +1,6 @@
 // Words the call pages share.
-import { humanize } from "@/lib/format";
-import type { ReturnCall } from "@/types/api";
+import { formatTime, humanize, parseUtc } from "@/lib/format";
+import type { MeetingPerson, MeetingRecord, ReturnCall } from "@/types/api";
 
 const RETURN_OUTCOMES = { put_through: "put through", message: "message taken", declined: "caller said no" } as const;
 
@@ -22,4 +22,43 @@ function listOf(names: string[]): string {
 /** What a department-limited person sees, said once on the call logs page. */
 export function departmentsLine(departments: string[]): string {
   return `You see calls for ${listOf(departments)} only. Calls with no department aren't shown.`;
+}
+
+const PERSON_KINDS: Record<MeetingPerson["kind"], string> = {
+  caller: "Caller",
+  staff: "Colleague",
+  department: "Department",
+  outside: "Outside number",
+};
+export const meetingPersonKind = (person: MeetingPerson) => PERSON_KINDS[person.kind] ?? humanize(person.kind);
+
+/** "16 min", or "under a minute", from two moments; whole minutes. */
+function stayed(from: string, to: string): string | null {
+  const start = parseUtc(from);
+  const end = parseUtc(to);
+  if (!start || !end) return null;
+  const seconds = Math.max(0, (end.getTime() - start.getTime()) / 1000);
+  return seconds < 60 ? "under a minute" : `${Math.round(seconds / 60)} min`;
+}
+
+/** What happened to one person in a meeting: "Joined 10:42 · Left 10:58 · 16 min", "Didn't answer", and so on. */
+export function meetingPersonLine(person: MeetingPerson, meeting: MeetingRecord, zone?: string): string {
+  let line: string;
+  if (person.outcome === "joined") {
+    const left = person.left_at ?? meeting.ended_at;
+    const parts = [`Joined ${formatTime(person.joined_at, zone)}`, `Left ${formatTime(left, zone)}`];
+    const minutes = person.joined_at ? stayed(person.joined_at, left) : null;
+    if (minutes) parts.push(minutes);
+    line = parts.join(" · ");
+  } else {
+    line = { no_answer: "Didn't answer", declined: "Said no", failed: "Couldn't join" }[person.outcome] ?? humanize(person.outcome);
+  }
+  return person.dropped_by ? `${line} · Dropped by ${person.dropped_by}` : line;
+}
+
+/** How a meeting ended. */
+export function meetingEndLine(meeting: MeetingRecord): string {
+  if (meeting.end_reason === "last_left") return "Everyone left";
+  if (meeting.end_reason === "lost") return "Keevah lost track of this meeting";
+  return meeting.ended_by ? `Ended by ${meeting.ended_by}` : "Ended from the dashboard";
 }

@@ -1192,3 +1192,73 @@ describe("CallDetailRoute on phones", () => {
     expect(dialog.className).toContain("[&>button]:size-11");
   });
 });
+
+describe("the Meeting section", () => {
+  const meeting = (overrides = {}) =>
+    makeCallLogDetail({
+      kind: "meeting",
+      meeting: {
+        asked_by: "Sam Lee",
+        asked_by_user_id: 4,
+        via: "dashboard",
+        started_at: "2026-10-23T10:40:00",
+        ended_at: "2026-10-23T10:58:00",
+        end_reason: "ended",
+        ended_by: "Sam Lee",
+        people: [
+          { label: "Sam Lee", kind: "staff", number: null, added_by: null, outcome: "joined", joined_at: "2026-10-23T10:42:00", left_at: "2026-10-23T10:58:00", dropped_by: null },
+          { label: "Bea Cruz", kind: "staff", number: "201", added_by: "Sam Lee", outcome: "joined", joined_at: "2026-10-23T10:43:00", left_at: "2026-10-23T10:43:20", dropped_by: "Sam Lee" },
+          { label: "Sales", kind: "department", number: null, added_by: "Sam Lee", outcome: "no_answer", joined_at: null, left_at: null, dropped_by: null },
+          { label: "050 123 4567", kind: "outside", number: "+971501234567", added_by: "Sam Lee", outcome: "declined", joined_at: null, left_at: null, dropped_by: null },
+          { label: "Dan Ode", kind: "staff", number: null, added_by: "Sam Lee", outcome: "failed", joined_at: null, left_at: null, dropped_by: null },
+          { label: "Alice Wong", kind: "caller", number: null, added_by: null, outcome: "joined", joined_at: "2026-10-23T10:40:00", left_at: null, dropped_by: null },
+        ],
+        ...overrides,
+      },
+    });
+
+  it("says who asked and when, each person's times and outcome, and how it ended", async () => {
+    mockCallLogList();
+    mockCallLogDetail(meeting());
+    renderCallLogs("/call-logs/101");
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    const part = section(dialog, "Meeting");
+    expect(part).toHaveTextContent("Asked for by Sam Lee at 10:40");
+    const items = within(part).getAllByRole("listitem").map((li) => li.textContent);
+    expect(items[0]).toBe("Sam Lee · ColleagueJoined 10:42 · Left 10:58 · 16 min");
+    expect(items[1]).toBe("Bea Cruz · ColleagueJoined 10:43 · Left 10:43 · under a minute · Dropped by Sam Lee");
+    expect(items[2]).toBe("Sales · DepartmentDidn't answer");
+    expect(items[3]).toBe("050 123 4567 · Outside numberSaid no");
+    expect(items[4]).toBe("Dan Ode · ColleagueCouldn't join");
+    // Still there when it ended: counted to the meeting's end.
+    expect(items[5]).toBe("Alice Wong · CallerJoined 10:40 · Left 10:58 · 18 min");
+    expect(part).toHaveTextContent("Ended by Sam Lee");
+    expect(part).not.toHaveTextContent("+971");
+    expect(part).not.toHaveTextContent("201");
+  });
+
+  it("words the other ways a meeting ends", async () => {
+    mockCallLogList();
+    mockCallLogDetail(meeting({ end_reason: "last_left", ended_by: null }));
+    const first = renderCallLogs("/call-logs/101");
+    expect(await within(await screen.findByRole("dialog")).findByText("Everyone left")).toBeInTheDocument();
+    first.unmount();
+
+    mockCallLogDetail(meeting({ end_reason: "lost", ended_by: null }));
+    const second = renderCallLogs("/call-logs/101");
+    expect(await within(await screen.findByRole("dialog")).findByText("Keevah lost track of this meeting")).toBeInTheDocument();
+    second.unmount();
+
+    mockCallLogDetail(meeting({ end_reason: "ended", ended_by: null }));
+    renderCallLogs("/call-logs/101");
+    expect(await within(await screen.findByRole("dialog")).findByText("Ended from the dashboard")).toBeInTheDocument();
+  });
+
+  it("is not there for an ordinary call", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    renderCallLogs("/call-logs/101");
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(within(dialog).queryByRole("heading", { name: "Meeting" })).not.toBeInTheDocument();
+  });
+});

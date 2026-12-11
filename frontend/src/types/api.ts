@@ -278,7 +278,33 @@ export interface CallLog {
   needs_attention?: boolean;
   /** The caller was returning a colleague's missed call (#58); null or absent otherwise. */
   return_call?: ReturnCall | null;
+  /** "meeting" when the call became a meeting (#57); its record is in `meeting`. */
+  kind: "call" | "meeting";
+  meeting: MeetingRecord | null;
   created_at: string;
+}
+
+/** How a meeting went (#57): who asked, who came and how it ended. */
+export interface MeetingRecord {
+  asked_by: string;
+  asked_by_user_id: number | null;
+  via: "dashboard";
+  started_at: string;
+  ended_at: string;
+  end_reason: "last_left" | "ended" | "lost";
+  ended_by: string | null;
+  people: MeetingPerson[];
+}
+
+export interface MeetingPerson {
+  label: string;
+  kind: "caller" | "staff" | "department" | "outside";
+  number: string | null;
+  added_by: string | null;
+  outcome: "joined" | "no_answer" | "declined" | "failed";
+  joined_at: string | null;
+  left_at: string | null;
+  dropped_by: string | null;
 }
 
 /** What a return call was: the colleague's extension, whether the caller confirmed it, and how it ended. */
@@ -393,6 +419,8 @@ export interface CallLogFilters {
   needs_attention?: boolean;
   /** Only calls where the caller was returning a colleague's missed call. */
   return_calls?: boolean;
+  /** Only calls that became a meeting (#57). */
+  meetings?: boolean;
   date_from?: string;
   date_to?: string;
   caller_id?: string;

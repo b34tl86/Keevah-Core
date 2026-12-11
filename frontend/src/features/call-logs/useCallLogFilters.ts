@@ -14,6 +14,7 @@ export const FILTER_KEYS = [
   "spam",
   "needs_attention",
   "return_calls",
+  "meetings",
   "date_from",
   "date_to",
   "caller_id",
@@ -35,6 +36,7 @@ export const FILTER_LABELS: Record<FilterKey, string> = {
   spam: "Likely spam",
   needs_attention: "Needs attention",
   return_calls: "Return calls",
+  meetings: "Meetings",
   date_from: "From",
   date_to: "To",
   caller_id: "Caller number",
@@ -86,6 +88,7 @@ export function parseCallLogFilters(params: URLSearchParams, canFilterTenant: bo
   if (params.get("spam")?.trim() === "true") filters.spam = true;
   if (params.get("needs_attention")?.trim() === "true") filters.needs_attention = true;
   if (params.get("return_calls")?.trim() === "true") filters.return_calls = true;
+  if (params.get("meetings")?.trim() === "true") filters.meetings = true;
 
   const from = params.get("date_from")?.trim();
   const to = params.get("date_to")?.trim();

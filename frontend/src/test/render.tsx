@@ -103,6 +103,8 @@ export function makeCallLog(overrides: Partial<CallLog> = {}): CallLog {
     is_test: false,
     languages: null,
     callback_number: null,
+    kind: "call",
+    meeting: null,
     created_at: "2026-10-23T10:05:20",
     ...overrides,
   };
