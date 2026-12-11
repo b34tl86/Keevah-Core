@@ -3,6 +3,7 @@ import { http, HttpResponse } from "msw";
 import { fieldError, server } from "@/test/msw";
 import { renderRoutes } from "@/test/render";
 import { ForgotPasswordPage } from "./ForgotPasswordPage";
+import { SigninContext } from "./signin-look";
 
 const routes = [
   { path: "/forgot-password", element: <ForgotPasswordPage /> },
@@ -177,5 +178,31 @@ describe("ForgotPasswordPage", () => {
     await user.click(screen.getByRole("button", { name: "Use a different email" }));
     expect(screen.getByLabelText("Work email")).toHaveValue(EMAIL);
     expect(screen.getByRole("button", { name: "Send code" })).toBeInTheDocument();
+  });
+});
+
+describe("ForgotPasswordPage: from an organisation's sign-in page", () => {
+  const ACME = { short: "acme", look: null, paths: { signIn: "/o/acme", forgot: "/o/acme/forgot-password" } };
+  const branded = [
+    {
+      path: "/o/acme/forgot-password",
+      element: (
+        <SigninContext value={ACME}>
+          <ForgotPasswordPage />
+        </SigninContext>
+      ),
+    },
+    { path: "/o/acme", element: <p>Acme sign-in page</p> },
+  ];
+
+  it("goes back to that page, after the change too", async () => {
+    mockRequest();
+    server.use(http.post("/auth/password-reset/confirm", () => HttpResponse.json({ message: "ok" })));
+    const { user, router } = renderRoutes(branded, { path: "/o/acme/forgot-password", me: null });
+    expect(screen.getByRole("link", { name: "Back to sign in" })).toHaveAttribute("href", "/o/acme");
+    await requestCode(user);
+    await fillReset(user, "123456");
+    expect(await screen.findByText("Acme sign-in page")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/o/acme");
   });
 });

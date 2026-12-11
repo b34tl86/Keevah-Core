@@ -32,6 +32,27 @@ export const routes: RouteObject[] = [
     path: "/forgot-password",
     lazy: async () => ({ Component: (await import("@/features/login/ForgotPasswordPage")).ForgotPasswordPage }),
   },
+  // An organisation's own sign-in page (#22): its look, then the same pages as above and /set-password below.
+  // OrgSignin comes in the sign-in page's chunk (see OrgSignin.tsx); the sign-in page sits in a pathless PublicOnly
+  // route, as an index route can't have children.
+  {
+    path: "/o/:short",
+    lazy: async () => ({ Component: (await import("@/features/login/LoginPage")).OrgSignin }),
+    children: [
+      {
+        element: <PublicOnly />,
+        children: [{ index: true, lazy: async () => ({ Component: (await import("@/features/login/LoginPage")).LoginPage }) }],
+      },
+      {
+        path: "forgot-password",
+        lazy: async () => ({ Component: (await import("@/features/login/ForgotPasswordPage")).ForgotPasswordPage }),
+      },
+      {
+        path: "set-password",
+        lazy: async () => ({ Component: (await import("@/features/login/AcceptInvitePage")).AcceptInvitePage }),
+      },
+    ],
+  },
   // Public: the first visit (creates the first super admin), then the Gemini key and the first organisation.
   {
     path: "/welcome",

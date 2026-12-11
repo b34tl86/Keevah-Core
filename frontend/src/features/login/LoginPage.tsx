@@ -19,6 +19,7 @@ import { ApiError, errorMessage } from "@/lib/errors";
 import { safeNext } from "@/lib/safe-next";
 import { signInApi, signInOptionsQuery } from "./api";
 import { AuthHeading, AuthLayout } from "./AuthLayout";
+import { rememberSignin, useSignin } from "./signin-look";
 import { TwoStepForm } from "./TwoStepForm";
 
 // Only the few people made to set up two-step sign-in need this (and its QR library).
@@ -50,6 +51,7 @@ function loginErrorMessage(error: unknown): string {
 export function LoginPage() {
   useDocumentTitle("Sign in");
   const { status, signedIn } = useAuth();
+  const { short, paths } = useSignin();
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const next = safeNext(params.get("next"));
@@ -80,6 +82,8 @@ export function LoginPage() {
   const finish = async () => {
     const me = await fetchMe();
     if (!me) throw new Error("Signed in, but the session couldn't be loaded. Try again.");
+    // Before signedIn(): applying the organisation's look keeps what this says (a sign-in at /login forgets it).
+    rememberSignin(short);
     signedIn(me);
     navigate(next, { replace: true });
   };
@@ -191,7 +195,7 @@ export function LoginPage() {
                 <FieldError id="password-error">{errors.password?.message}</FieldError>
                 {options.data?.password_reset && (
                   <Link
-                    to="/forgot-password"
+                    to={paths.forgot}
                     className="w-fit text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
                   >
                     Forgot password?
@@ -209,3 +213,6 @@ export function LoginPage() {
     </AuthLayout>
   );
 }
+
+// The branded sign-in page's route element comes in this chunk (router.tsx, OrgSignin.tsx).
+export { OrgSignin } from "./OrgSignin";
