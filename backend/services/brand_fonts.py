@@ -16,6 +16,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from contextlib import suppress
 from hashlib import sha256
 
@@ -233,19 +234,20 @@ def _weight(slot: str, low: int, high: int) -> str:
     return f"{low} {high}" if slot == "variable" else slot
 
 
-def files(db: Session, tenant_id: int) -> list[FontFileOut]:
-    """The organisation's files in slot order. Reads their sizes, never their bytes."""
+def files(db: Session, tenant_id: int, url: Callable[[int, str, str], str] = face_url) -> list[FontFileOut]:
+    """The organisation's files in slot order. Reads their sizes, never their bytes. `url(tenant_id, slot, sha256)`
+    names each file: the dashboard's route by default, or the public sign-in page's (services/signin_page.py)."""
     found = db.execute(select(BrandFont.slot, BrandFont.sha256, BrandFont.weight_min, BrandFont.weight_max,
                               func.length(BrandFont.data)).where(BrandFont.tenant_id == tenant_id)).all()
     found = sorted((row for row in found if row[0] in SLOTS), key=lambda row: SLOTS.index(row[0]))
-    return [FontFileOut(slot=slot, bytes=size, weight=_weight(slot, low, high), url=face_url(tenant_id, slot, digest))
+    return [FontFileOut(slot=slot, bytes=size, weight=_weight(slot, low, high), url=url(tenant_id, slot, digest))
             for slot, digest, low, high, size in found]
 
 
-def faces(db: Session, tenant: Tenant) -> list[FontFaceOut]:
+def faces(db: Session, tenant: Tenant, url: Callable[[int, str, str], str] = face_url) -> list[FontFaceOut]:
     """The @font-face list for the organisation's files: one face with its weight range for a variable font, else
-    one per weight from 400 to 700, each the nearest file there is. Empty without files."""
-    found = {f.slot: f for f in files(db, tenant.id)}
+    one per weight from 400 to 700, each the nearest file there is. Empty without files. `url` as for files()."""
+    found = {f.slot: f for f in files(db, tenant.id, url)}
     if "variable" in found:
         return [FontFaceOut(url=found["variable"].url, weight=found["variable"].weight)]
     if not found:

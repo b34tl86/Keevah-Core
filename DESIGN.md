@@ -237,6 +237,8 @@ The sidebar and the email header band are dark surfaces in both modes and on eve
 
 **The Branding page.** Themes are radio swatches, each a small light and dark screen in the theme's own colours (sidebar, two lines of text, a button), with a tick and a 1px primary ring on the chosen one and "In use" on the saved one, so the choice never rests on colour alone. Typefaces are radio cards with each name set in its own face. The preview carries every variable of the mode it shows on its own panel, so it shows that mode whatever the viewer's, and switches Light/Dark and Desktop/Phone with segmented choices (44px targets on phones). From a 52rem column the preview sits beside the settings and sticks under the top bar.
 
+**Sign-in page.** `/o/<short name>` is the same sign-in page wearing the same checked look, rendered by the server as a stylesheet so it paints at once. On the dark panel the organisation's dark-background logo (else its main logo on a white plate, else the Keevah mark) stands in the mark's place, and the welcome line takes the tagline's place, as plain text that sets its own direction; with no welcome line there is no tagline. On a phone the logo replaces the icon. The form and its words stay Keevah's, and the page never names the organisation. Contrast holds because the page uses the same adjusted tokens the dashboard does, checked by the same tests, and a name with no look gets Keevah's own page.
+
 ### Named Rules
 **The Wayfinding Rule.** Signage yellow says "you are here" or "now" and nothing else: the active-location bar, the day strip's now-marker, selection, the dark focus ring. It never fills a button, a heading or a status.
 

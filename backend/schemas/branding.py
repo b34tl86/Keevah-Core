@@ -9,6 +9,8 @@ BAD_COLOUR = "Use a colour like #1a73e8."
 BAD_THEME = "Choose one of the listed themes."
 BAD_FONT = "Choose one of the listed typefaces."
 BAD_FOOTER = f"The footer is one line of plain text, up to {FOOTER_MAX} characters."
+WELCOME_MAX = 120
+BAD_WELCOME = f"The welcome line is one line of plain text, up to {WELCOME_MAX} characters."
 # Bidirectional embeddings, overrides and isolates: they can reorder how the line reads in an email.
 BIDI_CONTROLS = frozenset("‪‫‬‭‮⁦⁧⁨⁩")
 
@@ -25,6 +27,7 @@ class BrandingIn(BaseModel):
     accent_color: str | None = None  # blank clears
     sidebar_color: str | None = None  # blank clears
     font: str | None = None  # a key of FONT_KEYS; null is refused
+    signin_welcome: str | None = None  # blank clears; changed only when sent
 
     @field_validator("brand_color", "accent_color", "sidebar_color")
     @classmethod
@@ -53,14 +56,24 @@ class BrandingIn(BaseModel):
     @field_validator("email_footer")
     @classmethod
     def _footer(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        if any(ord(c) < 32 or 127 <= ord(c) < 160 or c in "  " or c in BIDI_CONTROLS for c in value):
-            raise ValueError(BAD_FOOTER)  # control characters, newlines included
-        value = value.strip()
-        if len(value) > FOOTER_MAX:
-            raise ValueError(BAD_FOOTER)
-        return value or None
+        return _one_line(value, FOOTER_MAX, BAD_FOOTER)
+
+    @field_validator("signin_welcome")
+    @classmethod
+    def _welcome(cls, value: str | None) -> str | None:
+        return _one_line(value, WELCOME_MAX, BAD_WELCOME)
+
+
+def _one_line(value: str | None, limit: int, message: str) -> str | None:
+    """Plain text on one line: no control, line-separator or bidi characters, at most `limit` once trimmed; blank is None."""
+    if value is None:
+        return None
+    if any(ord(c) < 32 or 127 <= ord(c) < 160 or c in "\u2028\u2029" or c in BIDI_CONTROLS for c in value):
+        raise ValueError(message)  # control characters, newlines included
+    value = value.strip()
+    if len(value) > limit:
+        raise ValueError(message)
+    return value or None
 
 
 class FontFileOut(BaseModel):
@@ -94,6 +107,9 @@ class BrandingSettingsOut(BaseModel):
     font: str
     fonts: list[FontFileOut]
     fonts_total_bytes: int
+    signin_welcome: str | None
+    signin_path: str | None  # /o/<short name>, None when the subdomain can't be one
+    signin_url: str | None  # that on PUBLIC_BASE_URL, None when it isn't set
 
 
 class BrandingOut(BaseModel):

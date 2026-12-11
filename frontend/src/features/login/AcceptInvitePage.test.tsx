@@ -4,6 +4,7 @@ import { fieldError, server } from "@/test/msw";
 import { makeMe, renderRoutes } from "@/test/render";
 import type { Me } from "@/types/api";
 import { AcceptInvitePage } from "./AcceptInvitePage";
+import { SigninContext } from "./signin-look";
 
 const routes = [
   { path: "/set-password", element: <AcceptInvitePage /> },
@@ -147,5 +148,37 @@ describe("AcceptInvitePage", () => {
     await user.click(await screen.findByRole("button", { name: "Join Harbourline Logistics" }));
     expect(await screen.findByText(/This invite is for ana@harbourline.test\./)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Switch to/ })).toBeNull();
+  });
+});
+
+describe("AcceptInvitePage: from an organisation's sign-in page", () => {
+  const ACME = { short: "acme", look: null, paths: { signIn: "/o/acme", forgot: "/o/acme/forgot-password" } };
+  const branded = [
+    {
+      path: "/o/acme/set-password",
+      element: (
+        <SigninContext value={ACME}>
+          <AcceptInvitePage />
+        </SigninContext>
+      ),
+    },
+    { path: "/o/acme", element: <p>Acme sign-in page</p> },
+  ];
+
+  it("sends a new person to that page to sign in", async () => {
+    mockInvite();
+    const { user, router } = renderRoutes(branded, { path: `/o/acme/set-password#token=${TOKEN}`, me: null });
+    await screen.findByLabelText("New password");
+    expect(screen.getByRole("link", { name: "Back to sign in" })).toHaveAttribute("href", "/o/acme");
+    await choose(user);
+    expect(await screen.findByText("Acme sign-in page")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/o/acme");
+  });
+
+  it("points a dead link at that page", async () => {
+    mockInvite({ preview: () => HttpResponse.json({ detail: LINK_DEAD }, { status: 400 }) });
+    renderRoutes(branded, { path: `/o/acme/set-password#token=${TOKEN}`, me: null });
+    expect(await screen.findByText(LINK_DEAD)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Go to sign in" })).toHaveAttribute("href", "/o/acme");
   });
 });

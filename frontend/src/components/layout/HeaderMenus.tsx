@@ -16,6 +16,7 @@ import { useAuth, useUser } from "@/auth/auth";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useNow } from "@/hooks/use-now";
 import { clockIn, dayLineIn } from "@/lib/format";
+import { signinPath } from "@/theme/branding";
 import { useTheme, type ThemeChoice } from "@/theme/theme";
 
 export function ThemeMenu() {
@@ -73,7 +74,7 @@ export function UserMenu() {
 
   const onSignOut = async () => {
     await signOut();
-    navigate("/login", { replace: true });
+    navigate(signinPath(), { replace: true });
   };
 
   return (
