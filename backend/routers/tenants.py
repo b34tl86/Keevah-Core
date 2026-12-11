@@ -50,6 +50,7 @@ from backend.services import (
     org_erasure,
     platform_defaults,
     return_call_listener,
+    signin_page,
     setup_checklist,
     staff_pins,
     transfer_audio,
@@ -463,6 +464,7 @@ def update_tenant(
         db.rollback()  # e.g. two organisations given the same trunk at the same moment
         raise HTTPException(status.HTTP_409_CONFLICT,
                             _wiring_clash(db, tenant.id, changes) or "Subdomain already in use") from None
+    signin_page.forget()  # after the commit: a renamed, switched-off or unallowed organisation's page changes at once
     db.refresh(tenant)
     if side_effects:
         _record_notice(db, tenant, background)
@@ -612,6 +614,7 @@ def deactivate_tenant(
         tenant.is_active = False
         _audit(db, "tenant.deactivated", user, tenant, request)
     db.commit()
+    signin_page.forget()
     asterisk_config.sync(db)  # a switched-off organisation's trunk and route come out
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -649,6 +652,7 @@ def remove_tenant(
     _confirmed(body, tenant)
     try:
         org_erasure.remove(db, tenant, user, request=request)
+        signin_page.forget()
     except org_erasure.StillActive:  # switched back on since it was read
         raise HTTPException(status.HTTP_409_CONFLICT, STILL_ON) from None
     return Response(status_code=status.HTTP_204_NO_CONTENT)
