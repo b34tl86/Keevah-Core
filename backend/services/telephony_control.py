@@ -18,7 +18,7 @@ EXTRA_SECONDS = 30
 
 MEETING_WAIT_SECONDS = 20
 # Adding someone rings their phone for ring_seconds, and may first have to ring the host's own phone as well.
-MEETING_ADD_EXTRA_SECONDS = 90
+MEETING_ADD_EXTRA_SECONDS = 120
 
 
 async def send(command: dict, *, wait_seconds: float) -> str:

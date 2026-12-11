@@ -139,4 +139,4 @@ async def test_the_waits(monkeypatch):
     await telephony_control.meeting_add(CALL, by="a", user_id=1, host_extension=None, target=TARGET, ring_seconds=25)
     await telephony_control.meeting_drop(CALL, "0a1b2c3d", by="a", user_id=1)
     await telephony_control.meeting_end(CALL, by="a")
-    assert waits == [140, 20, 20]
+    assert waits == [170, 20, 20]

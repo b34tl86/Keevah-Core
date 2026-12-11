@@ -202,6 +202,8 @@ def live_call_update(body: LiveCallUpdate, request: Request, db: Session = Depen
     fields = body.model_dump(exclude={"call_uuid", "tenant_id"})
     if body.started_at is not None:
         fields["started_at"] = body.started_at.isoformat()
+    if body.meeting is not None:
+        fields["meeting"] = body.meeting.model_dump(mode="json")
     registry.upsert(body.call_uuid, body.tenant_id, **fields)
     if starting:
         _call_started(db, body)
