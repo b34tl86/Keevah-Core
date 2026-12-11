@@ -29,10 +29,16 @@ def _look(db: Session, raw: str) -> signin_page.SigninLook:
     return signin_page.PLAIN if short is None else signin_page.look_for(db, short)
 
 
+def _matches(if_none_match: str | None, etag: str) -> bool:
+    """If-None-Match as a list of tags, compared weakly: a proxy that compresses the answer (nginx's gzip) makes our
+    tag weak, so the browser sends it back as W/"…"."""
+    return any(tag.strip().removeprefix("W/") == etag for tag in (if_none_match or "").split(","))
+
+
 def _revalidated(request: Request, body: bytes, media_type: str) -> Response:
     etag = f'"{sha256(body).hexdigest()[:16]}"'
     headers = {**LOOK_HEADERS, "ETag": etag}
-    if request.headers.get("if-none-match") == etag:
+    if _matches(request.headers.get("if-none-match"), etag):
         return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
     return Response(content=body, media_type=media_type, headers=headers)
 

@@ -74,7 +74,8 @@ const schema = z.object({
   welcome: z
     .string()
     .trim()
-    .max(WELCOME_MAX, WELCOME_ERROR)
+    // Characters (code points), as the server and the sign-in page (cleanLook) count them, not UTF-16 units.
+    .refine((v) => [...v].length <= WELCOME_MAX, WELCOME_ERROR)
     // Control characters, line and paragraph separators, and bidi controls: as the server refuses them.
     // eslint-disable-next-line no-control-regex
     .refine((v) => !/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(v), WELCOME_ERROR),

@@ -470,6 +470,20 @@ describe("the sign-in page section", () => {
     expect(seen.puts[0]?.signin_welcome).toBe("a".repeat(120));
   });
 
+  it("counts characters as the server does, so 120 emoji fit and 121 don't", async () => {
+    const emoji = "\u{1F600}"; // two UTF-16 units, one character
+    const seen = mockBranding();
+    const { user } = render();
+    fireEvent.change(await welcomeField(), { target: { value: emoji.repeat(121) } });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("The welcome line is one line of plain text, up to 120 characters.")).toBeInTheDocument();
+    expect(seen.puts).toEqual([]);
+    fireEvent.change(screen.getByRole("textbox", { name: "Welcome line" }), { target: { value: emoji.repeat(120) } });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Branding saved");
+    expect(seen.puts[0]?.signin_welcome).toBe(emoji.repeat(120));
+  });
+
   it("doesn't send the welcome line with Use the theme's colours", async () => {
     const seen = mockBranding(settings({ brand_color: "#ffd200", signin_welcome: "Hi" }));
     const { user } = render();
@@ -482,8 +496,7 @@ describe("the sign-in page section", () => {
     mockBranding(settings({ logo_light_url: "/l.png", logo_dark_url: "/d.png" }));
     const { user } = render();
     await user.type(await welcomeField(), "Hello there");
-    const scroll = vi.fn();
-    Element.prototype.scrollIntoView = scroll;
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {}); // restored after the test (restoreMocks)
     expect(screen.getByRole("radio", { name: "Dashboard" })).toBeChecked();
     await user.click(screen.getByRole("button", { name: "Preview sign-in page" }));
     expect(screen.getByRole("radio", { name: "Sign-in page" })).toBeChecked();

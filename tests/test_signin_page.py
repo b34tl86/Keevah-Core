@@ -289,6 +289,22 @@ def test_if_none_match_gives_304(warm, acme, db):
                     headers={"If-None-Match": plain.headers["etag"]}).status_code == 304
 
 
+def test_if_none_match_takes_weak_tags_and_lists(warm, acme, db):
+    """A proxy that compresses the answer (nginx's gzip) makes the tag weak, so the browser sends back W/"…"; and
+    the header may list several tags."""
+    acme.theme, acme.signin_welcome = "emerald", "Hi"
+    db.commit()
+    other = '"0000000000000000"'
+    for path in ("theme.css", "look.json"):
+        tag = warm.get(f"/o/acme/{path}").headers["etag"]
+        for header in (f"W/{tag}", f"{other}, {tag}", f"W/{other},W/{tag}", f"{tag} ,{other}"):
+            again = warm.get(f"/o/acme/{path}", headers={"If-None-Match": header})
+            assert again.status_code == 304, header
+            assert again.content == b"" and again.headers["etag"] == tag
+        for header in (f'{other}, W/"1111111111111111"', tag.strip('"'), f"{tag}x", f"w/{tag}", ""):
+            assert warm.get(f"/o/acme/{path}", headers={"If-None-Match": header}).status_code == 200, header
+
+
 def test_logo_and_font_serving(warm, acme, db):
     _logo(db, acme)
     _logo(db, acme, "dark", DARK_PNG)
@@ -407,6 +423,20 @@ def test_rate_limited_per_address(warm, acme):
     assert warm.get("/o/acme/look.json").status_code == 200  # each route counts on its own
 
 
+@pytest.mark.parametrize(("route", "other"), [("logo/light.0000000000000000.png", "font/400.0000000000000000.woff2"),
+                                              ("font/400.0000000000000000.woff2", "logo/light.0000000000000000.png")])
+def test_file_routes_are_rate_limited_per_address(warm, acme, route, other):
+    """The logo and the font route: 120 a minute per address, shared across every name, whatever the answer."""
+    for i in range(120):
+        resp = warm.get(f"/o/{'acme' if i % 2 else f'name-{i}'}/{route}")
+        assert resp.status_code == 404, i
+    for name in ("acme", "someone-else", "bad_name!"):
+        resp = warm.get(f"/o/{name}/{route}")
+        assert resp.status_code == 429, name
+        assert int(resp.headers["retry-after"]) > 0
+    assert warm.get(f"/o/acme/{other}").status_code == 404  # each route counts on its own
+
+
 def test_injection_attempts_stay_inert(warm, acme, db):
     acme.brand_color = "#fff;}</style><script>"
     acme.theme = "x</style>"
@@ -433,6 +463,26 @@ def test_cached_then_forgotten(warm, acme, db):
     second = warm.get("/o/acme/look.json")
     assert second.json()["welcome"] == "New line"
     assert second.headers["etag"] != first.headers["etag"]
+
+
+def test_a_lookup_overtaken_by_a_save_is_not_cached(acme, db, monkeypatch):
+    """A save that lands (and calls forget()) while a lookup is reading: that lookup's answer may be the old row, so
+    it is given to its own request but never kept."""
+    acme.signin_welcome = "Old line"
+    db.commit()
+    real = signin_page._lookup
+
+    def overtaken(session, short):
+        look = real(session, short)
+        signin_page.forget()  # the save committed while this lookup was reading
+        return look
+
+    monkeypatch.setattr(signin_page, "_lookup", overtaken)
+    assert signin_page.look_for(db, "acme").welcome == "Old line"
+    assert "acme" not in signin_page._cache
+    monkeypatch.setattr(signin_page, "_lookup", real)
+    signin_page.look_for(db, "acme")
+    assert "acme" in signin_page._cache  # an undisturbed lookup is kept
 
 
 def test_cache_expires_and_never_grows_past_its_limit(acme, db, monkeypatch):

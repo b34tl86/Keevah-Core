@@ -13,8 +13,8 @@ from backend.dependencies import get_current_user, get_db, org_scope
 from backend.middleware.rate_limit import limiter
 from backend.models import Tenant, User
 from backend.permissions import Cap
-from backend.schemas.common import Blankable
 from backend.schemas.branding import BIDI_CONTROLS, BrandingIn, BrandingSettingsOut
+from backend.schemas.common import Blankable
 from backend.services import audit_service, brand_fonts, brand_logos, branding, signin_page
 from backend.services.public_links import public_url
 from backend.services.scope import OrgScope, me_scope, resolve_scope

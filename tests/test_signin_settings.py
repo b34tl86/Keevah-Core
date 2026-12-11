@@ -1,17 +1,20 @@
 """The sign-in page's settings (#22 part 2, task 3): the welcome line, the link, the audit, a save showing on the public
 page at once, and invites that link to the organisation's own set-password page."""
+from hashlib import sha256
+
 import pytest
 from sqlalchemy import select
 
 from backend.config import settings
 from backend.models import AuditEvent
-from backend.schemas.branding import BAD_WELCOME
-from backend.services import security_mail, signin_page, verification_codes
 from backend.routers import invites
+from backend.schemas.branding import BAD_WELCOME
+from backend.services import brand_fonts, security_mail, signin_page, verification_codes
 from backend.services.verification_codes import INVITE, INVITE_TTL
 
 H = {"X-CSRF-Token": "test-csrf-token"}
 BASE = "https://k.example"
+PLAIN = {"branded": False, "welcome": None, "logo_light_url": None, "logo_dark_url": None, "font": None}
 
 
 @pytest.fixture(autouse=True)
@@ -115,8 +118,39 @@ def test_a_super_admin_turning_branding_off_shows_at_once(owner_client, super_ad
     assert client.get("/o/acme/look.json").json()["welcome"] == "Hi"
     r = super_admin_client.put(f"/api/tenants/{acme.id}", headers=H, json={"branding_allowed": False})
     assert r.status_code == 200, r.text
-    assert client.get("/o/acme/look.json").json() == {"branded": False, "welcome": None, "logo_light_url": None,
-                                                      "logo_dark_url": None, "font": None}
+    assert client.get("/o/acme/look.json").json() == PLAIN
+
+
+def test_a_super_admin_switching_the_organisation_off_shows_at_once(owner_client, super_admin_client, client, acme):
+    put(owner_client, acme, theme="sand", signin_welcome="Hi")
+    assert client.get("/o/acme/look.json").json()["welcome"] == "Hi"
+    assert client.get("/o/acme/theme.css").content != b""
+    assert super_admin_client.delete(f"/api/tenants/{acme.id}", headers=H).status_code == 204
+    assert client.get("/o/acme/look.json").json() == PLAIN
+    assert client.get("/o/acme/theme.css").content == b""
+
+
+def test_a_font_upload_and_removal_show_at_once(owner_client, client, acme, monkeypatch):
+    """A new file in the typeface's slot is a new address on the page at once; removing the last one drops it."""
+    checked = iter([b"wOF2first-file", b"wOF2second-file"])
+    monkeypatch.setattr(brand_fonts, "reencode", lambda data, slot: (next(checked), 400, 400))
+
+    def upload():
+        r = owner_client.put(f"{url(acme)}/font/400", headers=H, data={"licence_confirmed": "true"},
+                             files={"file": ("Acme Sans.woff2", b"wOF2anything", "font/woff2")})
+        assert r.status_code == 200, r.text
+
+    def address(data):
+        return f"/o/acme/font/400.{sha256(data).hexdigest()[:16]}.woff2"
+
+    upload()
+    assert put(owner_client, acme, font="uploaded").status_code == 200
+    assert address(b"wOF2first-file") in client.get("/o/acme/theme.css").text
+    upload()
+    css = client.get("/o/acme/theme.css").text
+    assert address(b"wOF2second-file") in css and address(b"wOF2first-file") not in css
+    assert owner_client.delete(f"{url(acme)}/font/400", headers=H).status_code == 200
+    assert "@font-face" not in client.get("/o/acme/theme.css").text
 
 
 def test_a_renamed_short_name_shows_at_once(owner_client, super_admin_client, client, acme):
