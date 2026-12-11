@@ -578,6 +578,9 @@ export interface Tenant {
   return_calls_enabled?: boolean;
   /** How far back a missed call still counts as one to return. */
   return_calls_window_hours?: ReturnCallWindowHours;
+  /** Staff can bring others into a live call (#57), and the most people one holds (3 to 10). */
+  meetings_enabled?: boolean;
+  meetings_max_people?: number;
   /** Keeva notices frustrated or stuck callers and flags their calls (on by default). */
   frustration_detection?: boolean;
   /** What she does then: offer a person, or put them through straight away. */
@@ -679,6 +682,9 @@ export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password" | "owner">>
   allow_live_transfer?: boolean;
   return_calls_enabled?: boolean;
   return_calls_window_hours?: ReturnCallWindowHours;
+  /** Staff can bring others into a live call (#57), and the most people one holds (3 to 10). */
+  meetings_enabled?: boolean;
+  meetings_max_people?: number;
   frustration_detection?: boolean;
   frustration_action?: FrustrationAction;
   /** "^[0-9]{0,4}$"; "" for none. */

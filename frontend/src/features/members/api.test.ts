@@ -29,6 +29,8 @@ describe("members api", () => {
     expect(accessSummary({ ...base, extra_caps: ["guide.view"] })).toBe("Transcripts · All departments · About Keevah");
     expect(withImpliedView(["guide.ask"])).toEqual(["guide.ask", "guide.view"]);
     expect(EXTRA_ACCESS.filter((e) => e.cap.startsWith("guide.")).map((e) => e.label)).toEqual(["About Keevah", "Ask for help"]);
+    expect(withImpliedView(["calls.meetings_outside"])).toEqual(["calls.meetings", "calls.meetings_outside"]);
+    expect(accessSummary({ ...base, extra_caps: ["calls.meetings", "calls.meetings_outside"] })).toBe("Transcripts · All departments · Meetings: outside numbers");
   });
 
   it("joins extra access into what they can do, with view implied", () => {

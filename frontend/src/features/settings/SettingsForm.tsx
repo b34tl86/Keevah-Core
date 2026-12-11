@@ -25,6 +25,7 @@ import { OrganisationSection } from "./OrganisationSection";
 import { ReportAttachmentsSection } from "./ReportAttachmentsSection";
 import { NotificationsSection } from "./NotificationsSection";
 import { PbxSection } from "./PbxSection";
+import { MeetingsSection } from "./MeetingsSection";
 import { ReturnCallsSection } from "./ReturnCallsSection";
 import { FallbackSection, NoticeSection, ReceptionistSection } from "./ReceptionistSection";
 import { RetentionSection } from "./RetentionSection";
@@ -231,6 +232,8 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
         return <NoticeSection form={form} tenant={tenant} />;
       case "call-handling":
         return <CallHandlingSection form={form} />;
+      case "meetings":
+        return <MeetingsSection form={form} />;
       case "return-calls":
         return <ReturnCallsSection form={form} tenant={tenant} />;
       case "dial-out":

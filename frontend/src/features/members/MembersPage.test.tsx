@@ -265,6 +265,15 @@ describe("MembersPage: extra access", () => {
     expect(view).toBeEnabled();
   });
 
+  it("ticks Start meetings when Add outside numbers to meetings is ticked, and keeps it while it's needed", async () => {
+    const { user, dialog } = await openEdit();
+    await user.click(within(dialog).getByRole("checkbox", { name: "Add outside numbers to meetings" }));
+    const start = within(dialog).getByRole("checkbox", { name: "Start meetings" });
+    expect(start).toBeChecked();
+    await user.click(within(dialog).getByRole("checkbox", { name: "Add outside numbers to meetings" }));
+    expect(start).toBeChecked();
+  });
+
   it("sends extra_caps only when it changed", async () => {
     const { user, puts, dialog } = await openEdit();
     await user.click(within(dialog).getByLabelText("Can export call logs"));

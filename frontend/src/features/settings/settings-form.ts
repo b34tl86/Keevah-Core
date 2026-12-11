@@ -39,6 +39,7 @@ const DEPARTMENT_RE = /^[a-z][a-z0-9_]{0,49}$/;
  */
 export const SECTIONS = [
   { id: "receptionist", label: "Voice and greeting", page: "receptionist", cap: "settings.reception" },
+  { id: "meetings", label: "Meetings", page: "receptionist", cap: "settings.reception" },
   { id: "notice", label: "AI notice", page: "ai-notice", cap: "settings.ai_notice" },
   { id: "waiting-audio", label: "Waiting audio", page: "waiting-audio", cap: "settings.reception" },
   { id: "hours", label: "Opening hours", page: "hours", cap: "settings.hours" },
@@ -116,6 +117,8 @@ export const FIELD_SECTIONS: Record<string, SectionId> = {
   outside_line_prefix: "dial-out",
   return_calls_enabled: "return-calls",
   return_calls_window_hours: "return-calls",
+  meetings_enabled: "meetings",
+  meetings_max_people: "meetings",
   notification_email: "notifications",
   email_trigger: "notifications",
   email_include_transcript: "notifications",
@@ -662,6 +665,8 @@ export function makeSchema(isSuper: boolean) {
     dial_out_enabled: z.boolean(),
     return_calls_enabled: z.boolean(),
     return_calls_window_hours: z.enum(["24", "48", "72"]),
+    meetings_enabled: z.boolean(),
+    meetings_max_people: z.enum(["3", "4", "5", "6", "7", "8", "9", "10"]),
     allow_live_transfer: z.boolean(),
     outside_line_prefix: z.string(), // checked below, only while dial-out is on (the field is hidden otherwise)
     hours_enabled: z.boolean(),
@@ -764,6 +769,8 @@ export function valuesFrom(tenant: Tenant): SettingsValues {
     dial_out_enabled: tenant.dial_out_enabled ?? false,
     return_calls_enabled: tenant.return_calls_enabled ?? false,
     return_calls_window_hours: String(tenant.return_calls_window_hours ?? 48) as "24" | "48" | "72",
+    meetings_enabled: tenant.meetings_enabled ?? false,
+    meetings_max_people: String(tenant.meetings_max_people ?? 6) as SettingsValues["meetings_max_people"],
     allow_live_transfer: tenant.allow_live_transfer ?? false,
     outside_line_prefix: tenant.outside_line_prefix ?? "",
     hours_enabled: tenant.opening_hours != null,
@@ -870,6 +877,8 @@ export function buildPayload(values: SettingsValues, me: Me, saved: Tenant): Ten
     dial_out_enabled: values.dial_out_enabled,
     return_calls_enabled: values.return_calls_enabled,
     return_calls_window_hours: Number(values.return_calls_window_hours) as 24 | 48 | 72,
+    meetings_enabled: values.meetings_enabled,
+    meetings_max_people: Number(values.meetings_max_people),
     allow_live_transfer: values.allow_live_transfer,
     opening_hours: values.hours_enabled
       ? Object.fromEntries(DAYS.map(([day]) => [day, values.hours[day].open ? [[values.hours[day].from, values.hours[day].to]] : []]))
@@ -962,6 +971,8 @@ const FIELD_CAPS: Record<string, Capability> = {
   outside_line_prefix: "dial_out.manage",
   return_calls_enabled: "settings.reception",
   return_calls_window_hours: "settings.reception",
+  meetings_enabled: "settings.reception",
+  meetings_max_people: "settings.reception",
   waiting_audio: "settings.reception",
 };
 
@@ -1001,6 +1012,8 @@ const DIRECT_FIELDS = [
   "dial_out_enabled",
   "return_calls_enabled",
   "return_calls_window_hours",
+  "meetings_enabled",
+  "meetings_max_people",
   "allow_live_transfer",
   "outside_line_prefix",
   "staff_extension_length",
@@ -1046,6 +1059,8 @@ const FIELD_LABELS: Record<string, string> = {
   outside_line_prefix: "Outside line prefix",
   return_calls_enabled: "Return calls",
   return_calls_window_hours: "Return calls look-back",
+  meetings_enabled: "Meetings",
+  meetings_max_people: "People per meeting",
   ai_fallback_extension: "Fallback extension",
   allow_live_transfer: "Let staff send live calls to the fallback",
   notification_email: "Send call summaries to",

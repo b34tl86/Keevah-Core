@@ -261,6 +261,20 @@ export const SETTINGS: readonly Setting[] = [
     words: ["dial out", "outbound", "outside line", "call out", "external calls"],
   },
   {
+    ...VOICE,
+    label: "Meetings",
+    section: "Meetings",
+    id: "meetings-enabled",
+    words: ["meeting", "conference", "three-way", "add someone", "bring someone in", "conference call"],
+  },
+  {
+    ...VOICE,
+    label: "People per meeting",
+    section: "Meetings",
+    id: "meetings-max-people",
+    words: ["meeting size", "most people", "limit", "conference"],
+  },
+  {
     ...TIMING,
     label: "Put callers returning a missed call through to the colleague who rang them",
     section: "Return calls",

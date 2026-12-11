@@ -709,6 +709,19 @@ The **Return calls** card on Settings → Call timing (`settings.reception`: Own
 - **The connection shows under the switch:** *Connecting…*; *Connected · last record 5 minutes ago*; *Reconnecting to the phone system…*; or, when it stopped, the reason with a **Reconnect** button. A warning appears if the connection is up but no call records have arrived. Reconnect is audited as `return_calls.reconnected`; changing the switch or the look-back is audited with the other organisation settings.
 - **On the call:** the call page shows a **Return call** row ("Returning a call from ext 201 · put through", "· message taken" or "· caller said no"), and the Call logs filter **Return calls** lists only these calls.
 
+### Meetings (issue #57)
+
+The **Meetings** card on Settings → Receptionist (`settings.reception`: Owners, Admins and super admins). Staff bring colleagues, departments and outside numbers into a call that Keeva is still handling, and the call becomes a meeting.
+
+- **The switch and the limit:** **Meetings** is off until an admin turns it on. **People per meeting** is 3 to 10 (6 by default). Each person on the line counts as a call while they're in the meeting.
+- **Who can do what:** **Start meetings** (`calls.meetings`) is for Owners, Admins, Managers and Receptionists. **Add outside numbers to meetings** (`calls.meetings_outside`) is for Owners, Admins and Managers, and includes Start meetings. Both can be given to one person as extra access under Settings → Members, or in a role.
+- **What has to be on:** "Let staff send live calls to the fallback" (Settings → Departments) and **Meetings**. An outside number also needs **Dial out** switched on. It must be a UAE number, and it is dialled with the outside-line prefix, as dial-out does.
+- **What happens:** the person who presses **Add someone** is rung first on their own extension. Keeva then rings each person they add, screens the call, and tells them who is calling. A voicemail, a queue or a phone menu is never joined: it counts as no answer. The meeting ends when one person is left, or when someone presses **End meeting**.
+- **Call logs:** a meeting is a **Meeting** row with the people who were in it, and the **Meetings** filter lists only these.
+- **Audit:** `meetings.started`, `meetings.person_added`, `meetings.person_dropped` (with "left" when someone leaves) and `meetings.ended`. An outside number is recorded in its national form (for example 050 123 4567), never the number the phone system dials. Changing the switch or the limit is audited with the other organisation settings.
+- **Upgrade:** meetings need the `[keevah-meeting]` context and AMI `reporting`. See "Upgrade for meetings" under Warm transfers above, and the README.
+- **Coming next:** Keeva in the room taking notes, and starting meetings by phone.
+
 ### Blocked numbers (issue #35)
 
 Settings → **Blocked numbers** (`calls.block`: Owners, Admins, Managers, Receptionists, and super admins with
@@ -1127,7 +1140,7 @@ an organisation you can't use gives "Organisation not found", and a missing perm
 | `calls.take`: take a live call to your own extension | ✓ | ✓ | ✓ | ✓ | |
 | `calls.take_over`: send a live call to the fallback extension | ✓ | ✓ | ✓ | ✓ | |
 | `calls.meetings`: bring colleagues into a live call and run the meeting: `GET /api/live-calls/meeting-choices` (names only), `POST /api/live-calls/{call_uuid}/meeting/people` (add someone; a department-limited person only on calls of their departments), `DELETE /api/live-calls/{call_uuid}/meeting/people/{person_id}` (drop), `POST /api/live-calls/{call_uuid}/meeting/leave` and `POST /api/live-calls/{call_uuid}/meeting/end`. Also needs "Let staff send live calls to the fallback" and Meetings (Settings → Receptionist) switched on; refused 409 otherwise. Audited as `meetings.started`, `meetings.person_added`, `meetings.person_dropped` and `meetings.ended` | ✓ | ✓ | ✓ | ✓ | extra |
-| `calls.meetings_outside`: add an outside UAE number to a meeting (needs `calls.meetings`, which it includes, and Dial out switched on); the audit line shows the number as typed, never the number the phone system dials | ✓ | ✓ | ✓ | extra | extra |
+| `calls.meetings_outside`: add an outside UAE number to a meeting (needs `calls.meetings`, which it includes, and Dial out switched on); the audit line shows the number in its national form (for example 050 123 4567), never the number the phone system dials | ✓ | ✓ | ✓ | extra | extra |
 | `calls.block`: block and unblock callers (Blocked numbers, Block this number), the allow list, and the block list in the Spam and blocked report | ✓ | ✓ | ✓ | ✓ | |
 | `settings.view`: read reception settings and the AI notice | ✓ | ✓ | ✓ | | |
 | `settings.reception`: PBX, persona, voice and samples, receptionist name, call handling, notifications, retention, time zone, PBX and email tests | ✓ | ✓ | | | |

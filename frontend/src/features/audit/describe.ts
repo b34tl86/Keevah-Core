@@ -100,6 +100,11 @@ const LABELS: Record<string, string> = {
   "branding.font_uploaded": "Uploaded a font",
   "branding.font_removed": "Removed a font",
   "tenant.deactivated": "Deactivated an organisation",
+  "meetings.started": "Started a meeting",
+  "meetings.person_added": "Added someone to a meeting",
+  "meetings.person_dropped": "Dropped someone from a meeting",
+  "meetings.ended": "Ended a meeting",
+  "meetings.notes_sent": "Sent meeting notes",
   "return_calls.reconnected": "Reconnected return calls to the phone system",
   "tenant.pbx_tested": "Tested the phone system connection",
   "tenant.smtp_tested": "Sent a test email",
@@ -245,6 +250,8 @@ const FIELD_LABELS: Record<string, string> = {
   outside_line_prefix: "Outside line prefix",
   return_calls_enabled: "Return calls",
   return_calls_window_hours: "Return calls look-back",
+  meetings_enabled: "Meetings",
+  meetings_max_people: "People per meeting",
   frustration_detection: "Notice frustrated callers",
   frustration_action: "When a caller is frustrated",
   recognise_callers: "Recognise returning callers",
@@ -276,6 +283,8 @@ const EXTRA_ACCESS: Record<string, string> = {
   "settings.sharing": "Manage who calls can be emailed to",
   "guide.view": "About Keevah",
   "guide.ask": "Ask for help",
+  "calls.meetings": "Start meetings",
+  "calls.meetings_outside": "Add outside numbers to meetings",
 };
 // Notice frustrated callers: what the receptionist does then.
 const FRUSTRATION_ACTIONS: Record<string, string> = {
@@ -323,7 +332,7 @@ export function eventLabel(action: string): string {
 
 function showField(field: string, value: unknown): string {
   if (field === "retention_days") return typeof value === "number" ? `${value} days` : "kept forever";
-  if ((field === "dial_out_enabled" || field === "return_calls_enabled" || field === "allow_live_transfer" || field === "staff_match_caller_name") && typeof value === "boolean") {
+  if ((field === "dial_out_enabled" || field === "return_calls_enabled" || field === "meetings_enabled" || field === "allow_live_transfer" || field === "staff_match_caller_name") && typeof value === "boolean") {
     return value ? "on" : "off";
   }
   if (field === "return_calls_window_hours" && typeof value === "number") return `${value} hours`;
@@ -401,6 +410,7 @@ export function eventSummary(event: AuditEvent): string {
   const d = event.details;
   const scheduled = scheduleSummary(event);
   if (scheduled !== null) return scheduled;
+  if (event.action === "meetings.person_dropped" && d.left === true) return "Left the meeting";
   if (event.action === "auth.login_failed" && typeof d.reason === "string") return FAILURE_REASONS[d.reason] ?? humanize(d.reason);
   if (event.action === "call_logs.exported" && typeof d.rows === "number") {
     const filters = Object.keys((d.filters as Record<string, unknown>) ?? {});

@@ -256,6 +256,18 @@ at the bottom also has a **Take** button that rings your phone straight away, on
 3. The receptionist tells the caller she's putting them through, and the extension rings. The caller is connected once
    someone answers. If nobody does, the receptionist comes back and offers to take a message.
 
+### Bring someone into the call
+
+While Keeva is still on a call, you can add a colleague, a department or, where you're allowed, an outside number, so everyone talks together. Your Owner or Admin must have turned on **Meetings** (Settings → Receptionist). If it's off, the button doesn't appear.
+
+1. Open the call and press **Add someone**. Choose **Colleague**, **Department** or **Outside number**. Outside numbers need "Add outside numbers to meetings", and are for UAE numbers only.
+2. Your own phone rings first. Answer it, and you're in the call with the caller.
+3. Then the person you chose is rung. They're asked first, and told who is calling, before they're put in. A voicemail or a phone menu doesn't count as an answer. If they don't answer, or say no, you're told, and Keeva stays with the caller.
+
+The call card now says **Meeting**, with how many people are in it. Use **Drop** on a person to remove them, **Leave** to go while the others carry on, or **End meeting** to finish it for everyone. A meeting ends by itself when one person is left. Add someone again at any time, up to the most the meeting can hold.
+
+After the call, it shows in Call logs as a **Meeting**. Choose **Meetings** under the filters to see only these.
+
 ### One person at a time
 
 Only one person can move a call. While someone is putting it through, the call shows **Being put through by** with their
