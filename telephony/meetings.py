@@ -130,9 +130,11 @@ class Meeting:
     end_reason: Literal["last_left", "ended", "lost"] | None = None
     ended_by: str | None = None
     call_payload: dict | None = field(default=None, repr=False)
+    ring_seconds: int | None = None  # the organisation's ring time (None, from an older state file: the service's)
     # This process only:
     lock: asyncio.Lock = field(init=False, repr=False, default_factory=asyncio.Lock)  # the people limit
-    adding: set[asyncio.Task] = field(init=False, repr=False, default_factory=set)  # add()'s rings: end() cancels
+    # Person id -> the task ringing and asking them: Drop stops one, End and discard all of them.
+    rings: dict[str, asyncio.Task] = field(init=False, repr=False, default_factory=dict)
     poll: asyncio.Task | None = field(init=False, repr=False, default=None)
     payload_ready: asyncio.Event = field(init=False, repr=False, default_factory=asyncio.Event)
     posted_at: float = field(init=False, repr=False, default=0.0)
@@ -164,7 +166,7 @@ class Meeting:
                 "settings": {k: v for k, v in self.settings.items() if k not in _SECRET_SETTINGS},
                 "people": [p.to_dict() for p in self.people], "opened": self.opened,
                 "ended_at": _iso(self.ended_at), "end_reason": self.end_reason, "ended_by": self.ended_by,
-                "call_payload": self.call_payload}
+                "call_payload": self.call_payload, "ring_seconds": self.ring_seconds}
 
     @classmethod
     def from_dict(cls, data: dict) -> Meeting:
@@ -235,7 +237,7 @@ class MeetingRegistry:
         meeting = Meeting(call_uuid=ctx.call_uuid, tenant_id=ctx.tenant_id, room=room_name(ctx.call_uuid),
                           trunk=ctx.trunk, asked_by=_short(asked_by), asked_by_user_id=user_id, started_at=_utcnow(),
                           max_people=_max_people(ctx.config), brief=dict(brief), settings=dict(settings),
-                          people=[caller])
+                          people=[caller], ring_seconds=self.timing.for_call(ctx.config).ring_timeout)
         self.meetings[ctx.call_uuid] = meeting
         self._save(meeting)
         log.info("Call %s: becoming a meeting, asked for by %s", ctx.call_uuid, meeting.asked_by)
@@ -266,7 +268,7 @@ class MeetingRegistry:
         if meeting is None:
             return
         meeting.ended_at = meeting.ended_at or _utcnow()  # a ring that hasn't started yet won't
-        await self._stop_tasks(meeting)
+        await self._stop_tasks(meeting)  # its rings, the presser's included: an answered leg is hung up
         await asyncio.gather(*(self._hang_up(p.channel) for p in meeting.people
                                if p.kind != "caller" and p.state == "in"))
         self._remove_state(call_uuid)
@@ -287,8 +289,9 @@ class MeetingRegistry:
 
     async def ring(self, meeting: Meeting, target: Target, *, by: str, user_id: int | None, direct: bool) -> str:
         """Ring `target` into the room, asked first unless direct (the presser's own phone). user_id: the dashboard
-        user who pressed; only the host's person is them. Returns "added", "no_answer", "declined", "full" (the people
-        limit, or 20 tries), "ended" or "failed" (a yes, but they never showed in the room: hung up)."""
+        user who pressed; only the host's person is them. Returns "added", "no_answer" (Drop while it rang, too),
+        "declined", "full" (the people limit, or 20 tries), "ended" (End, or the meeting given up, while it rang) or
+        "failed" (a yes, but they never showed in the room: hung up)."""
         async with meeting.lock:
             if meeting.ended_at is not None:
                 return "ended"
@@ -300,8 +303,34 @@ class MeetingRegistry:
                             channel=str(uuid.uuid4()), added_by=_short(by) or None,
                             user_id=user_id if target.kind == "host" else None)
             meeting.people.append(person)
+            # The ringing is a task of its own, so Drop, End and discard can stop it without stopping whoever asked
+            # (for the presser's phone, the call's own task).
+            asking = self._spawn(self._ask(meeting, person, target, by=by, direct=direct), "meeting-ring")
+            meeting.rings[person.id] = asking
+        try:
+            self._save(meeting)
+            await self._post(meeting)
+            result = await asking
+        except asyncio.CancelledError:
+            if person.state == "ringing":
+                person.state = "no_answer"
+            if asyncio.current_task().cancelling():  # whoever asked is going: the call ended, the service stopping
+                asking.cancel()
+                self._save(meeting)
+                raise
+            result = "ended" if meeting.ended_at is not None else "no_answer"  # End or discard; else Drop
+        finally:
+            meeting.rings.pop(person.id, None)
+        if result != "added":
+            person.state = "no_answer" if result == "ended" else result
+        log.info("Call %s: person %s (%s) %s", meeting.call_uuid, person.id, person.kind, result)
         self._save(meeting)
         await self._post(meeting)
+        return result
+
+    async def _ask(self, meeting: Meeting, person: Person, target: Target, *, by: str, direct: bool) -> str:
+        """ring()'s ringing: their phone, the question, and their way into the room. "added", "no_answer",
+        "declined" or "failed"."""
         answered = False
         try:
             summary = {**meeting.brief, "meeting": {"asked_by": _short(by)}}
@@ -312,7 +341,7 @@ class MeetingRegistry:
             try:
                 answered = await self.rooms.ring_in(meeting.trunk, target.dial, meeting.room, consult.consult_id,
                                                     meeting.caller().label, channel_id=person.channel,
-                                                    ring_timeout=self.timing.ring_timeout)
+                                                    ring_timeout=meeting.ring_seconds or self.timing.ring_timeout)
                 outcome = "no_answer"
                 if answered:
                     outcome = await await_outcome(
@@ -331,8 +360,8 @@ class MeetingRegistry:
             else:  # a no, no answer, or a yes whose leg was gone before /consult-result (on_bridge never ran)
                 result = "declined" if outcome in (DECLINED, ACCEPTED) else "no_answer"
         except asyncio.CancelledError:
-            # end(), discard(), the caller's call ending or the service stopping. A phone still ringing stops
-            # (ring_in hangs it up); a leg that answered is hung up, in case its yes is joining the room right now.
+            # Drop, End, discard, whoever asked going, or the service stopping. A phone still ringing stops (ring_in
+            # hangs it up); a leg that answered is hung up, in case its yes is joining the room right now.
             if person.state == "ringing":
                 person.state = "no_answer"
                 if answered:
@@ -344,45 +373,51 @@ class MeetingRegistry:
             if answered:
                 await self._hang_up(person.channel)
             result = "failed"
-        if result != "added":
-            person.state = result
-        log.info("Call %s: person %s (%s) %s", meeting.call_uuid, person.id, person.kind, result)
-        self._save(meeting)
-        await self._post(meeting)
         return result
 
     async def add(self, call_uuid: str, target: Target, *, by: str, user_id: int | None) -> str:
-        """The dashboard's Add someone on a meeting in progress: ring() as a task of the meeting, so End cancels it.
-        "not_found" for a call that isn't a meeting here (or has ended); "ended" if it ends while they ring."""
+        """The dashboard's Add someone on a meeting in progress: ring() as a task of the registry, so the dashboard's
+        request giving up doesn't stop it. "not_found" for a call that isn't a meeting here (or has ended); "busy"
+        while it is still becoming one (the presser's phone ringing, the caller being moved in)."""
         meeting = self.meetings.get(call_uuid)
-        if meeting is None or not meeting.opened or meeting.ended_at is not None:
+        if meeting is None or meeting.ended_at is not None:
             return "not_found"
+        if not meeting.opened:
+            return "busy"
         task = self._spawn(self.ring(meeting, target, by=by, user_id=user_id, direct=False), "meeting-add")
-        meeting.adding.add(task)
-        task.add_done_callback(meeting.adding.discard)
-        await asyncio.wait({task})  # the dashboard's request giving up doesn't stop the ring
-        if task.cancelled():
+        await asyncio.wait({task})
+        if task.cancelled():  # the service stopping
             return "ended"
         if task.exception() is not None:
             return "failed"  # logged by _spawn's watcher
         return task.result()
 
     async def drop(self, call_uuid: str, person_id: str, *, by: str, user_id: int | None) -> str:
-        """Hang someone in the room up: "dropped", "not_found" (not in the room: gone, or never there) or "failed".
-        Dropping your own person (Leave) records that you left, not that you were dropped."""
+        """Hang someone in the room up, or stop their phone ringing: "dropped", "not_found" (gone, or never there) or
+        "failed". Dropping your own person (Leave) records that you left, not that you were dropped."""
         meeting = self.meetings.get(call_uuid)
         if meeting is None or not meeting.opened or meeting.ended_at is not None:
             return "not_found"
         person = next((p for p in meeting.people if p.id == person_id), None)
-        if person is None or person.state != "in":
+        if person is None:
+            return "not_found"
+        dropped_by = None if user_id is not None and person.user_id == user_id else _short(by) or None
+        asking = meeting.rings.get(person.id)
+        if person.state == "ringing" and asking is not None and not asking.done():
+            person.dropped_by = dropped_by
+            asking.cancel()  # its phone stops ringing, or its answered leg is hung up (_ask)
+            await asyncio.wait({asking})
+            if asking.cancelled():
+                log.info("Call %s: person %s dropped while their phone rang", meeting.call_uuid, person.id)
+                return "dropped"
+            person.dropped_by = None  # the ring ended on its own first: they joined (dropped below), or didn't
+        if person.state != "in":
             return "not_found"
         if not await self._hang_up(person.channel):
             return "failed"
         if person.state != "in":  # they left on their own meanwhile
             return "dropped"
-        person.state, person.left_at = "left", _utcnow()
-        if user_id is None or person.user_id != user_id:
-            person.dropped_by = _short(by) or None
+        person.state, person.left_at, person.dropped_by = "left", _utcnow(), dropped_by
         self._save(meeting)
         await self._post(meeting)
         log.info("Call %s: person %s %s", meeting.call_uuid, person.id, "dropped" if person.dropped_by else "left")
@@ -484,7 +519,7 @@ class MeetingRegistry:
     async def _stop_tasks(self, meeting: Meeting) -> None:
         """Its rings and its poll, except the task this runs in."""
         current = asyncio.current_task()
-        tasks = [t for t in (*meeting.adding, meeting.poll) if t is not None and t is not current]
+        tasks = [t for t in (*meeting.rings.values(), meeting.poll) if t is not None and t is not current]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -534,8 +569,8 @@ class MeetingRegistry:
 
     async def _post(self, meeting: Meeting, *, status: str = "meeting") -> None:
         """The live card, once the meeting is open (until then the call's own session posts it). Best effort."""
-        if status == "meeting" and not meeting.opened:
-            return
+        if status == "meeting" and (not meeting.opened or meeting.ended_at is not None):
+            return  # once it has ended, a ring stopped late mustn't bring the card back
         update = {"call_uuid": meeting.call_uuid, "tenant_id": meeting.tenant_id, "status": status}
         if status == "meeting":
             update["meeting"] = meeting.live()
@@ -551,8 +586,8 @@ class MeetingRegistry:
         return self.store_dir / f"{call_uuid}{STATE_SUFFIX}"
 
     def _save(self, meeting: Meeting) -> None:
-        if self.store_dir is None:
-            return
+        if self.store_dir is None or self.meetings.get(meeting.call_uuid) is not meeting:
+            return  # no state files, or a meeting discarded or recorded already: its file is gone and stays gone
         try:
             self.store_dir.mkdir(parents=True, exist_ok=True)
             _write_private(self._path(meeting.call_uuid), encrypt_value(json.dumps(meeting.to_dict())))

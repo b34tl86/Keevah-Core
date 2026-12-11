@@ -33,9 +33,9 @@ OUTSIDE = Target("outside", "90501234567", "050 123 4567", number="+971501234567
 LIVE_PERSON_KEYS = {"id", "label", "kind", "state", "joined_at", "user_id"}  # Task 7's LivePerson
 
 
-def context(max_people=6, caller_id="+15550001111", caller_name="", call_uuid=UUID):
+def context(max_people=6, caller_id="+15550001111", caller_name="", call_uuid=UUID, config=None):
     return CallContext(call_uuid=call_uuid, tenant_id=7, caller_id=caller_id, channel=CHANNEL, trunk="acme-pbx",
-                       config={"meetings_max_people": max_people}, caller_name=caller_name,
+                       config={"meetings_max_people": max_people, **(config or {})}, caller_name=caller_name,
                        started_at=datetime(2026, 12, 8, 10, 0, 0))
 
 
@@ -127,6 +127,27 @@ async def test_nothing_is_posted_before_the_caller_is_in(rig):
     assert rig.backend.live == []
     assert await rig.registry.admit_caller(meeting) is True
     assert rig.meeting_posts() and meeting.people[0].state == "in"
+
+
+async def test_add_waits_until_the_caller_is_in(rig):
+    """While the call is still becoming a meeting (the presser's phone ringing, the caller being moved), Add someone
+    is "busy" (Try again in a moment), not a meeting that doesn't exist."""
+    rig.create()
+    assert await rig.registry.add(UUID, GUEST, by="Ola Smith", user_id=9) == "busy"
+    assert rig.rooms.rung == []
+    assert await rig.registry.add("no-such-call", GUEST, by="Ola Smith", user_id=9) == "not_found"
+
+
+async def test_rings_for_the_organisations_ring_time(rig):
+    """As a warm transfer does (Timing.for_call): the organisation's ring_seconds, kept across a restart."""
+    meeting = await rig.open(config={"ring_seconds": 40})
+    assert meeting.ring_seconds == 40 and rig.rooms.rung[0]["ring_timeout"] == 40  # the presser's phone
+    assert await rig.registry.add(UUID, GUEST, by="Sam Lee", user_id=5) == "added"
+    assert rig.rooms.rung[-1]["ring_timeout"] == 40
+    assert saved_state(rig)["ring_seconds"] == 40
+    meeting.ring_seconds = None  # a meeting resumed from an older state file: the service's ring time
+    assert await rig.registry.add(UUID, Target("staff", "1003", "Mona"), by="Sam Lee", user_id=5) == "added"
+    assert rig.rooms.rung[-1]["ring_timeout"] == FAST.ring_timeout
 
 
 async def test_ring_reports_no_answer_and_decline(tmp_path):
@@ -281,6 +302,43 @@ async def test_drop_and_leave(tmp_path):
         await rig.registry.stop()
 
 
+async def test_drop_stops_a_phone_still_ringing(rig):
+    """Drop on someone whose phone is ringing (or who is being asked): it stops, they're no answer, dropped by whoever
+    pressed it, and the meeting goes on."""
+    meeting = await rig.open()
+    rig.registry.call_finished(UUID, call_payload())
+    rig.rooms.ring_gate = asyncio.Event()
+    adding = asyncio.create_task(rig.registry.add(UUID, GUEST, by="Sam Lee", user_id=5))
+    await until(lambda: len(rig.rooms.rung) == 2)
+    guest = meeting.people[2]
+    assert await rig.registry.drop(UUID, guest.id, by="Ola Smith", user_id=9) == "dropped"
+    assert await asyncio.wait_for(adding, 2) == "no_answer"  # not "ended": the meeting carries on
+    assert rig.rooms.cancelled == [guest.channel] and guest.channel in rig.rooms.hung_up
+    assert guest.state == "no_answer" and guest.dropped_by == "Ola Smith" and meeting.ended_at is None
+    assert rig.meeting_posts()[-1]["meeting"]["people"][2]["state"] == "no_answer"
+    assert await rig.registry.drop(UUID, guest.id, by="Ola Smith", user_id=9) == "not_found"
+
+    # Answered, and being asked: the question ends and their leg is hung up.
+    rig.rooms.ring_gate, rig.rooms.decision = None, None
+    adding = asyncio.create_task(rig.registry.add(UUID, Target("staff", "1003", "Mona"), by="Sam Lee", user_id=5))
+    await until(lambda: len(rig.rooms.rung) == 3)
+    await until(lambda: rig.consults.opened[rig.rooms.rung[2]["consult_id"]].started.is_set())
+    mona = meeting.people[3]
+    assert await rig.registry.drop(UUID, mona.id, by="Ola Smith", user_id=9) == "dropped"
+    assert await asyncio.wait_for(adding, 2) == "no_answer"
+    await until(lambda: mona.channel in rig.rooms.hung_up and len(rig.rooms.leg_results) == 2)
+    assert rig.rooms.leg_results[-1] == "decline" and mona.channel not in rig.rooms.cancelled
+    assert [p.state for p in meeting.people] == ["in", "in", "no_answer", "no_answer"]
+
+    assert await rig.registry.end(UUID, by="Sam Lee") == "ended"
+    await until(lambda: rig.backend.ingested)
+    ((_, payload),) = rig.backend.ingested
+    people = payload["meeting"]["people"]
+    assert [(p["outcome"], p["dropped_by"]) for p in people[2:]] == [("no_answer", "Ola Smith"),
+                                                                       ("no_answer", "Ola Smith")]
+    assert_valid_ingest(payload)
+
+
 async def test_end_stops_ringing_legs(rig):
     meeting = await rig.open()
     rig.registry.call_finished(UUID, call_payload())
@@ -291,7 +349,7 @@ async def test_end_stops_ringing_legs(rig):
     assert guest.state == "ringing" and rig.meeting_posts()[-1]["meeting"]["people"][2]["state"] == "ringing"
 
     assert await rig.registry.end(UUID, by="Ola Smith") == "ended"
-    assert await adding == "ended"
+    assert await asyncio.wait_for(adding, 2) == "ended"
     assert rig.rooms.cancelled == [guest.channel] and guest.channel in rig.rooms.hung_up
     assert CHANNEL in rig.rooms.hung_up and meeting.people[1].channel in rig.rooms.hung_up
     assert meeting.end_reason == "ended" and meeting.ended_by == "Ola Smith"
@@ -314,7 +372,7 @@ async def test_end_hangs_up_a_leg_still_being_asked(rig):
     await until(lambda: rig.consults.opened[rig.rooms.rung[1]["consult_id"]].started.is_set())  # being asked
     guest = meeting.people[2]
     assert await rig.registry.end(UUID, by="Sam Lee") == "ended"
-    assert await adding == "ended"
+    assert await asyncio.wait_for(adding, 2) == "ended"
     await until(lambda: guest.channel in rig.rooms.hung_up and len(rig.rooms.leg_results) == 2)
     assert rig.rooms.leg_results[1] == "decline" and guest.state == "no_answer"
     assert rig.rooms.cancelled == []  # it had answered: not a ring given up, a leg hung up
@@ -356,6 +414,38 @@ async def test_discard_forgets_a_meeting_that_never_opened(rig):
     assert rig.backend.ingested == [] and rig.backend.live == []
     assert await rig.registry.ring(meeting, GUEST, by="Sam Lee", user_id=5, direct=False) == "ended"
     await rig.registry.discard(UUID)  # twice is nothing
+
+
+async def test_discard_stops_the_presser_ringing(rig):
+    """The call gives up on becoming a meeting while the presser's phone rings (a direct ring, awaited by the call's
+    own task): it stops, that task hears "ended", and no state file is left behind."""
+    meeting = rig.create()
+    rig.rooms.ring_gate = asyncio.Event()
+    ringing = asyncio.create_task(rig.registry.ring(meeting, HOST, by="Sam Lee", user_id=5, direct=True))
+    await until(lambda: rig.rooms.rung)
+    host = meeting.people[1]
+    await rig.registry.discard(UUID)
+    assert await asyncio.wait_for(ringing, 2) == "ended" and not ringing.cancelled()  # the asker carries on
+    assert rig.rooms.cancelled == [host.channel] and host.channel in rig.rooms.hung_up and host.state == "no_answer"
+    await asyncio.sleep(0.05)
+    assert list(rig.store.iterdir()) == []
+    rig.registry._save(meeting)  # anything still holding it (a ring stopped late) can't bring its file back
+    assert list(rig.store.iterdir()) == []
+
+    # Answered (on an Asterisk without [keevah-meeting], it never reaches the consult): the leg is hung up.
+    meeting = rig.create()
+    rig.rooms.ring_gate, rig.rooms.reaches_consult = None, False
+    ringing = asyncio.create_task(rig.registry.ring(meeting, HOST, by="Sam Lee", user_id=5, direct=True))
+    await until(lambda: len(rig.rooms.rung) == 2)
+    host = meeting.people[1]
+    await asyncio.sleep(0.05)  # it answered: waiting for its leg to reach the consult
+    await rig.registry.discard(UUID)
+    assert await asyncio.wait_for(ringing, 2) == "ended"
+    await until(lambda: host.channel in rig.rooms.hung_up)
+    assert host.channel not in rig.rooms.cancelled
+    await asyncio.sleep(0.05)
+    assert list(rig.store.iterdir()) == []
+    assert rig.backend.ingested == [] and rig.backend.live == []
 
 
 # ------------------------------------------------------------------ the record
@@ -550,7 +640,10 @@ def test_a_state_file_round_trips():
     meeting.people.append(Person(id="0123abcd", label="Sam Lee", kind="staff", dial="1001", number="1001",
                                  channel="leg-1", state="in", added_by="Sam Lee", user_id=5,
                                  joined_at=datetime(2026, 12, 8, 10, 1)))
+    meeting.ring_seconds = 40
     data = json.loads(json.dumps(meeting.to_dict()))
     again = Meeting.from_dict(json.loads(decrypt_value(encrypt_value(json.dumps(data)))))
     assert again.people == meeting.people and again.started_at == meeting.started_at
-    assert "gemini_api_key" not in again.settings and again.brief == BRIEF
+    assert "gemini_api_key" not in again.settings and again.brief == BRIEF and again.ring_seconds == 40
+    older = Meeting.from_dict({k: v for k, v in data.items() if k != "ring_seconds"})  # a file from before it
+    assert older.ring_seconds is None
