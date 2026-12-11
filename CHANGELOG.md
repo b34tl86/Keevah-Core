@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.24.1] - 2026-12-11
+
+A clearer Knowledge page.
+
 ### Changed
 - **A new layout for the Knowledge page.** Questions callers asked that couldn't be answered come first, documents, links and notes are tabs, and Ask Keevah stays beside them.
 
