@@ -28,6 +28,7 @@ from telephony.gemini_audio_bridge import (
     opening_turn,
 )
 from telephony.hours import office_note, office_status
+from telephony.rooms import AsteriskRooms
 from telephony.service import TelephonyService
 from telephony.staff_calls import match_call
 from telephony.summary import Generator, gemini_generator, summarize_call
@@ -120,9 +121,12 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
         # tool; never the persona, the AI notice or the knowledge base.
         return make_consult_bridge(connector_for(consult.settings), cfg.gemini_live_model, consult)
 
-    transferer = AsteriskTransferer(
-        lambda: AmiClient(cfg.asterisk_ami_host, cfg.asterisk_ami_port, cfg.asterisk_ami_username, cfg.asterisk_ami_secret),
-    )
+    def ami_client() -> AmiClient:
+        return AmiClient(cfg.asterisk_ami_host, cfg.asterisk_ami_port, cfg.asterisk_ami_username,
+                         cfg.asterisk_ami_secret)
+
+    transferer = AsteriskTransferer(ami_client)
+    rooms = AsteriskRooms(ami_client)  # meetings (#57): ConfBridge rooms over the same AMI user
     # One client per key and model pair, reused across calls.
     generators: dict[tuple[str, str, str | None], Generator] = {}
 
@@ -143,6 +147,7 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
         dead_letter_dir=Path(cfg.log_dir) / "failed_ingest", notice_dir=Path(cfg.ai_notice_dir),
         waiting_dir=Path(cfg.waiting_audio_dir),
         consult_bridge_factory=consult_bridge_factory,
+        rooms=rooms, meetings_dir=Path(cfg.log_dir) / "meetings",
     )
 
 

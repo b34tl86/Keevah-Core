@@ -291,7 +291,7 @@ class MeetingRegistry:
         """Ring `target` into the room, asked first unless direct (the presser's own phone). user_id: the dashboard
         user who pressed; only the host's person is them. Returns "added", "no_answer" (Drop while it rang, too),
         "declined", "full" (the people limit, or 20 tries), "ended" (End, or the meeting given up, while it rang) or
-        "failed" (a yes, but they never showed in the room: hung up)."""
+        "failed" (a yes, or the presser's phone answering, but they never showed in the room: hung up)."""
         async with meeting.lock:
             if meeting.ended_at is not None:
                 return "ended"
@@ -357,6 +357,11 @@ class MeetingRegistry:
                                 meeting.call_uuid, person.id)
                     await self._hang_up(person.channel)
                     result = "failed"
+            elif direct and answered and not consult.started.is_set():
+                # The presser's own phone answered, which is their yes, but its leg never reached the consult (most
+                # likely no [keevah-meeting]; logged): it's hung up rather than left wherever it went.
+                await self._hang_up(person.channel)
+                result = "failed"
             else:  # a no, no answer, or a yes whose leg was gone before /consult-result (on_bridge never ran)
                 result = "declined" if outcome in (DECLINED, ACCEPTED) else "no_answer"
         except asyncio.CancelledError:

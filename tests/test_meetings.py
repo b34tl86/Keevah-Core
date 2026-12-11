@@ -183,6 +183,16 @@ async def test_ring_never_reaching_consult_warns_once(rig, caplog):
     assert [p.state for p in meeting.people[2:]] == ["no_answer", "no_answer"]
 
 
+async def test_the_presser_answering_into_nothing_is_hung_up(rig):
+    """The presser's own phone (direct: answering is the yes) answers on an Asterisk without [keevah-meeting]: its leg
+    never reaches the consult, so it's hung up and the ring "failed", rather than left wherever it went."""
+    meeting = rig.create()
+    rig.rooms.reaches_consult = False
+    assert await rig.registry.ring(meeting, HOST, by="Sam Lee", user_id=5, direct=True) == "failed"
+    host = meeting.people[1]
+    assert host.state == "failed" and host.channel in rig.rooms.hung_up and rig.rooms.cancelled == []
+
+
 async def test_a_yes_whose_leg_never_joins_the_room_is_hung_up(tmp_path):
     """A yes, but ConfBridge never shows them (no app_confbridge): their leg is hung up and nobody is added."""
     rig = Rig(tmp_path)

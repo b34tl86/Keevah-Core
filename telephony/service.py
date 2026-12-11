@@ -14,6 +14,9 @@ A warm transfer's colleague leg ([keevah-consult], telephony/consult.py) comes t
 AGI /consult (consult_started) gives it an AudioSocket UUID, the AudioSocket runs a ConsultSession, and AGI
 /consult-result (consult_result) says whether to Bridge the caller in. Its consult is opened and closed by the
 caller's CallSession (open_consult / close_consult), so it never outlives the caller's call.
+
+Meetings (#57): Add someone on the dashboard turns a call Keeva is handling into a ConfBridge room (the CallSession,
+then telephony/meetings.py's MeetingRegistry, which owns it from then on). Its people's legs use the same consults.
 """
 import asyncio
 import logging
@@ -33,6 +36,8 @@ from telephony.waiting import FADE_FRAMES, WaitingAudio, hold_tone_player
 from telephony.consult import ACCEPTED, DECLINED, ConsultContext, ConsultResult, ConsultSession
 from telephony.control import serve_control
 from telephony.fastagi import HANGUP, TEST_TOKEN_KEY, serve_fastagi
+from telephony.meetings import MeetingRegistry, Target
+from telephony.rooms import Rooms
 from telephony.staff_calls import UNAVAILABLE, match_call
 
 log = logging.getLogger(__name__)
@@ -62,11 +67,14 @@ class TelephonyService:
     def __init__(self, backend, bridge_factory: Callable[[dict], object], transferer: Transferer,
                  summarizer: Summarizer, *, timing: Timing = Timing(), dead_letter_dir: Path | None = None,
                  notice_dir: Path | None = None, waiting_dir: Path | None = None,
-                 consult_bridge_factory: Callable[[ConsultContext], object] | None = None) -> None:
+                 consult_bridge_factory: Callable[[ConsultContext], object] | None = None,
+                 rooms: Rooms | None = None, meetings_dir: Path | None = None) -> None:
         """bridge_factory gets the call's settings plus caller_number, caller_name and notice_played (False: the AI
         must say the notice). notice_dir: where the backend keeps the AI notice recordings (AI_NOTICE_DIR), and the
         spoken waiting messages; waiting_dir: its waiting audio uploads (WAITING_AUDIO_DIR).
-        consult_bridge_factory: the Live session for a warm transfer's colleague leg (none: every consult declines)."""
+        consult_bridge_factory: the Live session for a warm transfer's colleague leg (none: every consult declines).
+        rooms: Asterisk's ConfBridge rooms (telephony/rooms.py), for meetings (none: no call can become one).
+        meetings_dir: each meeting's state, so a restart carries it on (none: a restart loses the meetings)."""
         self.backend = backend
         self.bridge_factory = bridge_factory
         self.transferer = transferer
@@ -81,6 +89,10 @@ class TelephonyService:
         self._consult_audio: dict[str, tuple[ConsultContext, float]] = {}  # leg AudioSocket UUID -> (consult, when)
         self._direct_audio: dict[str, float] = {}  # a takeover leg's AudioSocket UUID -> when; closed at once
         self.sessions: dict[str, CallSession] = {}  # call_uuid -> the call in progress, for commands from the dashboard
+        # Calls that became meetings (#57): their legs use this service's consults, and a record the backend didn't
+        # take is kept with the calls'.
+        self.meetings = MeetingRegistry(rooms, self, backend, timing=timing, store_dir=meetings_dir,
+                                        dead_letter_dir=dead_letter_dir) if rooms is not None else None
         self.pending: dict[str, CallContext] = {}
         self._registered_at: dict[str, float] = {}
         self._hung_up: dict[str, float] = {}  # calls the AI ended on purpose, until the dialplan asks
@@ -288,6 +300,49 @@ class TelephonyService:
             return "failed"
         return task.result()
 
+    # ------------------------------------------------------------------ meetings (#57): the dashboard's commands
+
+    async def meeting_add(self, cmd: dict) -> str:
+        """Add someone (control.py's validated meeting_add) to the call's meeting. A call Keeva is handling first
+        becomes one, with the presser's own phone (host_extension; without it "no_extension"). The registry's word for
+        the person added, or the call's ("host_no_answer", "busy", "off", "unavailable"), "ended" (the call ended
+        meanwhile) or "not_found"."""
+        call_uuid, by, user_id = cmd["call_uuid"], cmd["by"], cmd["user_id"]
+        given = cmd["target"]
+        target = Target(given["kind"], given["dial"], given["label"], given.get("number"))
+        if self.meetings is not None and call_uuid in self.meetings.meetings:
+            return await self.meetings.add(call_uuid, target, by=by, user_id=user_id)
+        session = self.sessions.get(call_uuid)
+        if session is None or self._stopping:
+            return "not_found"
+        if not cmd.get("host_extension"):
+            return "no_extension"
+        # The call's own task, which the call ending cancels: moving the caller into the room ends the call.
+        task = session.start_meeting_task(cmd["host_extension"], by=by, user_id=user_id)
+        await asyncio.wait({task})
+        if task.cancelled():
+            started = "started" if await session.became_meeting() else "ended"
+        elif task.exception() is not None:
+            log.error("Call %s: making it a meeting failed", call_uuid, exc_info=task.exception())
+            return "failed"
+        else:
+            started = task.result()
+        if started != "started":
+            return started
+        return await self.meetings.add(call_uuid, target, by=by, user_id=user_id)
+
+    async def meeting_drop(self, cmd: dict) -> str:
+        """Drop someone from the call's meeting, or Leave it (their own person): the registry's word, or "not_found"."""
+        if self.meetings is None:
+            return "not_found"
+        return await self.meetings.drop(cmd["call_uuid"], cmd["person_id"], by=cmd["by"], user_id=cmd["user_id"])
+
+    async def meeting_end(self, cmd: dict) -> str:
+        """End meeting: "ended", or "not_found"."""
+        if self.meetings is None:
+            return "not_found"
+        return await self.meetings.end(cmd["call_uuid"], by=cmd["by"])
+
     async def call_ended(self, env: dict[str, str]) -> dict[str, str]:
         """The dialplan's question once AudioSocket() returns with the caller still on the line: did the AI end
         this call on purpose? Then it hangs up. Otherwise (we don't know the call because we crashed or
@@ -344,7 +399,7 @@ class TelephonyService:
                                   self.transferer, self.summarizer, timing=self.timing.for_call(ctx.config),
                                   dead_letter_dir=self.dead_letter_dir,
                                   on_hang_up=lambda: self._mark_hung_up(call_uuid), notice=recording, consults=self,
-                                  waiting=self.waiting)
+                                  waiting=self.waiting, meetings=self.meetings)
             task = asyncio.current_task()
             self._active.add(task)
             self.sessions[call_uuid] = session
@@ -470,6 +525,10 @@ class TelephonyService:
                 task.cancel()
             if still_running:
                 await asyncio.wait(still_running, timeout=SHUTDOWN_FINISH_SECONDS)
+        if self.meetings is not None:
+            # After the calls, whose moves into a meeting finish first. The rooms carry on in Asterisk, and their state
+            # files are resumed at the next start.
+            await self.meetings.stop()
         # A call can finish before Asterisk's question about it arrives; answer those first.
         loop = asyncio.get_running_loop()
         deadline = loop.time() + SHUTDOWN_ENDED_QUERY_SECONDS
@@ -488,13 +547,26 @@ class TelephonyService:
         audio = await asyncio.start_server(self.handle_audiosocket, audiosocket_host, audiosocket_port)
         self._agi_server = agi
         servers = [agi, audio]
+        if self.meetings is not None:
+            # Meetings that were going on when the service stopped carry on (or are recorded, if their room emptied
+            # meanwhile): once calls are taken again, and before the dashboard's commands are.
+            try:
+                resumed = await self.meetings.resume()
+            except Exception:
+                log.exception("Couldn't look for meetings to carry on after the restart")
+            else:
+                if resumed:
+                    log.info("Carrying on %d meeting(s) from before the restart", resumed)
         if control_port:
             # The dashboard's commands to calls in progress. Without it calls still work; only taking them doesn't.
             try:
                 servers.append(await serve_control(control_port, control_secret, {
                     "put_through": lambda c: self.put_through(c["call_uuid"], c["extension"], c["by"], c["reason"]),
+                    "meeting_add": self.meeting_add,
+                    "meeting_drop": self.meeting_drop,
+                    "meeting_end": self.meeting_end,
                 }))
             except OSError:
                 log.exception("Couldn't listen for the dashboard's call commands on port %s; staff can't take live "
-                              "calls until this is fixed", control_port)
+                              "calls or hold meetings until this is fixed", control_port)
         return servers

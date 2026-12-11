@@ -30,6 +30,7 @@ from telephony.consult import ACCEPTED, DECLINED, NO_ANSWER, ConsultContext, Con
 from telephony import frustration
 from telephony.guard import extraction_attempt
 from telephony.hours import office_status
+from telephony.meetings import Meeting, MeetingRegistry, Target
 from telephony.gemini_audio_bridge import (
     INTENTS,
     INTERRUPTED,
@@ -233,7 +234,7 @@ class CallSession:
                  transferer: Transferer, summarizer: Summarizer, *, timing: Timing = Timing(),
                  dead_letter_dir: Path | None = None, on_hang_up: Callable[[], None] | None = None,
                  notice: bytes | None = None, consults: Consults | None = None,
-                 waiting: WaitingAudio | None = None) -> None:
+                 waiting: WaitingAudio | None = None, meetings: MeetingRegistry | None = None) -> None:
         """on_hang_up: called just before the audio connection closes on a call this session ended on purpose
         (see HANG_UP_REASONS), so the dialplan hangs up instead of ringing the fallback extension.
 
@@ -245,7 +246,10 @@ class CallSession:
         are refused and the AI offers to take a message.
 
         waiting: makes what the caller hears while they wait (telephony/waiting.py) from the call's settings; without
-        it, the hold tone."""
+        it, the hold tone.
+
+        meetings: the service's meetings (telephony/meetings.py), which Add someone on the dashboard turns this call
+        into (start_meeting_on_request); without it, the call can't become one."""
         self.ctx = ctx
         self.bridge = bridge
         self.reader = reader
@@ -258,6 +262,12 @@ class CallSession:
         self.on_hang_up = on_hang_up
         self.consults = consults
         self.waiting = waiting
+        self.meetings = meetings
+        # The call became this meeting (#57): the caller is in its room, or on their way there (_admitting). The
+        # meeting then sends the call's record, with its people, when it ends.
+        self.meeting_uuid: str | None = None
+        self._starting_meeting: asyncio.Task | None = None  # start_meeting_on_request, while it runs
+        self._admitting: asyncio.Task | None = None  # the caller's move into the room; outlives the call's own tasks
 
         self.info: dict[str, str] = {}
         self.voicemail_message: str | None = None
@@ -361,7 +371,9 @@ class CallSession:
             self._end_reason = self._end_reason or "shutdown"
 
         if cancelled or self._end_reason in ("connect_failed", "bridge_closed", "caller_pressed_0"):
-            if not self.transferred_to:
+            # Not a caller who is in a meeting's room, or on their way there: a move that fails leaves them in the
+            # dialplan, which rings the fallback extension itself.
+            if not self.transferred_to and not self.meeting_uuid:
                 await self._fallback_transfer()
         await self._teardown()
         payload = await self._finish()
@@ -399,9 +411,15 @@ class CallSession:
         """The AI's part of the call is over (the caller pressed 0 or hung up, the AI dropped out, the service is
         stopping): no tool may act on the call any more. A colleague still being asked about a warm transfer is let go
         first (a yes arriving now gets "decline" at /consult-result, so it can't Bridge() the caller while the fallback
-        Redirect moves them), and the try is recorded, before anything else happens to the caller."""
+        Redirect moves them), and the try is recorded, before anything else happens to the caller. So is a meeting
+        still being started (#57): the presser's phone stops ringing (an answered leg is hung up) and the meeting is
+        forgotten, so it can't move the caller either; once the caller is on their way to its room, that goes on."""
         if self._asking is not None:
             self._asking.close()
+        starting = self._starting_meeting
+        if starting is not None and not starting.done():
+            starting.cancel()
+            await asyncio.wait({starting})
         tools = self._tools
         if tools is not None and not tools.done():
             tools.cancel()
@@ -507,7 +525,8 @@ class CallSession:
                 "this line. Apologise briefly and offer to take a message.]"))
             return False
         log.info("Call %s: caller pressed 0 for a member of staff", self.ctx.call_uuid)
-        if self._end_reason != "transferred":  # e.g. during a no_input goodbye: they are there after all
+        # e.g. during a no_input goodbye: they are there after all. Not a caller being moved into a meeting's room.
+        if self._end_reason not in ("transferred", "meeting"):
             self._end_reason = "caller_pressed_0"
         self._outbuf.clear()  # stop talking; they are on their way to a person (the notice finishes first)
         return True
@@ -1251,6 +1270,119 @@ class CallSession:
             self._taking_over = False
             self._transferring = False
 
+    # ------------------------------------------------------------ the call becoming a meeting (#57)
+
+    def start_meeting_task(self, host_extension: str, *, by: str, user_id: int) -> asyncio.Task:
+        """start_meeting_on_request as the call's own task, so the call ending cancels it, and never whoever asked for
+        it. The caller's move into the room ends the call too: after a cancellation, became_meeting() says whether the
+        call became a meeting."""
+        task = asyncio.create_task(self.start_meeting_on_request(host_extension, by=by, user_id=user_id),
+                                   name="meeting")
+        self._side_tasks.add(task)
+        task.add_done_callback(self._side_tasks.discard)
+        return task
+
+    async def start_meeting_on_request(self, host_extension: str, *, by: str, user_id: int) -> str:
+        """Someone on the dashboard pressed Add someone: this call becomes a meeting (telephony/meetings.py). Keeva says
+        she's bringing a colleague in and the caller waits while the presser's own phone (host_extension) rings, where
+        answering is the yes that puts them in the meeting's room. Only once they're seen there is the caller moved in,
+        which ends this call's audio, and the meeting then records the call. Anything else leaves the caller with Keeva
+        and no meeting behind. `by` and `user_id` are who pressed it. Run it as start_meeting_task: the call ending
+        cancels whatever task runs it.
+
+        Returns "started", "host_no_answer", "busy" (Keeva is already putting the caller through, or the call is
+        ending), "off" (meetings are off for the organisation) or "unavailable" (this line can't hold one, or the room
+        didn't work)."""
+        if not self.ctx.config.get("meetings_enabled"):
+            return "off"
+        if self.meetings is None or not self.ctx.channel or not self.ctx.trunk:
+            return "unavailable"
+        if self._taking_over or self._transferring or self._asking is not None or self._end_reason \
+                or self.transferred_to:
+            return "busy"
+        self._taking_over = True  # Keeva can't move or end the call meanwhile
+        self._transferring = True  # the caller waits quietly while it rings; that isn't silence
+        self._starting_meeting = asyncio.current_task()  # the call ending stops it first (_stop_tools)
+        previous = self._end_reason
+        meeting = None
+        try:
+            await self._live(status="transferring")
+            await self._tell_ai("[System notice: a colleague is bringing someone into this call. Tell the caller in "
+                                "one short sentence that you're bringing a colleague in now, then stop speaking. "
+                                "Don't call any tools.]")
+            await self._drain(wait_for_speech=True)
+            await self._start_waiting(None)
+            # Who's calling and why, as the colleagues asked in are told; their legs get what a warm transfer's does.
+            brief = {**self._caller_details(), "caller_company": self.info.get("caller_company"),
+                     "reason": (self.info.get("intent") or "a general enquiry").replace("_", " ")}
+            settings = {k: self.ctx.config.get(k) for k in CONSULT_SETTINGS if self.ctx.config.get(k) is not None}
+            try:
+                meeting = self.meetings.create(self.ctx, asked_by=by, user_id=user_id, brief=brief, settings=settings)
+                rung = await self.meetings.ring(meeting, Target("host", host_extension, by), by=by, user_id=user_id,
+                                                direct=True)
+            except Exception:
+                log.exception("Call %s: ringing %s for a meeting failed", self.ctx.call_uuid, host_extension)
+                rung = "failed"
+            if rung == "added":
+                # The presser is in the room. Asterisk closes this call's audio as it moves the caller there, ending
+                # the call and this task with it, so the move is a task of its own (_finish waits for it).
+                self.meeting_uuid, self._end_reason = self.ctx.call_uuid, "meeting"
+                self._admitting = asyncio.create_task(self._admit(meeting, previous), name="meeting-admit")
+                if await asyncio.shield(self._admitting):
+                    log.info("Call %s: %s made it a meeting", self.ctx.call_uuid, by)
+                    return "started"
+                result = "unavailable"
+            else:  # nobody answered, or the room didn't work ("failed": the presser's leg was hung up)
+                if meeting is not None:
+                    await self._forget_meeting()
+                result = "unavailable" if rung == "failed" else "host_no_answer"
+            # Back to Keeva.
+            self._hold = True  # the caller is still waiting until she speaks
+            await self._live(status="in_progress")
+            notified = time.monotonic()
+            await self._tell_ai("[System notice: nobody answered, so the caller is still with you. Apologise briefly "
+                                "and carry on.]")
+            await self._until_the_ai_speaks(notified)  # the waiting audio carries on until Keeva is back
+            return result
+        except asyncio.CancelledError:
+            # The call is ending (the caller hung up or pressed 0, the AI dropped out, the service is stopping). Before
+            # the caller's move, the presser's phone stops ringing and the meeting is forgotten; once the caller is on
+            # their way to the room, _admit decides.
+            if meeting is not None and self.meeting_uuid is None:
+                await self._forget_meeting()
+            raise
+        finally:
+            self._hold = False
+            self._starting_meeting = None
+            if self.meeting_uuid is None:  # still Keeva's call, as it was
+                self._taking_over = False
+                self._transferring = False
+
+    async def _admit(self, meeting: Meeting, previous: str | None) -> bool:
+        """The caller's move into the meeting's room. Not there: the meeting is forgotten (the presser's leg hung up)
+        and the call is Keeva's again, with the ending it had."""
+        try:
+            if await self.meetings.admit_caller(meeting):
+                return True
+        except Exception:
+            log.exception("Call %s: moving the caller into the meeting failed", self.ctx.call_uuid)
+        self.meeting_uuid = None
+        if self._end_reason == "meeting":
+            self._end_reason = previous
+        await self.meetings.discard(self.ctx.call_uuid)
+        return False
+
+    async def _forget_meeting(self) -> None:
+        """The call isn't becoming a meeting: whoever was rung is hung up, and the meeting and its state file are gone,
+        even if the call ends meanwhile."""
+        await asyncio.shield(self.meetings.discard(self.ctx.call_uuid))
+
+    async def became_meeting(self) -> bool:
+        """Whether this call became a meeting, once the caller's move into its room (if one is under way) is decided."""
+        if self._admitting is not None:
+            await asyncio.wait({self._admitting})
+        return self.meeting_uuid is not None
+
     def _record_attempt(self, department: str | None, style: str, outcome: str, notes_due: bool,
                         person: str | None = None, *, dialled: str | None = None, contact: str | None = None,
                         by: str | None = None, reason: str | None = None) -> None:
@@ -1523,6 +1655,8 @@ class CallSession:
         return "abandoned"
 
     async def _finish(self) -> dict:
+        if self._admitting is not None:
+            await asyncio.wait({self._admitting})  # the caller's move into a meeting: the record depends on how it went
         self._hold = False  # a wait still open when the call ended (hung up, service restarting) counts up to here
         duration = int(time.monotonic() - self._t0)
         spoken = list(getattr(self.bridge, "transcripts", None) or [])
@@ -1592,6 +1726,12 @@ class CallSession:
             payload["transfer_wait_seconds"] = min(self.transfer_wait_seconds, 86400)
         if self.return_call:  # likewise: a caller a colleague missed-called (#58)
             payload["return_call"] = dict(self.return_call)
+        if self.meeting_uuid is not None:
+            # The caller is in the meeting's room (#57): the meeting sends this record, with its people, when it ends,
+            # and the live card is the meeting's now.
+            self.meetings.call_finished(self.ctx.call_uuid, payload)
+            log.info("Call %s finished: it became a meeting after %ss", self.ctx.call_uuid, duration)
+            return payload
         try:
             if not await self.backend.ingest(self.ctx.tenant_id, payload):
                 self._dead_letter(payload)

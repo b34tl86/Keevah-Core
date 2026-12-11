@@ -1,4 +1,5 @@
 from telephony.gemini_audio_bridge import GeminiLiveBridge
+from telephony.rooms import AsteriskRooms
 from telephony.server import build_service
 from telephony.service import TelephonyService
 from telephony.warm_transfer import AsteriskTransferer
@@ -12,6 +13,9 @@ def test_build_service_wires_real_components():
     assert isinstance(service, TelephonyService)
     assert isinstance(service.transferer, AsteriskTransferer)
     assert service.dead_letter_dir.name == "failed_ingest"
+    # Meetings (#57): ConfBridge rooms over the same AMI as transfers, the service's consults for the legs.
+    assert isinstance(service.meetings.rooms, AsteriskRooms) and service.meetings.consults is service
+    assert service.meetings.rooms._ami is service.transferer._ami
 
 
 def test_undelivered_call_records_go_to_the_log_folder(tmp_path):
@@ -19,6 +23,9 @@ def test_undelivered_call_records_go_to_the_log_folder(tmp_path):
 
     service = build_service(settings.model_copy(update={"log_dir": str(tmp_path)}))
     assert service.dead_letter_dir == tmp_path / "failed_ingest"
+    # A meeting's state, and a meeting record the backend didn't take, are kept beside them.
+    assert service.meetings.store_dir == tmp_path / "meetings"
+    assert service.meetings.dead_letter_dir == tmp_path / "failed_ingest"
 
 
 def test_the_telephony_log_is_written_to_the_log_folder(tmp_path, monkeypatch):

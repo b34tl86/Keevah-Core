@@ -20,7 +20,10 @@ from telephony.audiosocket import KIND_AUDIO, KIND_DTMF, KIND_HANGUP, encode_fra
 from telephony.call_session import CallContext, CallSession, Timing
 from telephony.consult import ConsultContext, ConsultResult
 from telephony.gemini_audio_bridge import INTERRUPTED, ToolCall
+from telephony.meetings import MeetingRegistry
+from telephony.rooms import room_name
 from telephony.summary import Notes
+from tests.meeting_fakes import FakeRooms
 
 UUID = "4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f60"
 CHANNEL = "PJSIP/acme-trunk-00000001"
@@ -248,7 +251,9 @@ def notice_audio(frames: int) -> bytes:
     return NOTICE_FRAME * frames
 
 
-def build(bridge=None, transferer=None, backend=None, dead_letter_dir=None, summarize=None, timing=FAST, notice=None):
+def build(bridge=None, transferer=None, backend=None, dead_letter_dir=None, summarize=None, timing=FAST, notice=None,
+          meetings=None):
+    """meetings: the line's MeetingRegistry (#57); the call's consults are then the registry's."""
     ctx = CallContext(
         call_uuid=UUID, tenant_id=7, caller_id="+15550001111", channel=CHANNEL, trunk="acme-pbx",
         config={"tenant_name": "Acme", "ai_persona_prompt": "Be kind.", "ai_fallback_extension": "100",
@@ -257,9 +262,11 @@ def build(bridge=None, transferer=None, backend=None, dead_letter_dir=None, summ
     )
     reader = asyncio.StreamReader()
     writer = FakeWriter()
+    extra = {"meetings": meetings} if meetings is not None else {}
     session = CallSession(
         ctx, bridge or FakeBridge(), reader, writer, backend or FakeBackend(), None,
-        summarize or summarizer, timing=timing, dead_letter_dir=dead_letter_dir, notice=notice, consults=FakeConsults(),
+        summarize or summarizer, timing=timing, dead_letter_dir=dead_letter_dir, notice=notice,
+        consults=meetings.consults if meetings is not None else FakeConsults(), **extra,
     )
     link(session, reader, transferer or FakeTransferer())
     return session, reader, writer
@@ -2227,3 +2234,294 @@ async def test_languages_are_null_without_a_summary():
     task = asyncio.create_task(session.run())
     hang_up(reader)
     assert (await asyncio.wait_for(task, 3))["languages"] is None
+
+
+# ------------------------------------------------------------------ Add someone: the call becomes a meeting (#57)
+
+
+HOST_EXTENSION = "1001"  # the presser's own phone
+STEPPING_OUT = ("[System notice: a colleague is bringing someone into this call. Tell the caller in one short sentence "
+                "that you're bringing a colleague in now, then stop speaking. Don't call any tools.]")
+STILL_WITH_YOU = "[System notice: nobody answered, so the caller is still with you. Apologise briefly and carry on.]"
+
+
+class MovingRooms(FakeRooms):
+    """FakeRooms moving the caller as Asterisk does: the Redirect takes their channel out of AudioSocket(), which
+    closes the call's audio connection (reader), and AMI's reply only comes after that."""
+
+    def __init__(self, reader=None, **kwargs):
+        super().__init__(**kwargs)
+        self.reader = reader
+
+    async def move_in(self, channel, room):
+        moved = await super().move_in(channel, room)
+        if moved and self.reader is not None:
+            self.reader.feed_eof()
+            await asyncio.sleep(0.02)
+        return moved
+
+
+def build_meeting(rooms=None, *, enabled=True, store=None, registry_timing=FAST, **kwargs):
+    """A call Keeva is handling on a line that can hold meetings: FakeRooms (MovingRooms by default) plays Asterisk's
+    rooms, and the presser's leg reaches the call's consults the way Asterisk reaches the service's."""
+    rooms = rooms if rooms is not None else MovingRooms()
+    consults = FakeConsults()
+    rooms.consults = consults
+    backend = kwargs.pop("backend", None) or FakeBackend()
+    registry = MeetingRegistry(rooms, consults, backend, timing=registry_timing, store_dir=store, poll_seconds=0.01)
+    session, reader, _ = build(kwargs.pop("bridge", None) or FakeBridge(), backend=backend, meetings=registry,
+                               **kwargs)
+    session.ctx.config.update({"meetings_enabled": enabled, "receptionist_name": "Keeva",
+                               "gemini_api_key": "secret-gemini-key-123"})
+    if isinstance(rooms, MovingRooms) and rooms.reader is None:
+        rooms.reader = reader
+    return session, reader, rooms
+
+
+async def talking(session):
+    """Run the call until Keeva is talking with the caller."""
+    call = asyncio.create_task(session.run())
+    await until(lambda: any(t.get_name() == "silence" for t in session._tasks))
+    return call
+
+
+def statuses(backend):
+    return [u["status"] for u in backend.live if "status" in u]
+
+
+async def test_add_turns_the_call_into_a_meeting(tmp_path):
+    """Add someone on a call Keeva is handling: Keeva steps out, the presser's own phone rings (answering is the yes),
+    and once they're in the room the caller is moved there, which ends the call's audio. The call's record is then the
+    meeting's to send, with its people, when it ends: nothing is ingested and the card isn't cleared."""
+    bridge = FakeBridge()
+    bridge.transcripts = [{"speaker": "caller", "text": "It's about invoice 4401.", "timestamp_ms": 1200}]
+    session, reader, rooms = build_meeting(bridge=bridge, store=tmp_path / "meetings")
+    backend, registry = session.backend, session.meetings
+    session.info["intent"] = "billing_question"
+    call = await talking(session)
+
+    task = session.start_meeting_task(HOST_EXTENSION, by="Sam Lee", user_id=5)
+    payload = await asyncio.wait_for(call, 3)
+    await asyncio.wait({task}, timeout=1)
+    try:
+        # The move closed the call's audio before AMI replied: the call's ending stopped its own task, and the meeting
+        # had started all the same.
+        assert task.cancelled() and await session.became_meeting()
+        assert rooms.rung[0]["dial"] == HOST_EXTENSION and rooms.moved == [(CHANNEL, room_name(UUID))]
+        assert STEPPING_OUT in bridge.notes and "transferring" in statuses(backend)
+        assert backend.ingested == [] and "ended" not in statuses(backend)
+        meeting = registry.meetings[UUID]
+        assert meeting.opened and meeting.call_payload == payload
+        assert payload["transcripts"] == bridge.transcripts and payload["end_reason"] == "meeting"
+        assert "transfer_attempts" not in payload  # the meeting's own record says who asked, and when
+        assert [(p.kind, p.state) for p in meeting.people] == [("caller", "in"), ("staff", "in")]
+        assert meeting.people[1].user_id == 5 and meeting.asked_by == "Sam Lee"
+        assert meeting.brief["reason"] == "billing question" and meeting.brief["number"] == "+15550001111"
+        assert meeting.settings["receptionist_name"] == "Keeva"
+        assert backend.live[-1]["status"] == "meeting"
+        assert rooms.hung_up == []  # nobody was hung up: both are in the room
+    finally:
+        await registry.stop()
+
+
+async def test_presser_no_answer_keeps_keeva(tmp_path):
+    bridge = FakeBridge()
+    store = tmp_path / "meetings"
+    session, reader, rooms = build_meeting(FakeRooms(answer={HOST_EXTENSION: False}), bridge=bridge, store=store)
+    call = await talking(session)
+
+    task = session.start_meeting_task(HOST_EXTENSION, by="Sam Lee", user_id=5)
+    assert await asyncio.wait_for(task, 3) == "host_no_answer"
+    assert rooms.rung and rooms.moved == []
+    assert bridge.notes[-2:] == [STEPPING_OUT, STILL_WITH_YOU]
+    assert statuses(session.backend)[-2:] == ["transferring", "in_progress"]
+    assert session.meetings.meetings == {} and not any(store.glob("*"))
+    assert not session.taking_over and not session._transferring and not session._hold
+    assert session._end_reason is None and not await session.became_meeting()
+
+    hang_up(reader)
+    payload = await asyncio.wait_for(call, 3)
+    assert session.backend.ingested == [(7, payload)] and "kind" not in payload
+    assert payload["end_reason"] == "caller_hangup"
+    assert_valid_ingest(payload)
+
+
+async def test_caller_hangs_up_while_presser_rings(tmp_path):
+    """Review Focus 1: the presser's phone stops ringing, no meeting is left behind, and the call is recorded once, as
+    an ordinary call."""
+    store = tmp_path / "meetings"
+    session, reader, rooms = build_meeting(FakeRooms(ring_gate=asyncio.Event()), store=store)
+    call = await talking(session)
+
+    task = session.start_meeting_task(HOST_EXTENSION, by="Sam Lee", user_id=5)
+    await until(lambda: rooms.rung)
+    assert (store / f"{UUID}.meeting.enc").exists()
+    hang_up(reader)
+    payload = await asyncio.wait_for(call, 3)
+    await asyncio.wait({task}, timeout=1)
+
+    host = rooms.rung[0]["channel_id"]
+    assert task.cancelled() and not await session.became_meeting()
+    assert rooms.cancelled == [host] and host in rooms.hung_up and CHANNEL not in rooms.hung_up
+    assert rooms.moved == [] and session.meetings.meetings == {} and not any(store.glob("*"))
+    assert session.backend.ingested == [(7, payload)] and "kind" not in payload
+    assert payload["end_reason"] == "caller_hangup" and payload["disposition"] != "transferred"
+    assert session.backend.live[-1]["status"] == "ended"
+    assert_valid_ingest(payload)
+
+
+async def test_caller_hangs_up_after_the_presser_answered(tmp_path):
+    """The presser has answered but isn't seen in the room yet when the caller hangs up: their leg is hung up too,
+    rather than left alone in an empty room."""
+    store = tmp_path / "meetings"
+    # The room never shows them, and looking for them takes longer than this test: only the hang-up can end it.
+    session, reader, rooms = build_meeting(FakeRooms(join_on_accept=False), store=store,
+                                           registry_timing=replace(FAST, consult_bridge=30.0))
+    call = await talking(session)
+
+    task = session.start_meeting_task(HOST_EXTENSION, by="Sam Lee", user_id=5)
+    await until(lambda: rooms.leg_results == ["accept"])  # answered, and on its way into the room
+    hang_up(reader)
+    payload = await asyncio.wait_for(call, 3)
+    await asyncio.wait({task}, timeout=1)
+
+    host = rooms.rung[0]["channel_id"]
+    await until(lambda: host in rooms.hung_up)
+    assert rooms.cancelled == []  # it had answered: not a ring given up, a leg hung up
+    assert rooms.moved == [] and session.meetings.meetings == {} and not any(store.glob("*"))
+    assert session.backend.ingested == [(7, payload)] and "kind" not in payload
+    assert_valid_ingest(payload)
+
+
+async def test_pressing_0_while_the_presser_rings_forgets_the_meeting_first(tmp_path):
+    """The caller presses 0 while the presser's phone rings: the ring stops and the meeting is forgotten before the
+    fallback moves the caller, so a late answer can't pull them into a room as well."""
+    session, reader, rooms = build_meeting(FakeRooms(ring_gate=asyncio.Event()), store=tmp_path / "meetings")
+    transferer, seen = session.transferer, []
+    redirect = transferer.redirect
+
+    async def redirecting(channel, extension, *, moh=None):
+        seen.append((list(session.meetings.meetings), list(rooms.hung_up)))
+        return await redirect(channel, extension, moh=moh)
+
+    transferer.redirect = redirecting
+    call = await talking(session)
+    task = session.start_meeting_task(HOST_EXTENSION, by="Sam Lee", user_id=5)
+    await until(lambda: rooms.rung)
+    reader.feed_data(encode_frame(KIND_DTMF, b"0"))
+    payload = await asyncio.wait_for(call, 3)
+    await asyncio.wait({task}, timeout=1)
+
+    assert seen == [([], [rooms.rung[0]["channel_id"]])]  # nothing left to move them, nobody left ringing
+    assert transferer.redirects == [(CHANNEL, "100")] and rooms.moved == []
+    assert payload["transferred_to_extension"] == "100" and "kind" not in payload
+    assert_valid_ingest(payload)
+
+
+@pytest.mark.parametrize("missing", ["meeting_context", "confbridge", "reporting"])
+async def test_old_dialplan_keeps_keeva(tmp_path, caplog, missing):
+    """Review Focus 2: an Asterisk without [keevah-meeting] (the presser's leg answers but never reaches /consult),
+    without app_confbridge (a yes, but the room never shows them) or without the reporting permission (the room
+    can't be read). The caller is never moved, the presser's leg is hung up, and Keeva carries on: "unavailable"."""
+    rooms = FakeRooms(reaches_consult=missing != "meeting_context", join_on_accept=missing != "confbridge")
+    rooms.fail_members = missing == "reporting"
+    store = tmp_path / "meetings"
+    bridge = FakeBridge()
+    session, reader, rooms = build_meeting(rooms, bridge=bridge, store=store)
+    call = await talking(session)
+
+    with caplog.at_level(logging.INFO, logger="telephony.meetings"):
+        result = await asyncio.wait_for(session.start_meeting_task(HOST_EXTENSION, by="Sam Lee", user_id=5), 5)
+    assert result == "unavailable"
+    host = rooms.rung[0]["channel_id"]
+    assert host in rooms.hung_up and rooms.moved == [] and CHANNEL not in rooms.hung_up
+    assert session.meetings.meetings == {} and not any(store.glob("*"))
+    assert bridge.notes[-1] == STILL_WITH_YOU and statuses(session.backend)[-1] == "in_progress"
+    assert not session.taking_over and not session._transferring and not session._hold
+    if missing == "meeting_context":
+        warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+        assert any("[keevah-meeting]" in w for w in warnings)
+
+    hang_up(reader)
+    payload = await asyncio.wait_for(call, 3)
+    assert session.backend.ingested == [(7, payload)] and "kind" not in payload
+    assert_valid_ingest(payload)
+
+
+async def test_redirect_fails_keeps_keeva(tmp_path):
+    """The presser is in the room, but Asterisk won't move the caller: the meeting is given up (the presser's leg hung
+    up) and Keeva carries on with the caller, the call's ending as it was."""
+    store = tmp_path / "meetings"
+    bridge = FakeBridge()
+    session, reader, rooms = build_meeting(bridge=bridge, store=store)
+
+    async def refuse(channel, room):
+        rooms.moved.append((channel, room))
+        return False
+
+    rooms.move_in = refuse
+    call = await talking(session)
+
+    assert await asyncio.wait_for(session.start_meeting_task(HOST_EXTENSION, by="Sam Lee", user_id=5), 3) \
+        == "unavailable"
+    host = rooms.rung[0]["channel_id"]
+    assert rooms.moved == [(CHANNEL, room_name(UUID))] and host in rooms.hung_up and CHANNEL not in rooms.hung_up
+    assert session.meetings.meetings == {} and not any(store.glob("*"))
+    assert session.meeting_uuid is None and session._end_reason is None
+    assert bridge.notes[-1] == STILL_WITH_YOU and statuses(session.backend)[-1] == "in_progress"
+    assert not session.taking_over and not session._transferring and not session._hold
+
+    hang_up(reader)
+    payload = await asyncio.wait_for(call, 3)
+    assert session.backend.ingested == [(7, payload)] and "kind" not in payload
+    assert payload["end_reason"] == "caller_hangup"
+    assert_valid_ingest(payload)
+
+
+async def test_meetings_off(tmp_path):
+    session, _, rooms = build_meeting(enabled=False)
+    assert await session.start_meeting_on_request(HOST_EXTENSION, by="Sam Lee", user_id=5) == "off"
+    assert rooms.rung == [] and session.backend.live == [] and session.meetings.meetings == {}
+
+    # A line that can't hold one: no trunk, no channel, no rooms.
+    session, _, rooms = build_meeting()
+    session.ctx.trunk = ""
+    assert await session.start_meeting_on_request(HOST_EXTENSION, by="Sam Lee", user_id=5) == "unavailable"
+    session, _, rooms = build_meeting()
+    session.ctx.channel = ""
+    assert await session.start_meeting_on_request(HOST_EXTENSION, by="Sam Lee", user_id=5) == "unavailable"
+    assert rooms.rung == []
+    session, _, _ = build(FakeBridge())
+    session.ctx.config["meetings_enabled"] = True
+    assert await session.start_meeting_on_request(HOST_EXTENSION, by="Sam Lee", user_id=5) == "unavailable"
+
+
+async def test_busy_while_taking_over(tmp_path):
+    bridge = FakeBridge()
+    session, reader, rooms = build_meeting(FakeRooms(ring_gate=asyncio.Event()), bridge=bridge,
+                                           transferer=FakeTransferer(answer=None))
+    call = await talking(session)
+
+    # Someone is taking the call: no meeting meanwhile.
+    taking = session.put_through_task("100", by="Alex", reason="taken")
+    await until(lambda: session.taking_over)
+    assert await session.start_meeting_on_request(HOST_EXTENSION, by="Sam Lee", user_id=5) == "busy"
+    assert rooms.rung == []
+    taking.cancel()
+    await asyncio.wait({taking})
+
+    # The other way round: while the presser's phone rings, neither Take call nor a second Add someone, and Keeva
+    # can't move or end the call.
+    starting = session.start_meeting_task(HOST_EXTENSION, by="Sam Lee", user_id=5)
+    await until(lambda: rooms.rung)
+    assert await session.put_through_on_request("100", by="Alex", reason="taken") == "busy"
+    assert await session.start_meeting_on_request("1002", by="Alex", user_id=6) == "busy"
+    bridge.tool("end_call")
+    await until(lambda: bridge.tool_results)
+    assert bridge.tool_results[-1][1]["done"] is False
+    assert len(rooms.rung) == 1
+
+    hang_up(reader)
+    await asyncio.wait_for(call, 3)
+    await asyncio.wait({starting}, timeout=1)
+    assert starting.done() and session.meetings.meetings == {}
