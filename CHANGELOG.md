@@ -6,6 +6,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- **A new layout for the Knowledge page.** Questions callers asked that couldn't be answered come first, documents, links and notes are tabs, and Ask Keevah stays beside them.
+
 ## [1.24.0] - 2026-12-11
 
 Ask Keevah how to use Keevah, give each organisation its own sign-in page, and keep dial-out PINs to those who manage dialling out.

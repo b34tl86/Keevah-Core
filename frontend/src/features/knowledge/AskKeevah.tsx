@@ -45,34 +45,16 @@ export function AskKeevah({ scope, organisation, route }: { scope: KnowledgeScop
       title="Ask Keevah"
       info="Ask what a caller might ask, to see the answer they would hear and the passages it came from."
     >
-      <form onSubmit={onSubmit} noValidate className="grid gap-x-2 gap-y-1.5 sm:grid-cols-[minmax(0,1fr)_auto]">
-        <Label htmlFor={`${id}-question`} className="sm:col-span-2">
-          Question
-        </Label>
-        <Input
-          id={`${id}-question`}
-          value={question}
-          onChange={(e) => setQuestion(e.target.value)}
-          maxLength={QUESTION_MAX}
-          autoComplete="off"
-          placeholder="Do you deliver on Saturdays?"
-          aria-invalid={problem ? true : undefined}
-          aria-describedby={problem ? `${id}-problem` : undefined}
-        />
-        <Button type="submit" disabled={ask.isPending}>
-          {ask.isPending ? "Asking…" : "Ask"}
-        </Button>
-        {problem && (
-          <p id={`${id}-problem`} role="alert" className="text-sm text-destructive sm:col-span-2">
-            {problem}
-          </p>
-        )}
-      </form>
 
       {/* Announced when it arrives; the same words a caller would hear. */}
-      <div aria-live="polite" aria-atomic="true" className="mt-4 empty:mt-0">
+      <div aria-live="polite" aria-atomic="true" className="space-y-3">
         {answer && (
-          <div className="space-y-2 rounded-md bg-muted px-4 py-3">
+          <p className="ml-auto w-fit max-w-[88%] rounded-xl rounded-br-sm bg-muted px-3 py-2 text-sm [overflow-wrap:anywhere]">
+            {ask.variables}
+          </p>
+        )}
+        {answer && (
+          <div className="mr-4 space-y-2 rounded-xl rounded-bl-sm border border-border px-3 py-2">
             <p className="max-w-prose text-sm whitespace-pre-line [overflow-wrap:anywhere]">
               {answer.found
                 ? answer.answer
@@ -115,6 +97,30 @@ export function AskKeevah({ scope, organisation, route }: { scope: KnowledgeScop
           </div>
         )}
       </div>
+
+      <form onSubmit={onSubmit} noValidate className="mt-4 grid grid-cols-[minmax(0,1fr)_auto] gap-x-2 gap-y-1.5">
+        <Label htmlFor={`${id}-question`} className="sr-only">
+          Question
+        </Label>
+        <Input
+          id={`${id}-question`}
+          value={question}
+          onChange={(e) => setQuestion(e.target.value)}
+          maxLength={QUESTION_MAX}
+          autoComplete="off"
+          placeholder="Do you deliver on Saturdays?"
+          aria-invalid={problem ? true : undefined}
+          aria-describedby={problem ? `${id}-problem` : undefined}
+        />
+        <Button type="submit" disabled={ask.isPending}>
+          {ask.isPending ? "Asking…" : "Ask"}
+        </Button>
+        {problem && (
+          <p id={`${id}-problem`} role="alert" className="text-sm text-destructive col-span-2">
+            {problem}
+          </p>
+        )}
+      </form>
     </KnowledgeSection>
   );
 }

@@ -23,7 +23,7 @@ export interface NoteDraft {
 
 /**
  * Short facts in the organisation's own words, newest first, added, edited and removed in place. A note wins over
- * documents and URL links. "Answer with a note" (under Couldn't answer) opens the add form here.
+ * documents and URL links. "Answer" (under Questions to answer) opens the add form here.
  */
 export function Notes({
   scope,
@@ -129,6 +129,7 @@ export function Notes({
       id="notes"
       title="Notes"
       flush
+      tabbed
       description="Up to 1,000 characters each and 100 in all."
       info="Short facts in your own words. A note wins over documents and URL links when they disagree."
     >

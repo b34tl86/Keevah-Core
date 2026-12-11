@@ -2,6 +2,7 @@
 // documents, URL links and notes, see what callers asked that it couldn't answer, and try questions. Super admins
 // pick the organisation with ?tenant_id=, passed on every call; viewers never reach this page (router + API).
 import { useQuery } from "@tanstack/react-query";
+import { Tabs } from "radix-ui";
 import { useMemo, useState } from "react";
 import { Link, Navigate, useLocation, useSearchParams } from "react-router";
 import { useUser } from "@/auth/auth";
@@ -27,6 +28,12 @@ import { UrlLinks } from "./UrlLinks";
 
 const PAGE_TITLE = "Knowledge";
 
+type Tab = "documents" | "links" | "notes";
+/** A link such as /settings/knowledge#notes opens that tab. */
+const tabFor = (hash: string): Tab => (hash === "#links" ? "links" : hash === "#notes" ? "notes" : "documents");
+const TAB =
+  "-mb-px border-b-3 border-transparent px-3 pt-2 pb-2 text-sm font-semibold text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 data-[state=active]:border-sidebar-primary data-[state=active]:text-foreground max-sm:min-h-11";
+
 export function KnowledgePage() {
   const user = useUser();
   const [params] = useSearchParams();
@@ -43,6 +50,12 @@ export function KnowledgePage() {
   // The open "Add a note" form, for this organisation only: switching organisation closes it.
   const [draft, setDraft] = useState<(NoteDraft & { tenantId: number }) | null>(null);
   useDocumentTitle(PAGE_TITLE);
+  const [tab, setTab] = useState<Tab>(() => tabFor(hash));
+  const [seenHash, setSeenHash] = useState(hash);
+  if (hash !== seenHash) {
+    setSeenHash(hash);
+    setTab(tabFor(hash));
+  }
 
   if (isSuper && tenantId === null) {
     if (!choosing) return <Navigate to="/settings/organisations" replace />;
@@ -115,34 +128,66 @@ export function KnowledgePage() {
   // knowledge.view alone reads it; adding, changing and removing need knowledge.edit (the API refuses it too).
   const canEdit = can(user, "knowledge.edit");
 
+  const documents = data.sources.filter((s) => s.kind === "document");
+  const links = data.sources.filter((s) => s.kind === "link");
+  const tabs: [Tab, string, number][] = [
+    ["documents", "Documents", documents.length],
+    ["links", "Links", links.length],
+    ["notes", "Notes", data.notes.length],
+  ];
+
   return (
-    <div className="space-y-6">
+    <div className="@container space-y-6">
       <PageHeader
         title={PAGE_TITLE}
         info={<HowItAnswers name={name} organisation={organisation} route={route} />}
         description={<SummaryLine summary={data.summary} name={name} organisation={organisation} ready={data.has_knowledge} />}
       />
-      <AskKeevah key={`ask-${key}`} scope={scope} organisation={organisation} route={route} />
-      <Documents key={`documents-${key}`} scope={scope} name={name} documents={data.sources.filter((s) => s.kind === "document")} canEdit={canEdit} />
-      <UrlLinks key={`links-${key}`} scope={scope} name={name} links={data.sources.filter((s) => s.kind === "link")} canEdit={canEdit} />
-      <Notes
-        key={`notes-${key}`}
-        scope={scope}
-        name={name}
-        notes={data.notes}
-        canEdit={canEdit}
-        draft={openDraft}
-        onAdd={() => setDraft({ tenantId, question: null })}
-        onClose={() => setDraft(null)}
-      />
-      <CouldntAnswer
-        key={`questions-${key}`}
-        scope={scope}
-        name={name}
-        questions={data.questions}
-        canEdit={canEdit}
-        onAnswer={(question) => setDraft({ tenantId, question })}
-      />
+      {/* One column on a narrow screen, in this order: what's waiting, trying a question, the material. */}
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 @4xl:grid-cols-[minmax(0,1fr)_22rem] @4xl:grid-rows-[auto_1fr]">
+        <CouldntAnswer
+          key={`questions-${key}`}
+          scope={scope}
+          name={name}
+          questions={data.questions}
+          canEdit={canEdit}
+          onAnswer={(question) => {
+            setTab("notes"); // the form opens there
+            setDraft({ tenantId, question });
+          }}
+        />
+        <div className="@4xl:sticky @4xl:top-20 @4xl:col-start-2 @4xl:row-span-2 @4xl:row-start-1">
+          <AskKeevah key={`ask-${key}`} scope={scope} organisation={organisation} route={route} />
+        </div>
+        <Tabs.Root value={tab} onValueChange={(value) => setTab(value as Tab)} className="min-w-0">
+          <Tabs.List aria-label="What it knows" className="flex gap-1 border-b border-border">
+            {tabs.map(([value, label, count]) => (
+              <Tabs.Trigger key={value} value={value} className={TAB}>
+                {label} <span className="font-normal tabular-nums">{count}</span>
+              </Tabs.Trigger>
+            ))}
+          </Tabs.List>
+          {/* All three stay mounted, so an upload's message or a half-typed note survives a change of tab. */}
+          <Tabs.Content value="documents" forceMount hidden={tab !== "documents"} className="pt-3">
+            <Documents key={`documents-${key}`} scope={scope} name={name} documents={documents} canEdit={canEdit} />
+          </Tabs.Content>
+          <Tabs.Content value="links" forceMount hidden={tab !== "links"} className="pt-3">
+            <UrlLinks key={`links-${key}`} scope={scope} name={name} links={links} canEdit={canEdit} />
+          </Tabs.Content>
+          <Tabs.Content value="notes" forceMount hidden={tab !== "notes"} className="pt-3">
+            <Notes
+              key={`notes-${key}`}
+              scope={scope}
+              name={name}
+              notes={data.notes}
+              canEdit={canEdit}
+              draft={openDraft}
+              onAdd={() => setDraft({ tenantId, question: null })}
+              onClose={() => setDraft(null)}
+            />
+          </Tabs.Content>
+        </Tabs.Root>
+      </div>
     </div>
   );
 }
