@@ -235,6 +235,21 @@ def _call_stored(db: Session, call) -> None:
         db.rollback()
 
 
+def _meeting_ended_alone(db: Session, tenant_id: int, call) -> None:
+    """A meeting that ended by itself (the last person left, or the line was lost) has no End click to audit it, so
+    the ingest does (#57). One that was ended on purpose was audited by the End route. Never loses the call."""
+    meeting = call.meeting
+    if call.kind != "meeting" or not meeting or meeting.get("end_reason") == "ended":
+        return
+    try:
+        audit_service.record(db, "meetings.ended", tenant_id=tenant_id, target_type="call", target_id=call.call_uuid,
+                             details={"reason": meeting["end_reason"], "people": len(meeting["people"])})
+        db.commit()
+    except Exception:
+        log.exception("Couldn't audit the end of meeting %s", call.call_uuid)
+        db.rollback()
+
+
 @router.post("/calls/ingest", response_model=CallLogOut, status_code=status.HTTP_201_CREATED)
 @limiter.exempt
 def ingest(
@@ -251,6 +266,7 @@ def ingest(
         response.status_code = status.HTTP_200_OK
     else:
         _call_stored(db, log)
+        _meeting_ended_alone(db, tenant_id, log)
         background_tasks.add_task(send_call_summary_job, tenant_id, log.id, db.get_bind())
         if (log.return_call or {}).get("outcome") == "message":
             background_tasks.add_task(send_return_call_message_job, tenant_id, log.id, db.get_bind())

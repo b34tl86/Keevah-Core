@@ -130,6 +130,8 @@ def run_migrations(eng: Engine) -> None:
         _ensure_column(conn, "tenants", "meetings_max_people", "INTEGER NOT NULL DEFAULT 6")
         _ensure_column(conn, "call_logs", "return_call", "JSON")
         _ensure_column(conn, "call_logs", "return_call_matched", "BOOLEAN NOT NULL DEFAULT 0")
+        _ensure_column(conn, "call_logs", "kind", "VARCHAR(10) NOT NULL DEFAULT 'call'")
+        _ensure_column(conn, "call_logs", "meeting", "JSON")
         _ensure_column(conn, "tenants", "email_include_transcript", "BOOLEAN NOT NULL DEFAULT 0")
         _ensure_column(conn, "tenants", "ai_notice_template", "TEXT")
         # Transfer options: per department, cold or warm and where the notes go; and a call's transfer attempts.
@@ -251,7 +253,8 @@ def run_migrations(eng: Engine) -> None:
         for name, cols in (("ix_call_logs_tenant_started", "tenant_id, started_at"),
                            ("ix_call_logs_tenant_department", "tenant_id, department"),
                            ("ix_call_logs_tenant_disposition", "tenant_id, disposition"),
-                           ("ix_call_logs_return_call_matched", "return_call_matched")) if has_calls else ():
+                           ("ix_call_logs_return_call_matched", "return_call_matched"),
+                           ("ix_call_logs_kind", "kind")) if has_calls else ():
             conn.execute(text(f"CREATE INDEX IF NOT EXISTS {name} ON call_logs ({cols})"))
         conn.commit()
 
