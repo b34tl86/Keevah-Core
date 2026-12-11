@@ -1,6 +1,6 @@
 // Meetings (#57): "Add someone" on a live call: a colleague, a department or an outside number.
 import { screen, waitFor } from "@testing-library/react";
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse } from "msw";
 import { server } from "@/test/msw";
 import { withCaps } from "@/test/caps";
 import { makeMe, renderPage } from "@/test/render";
@@ -38,12 +38,14 @@ function mockApi(
   options: Partial<LiveCallOptions> = {},
   choices: Partial<MeetingChoices> = {},
   answer: [number, object] = [200, { result: "added", label: "Sara Ali" }],
+  slow = false,
 ) {
   const posted: Array<{ url: URL; body: unknown }> = [];
   server.use(
     http.get("/api/live-calls/options", () => HttpResponse.json({ ...OPTIONS, ...options })),
     http.get("/api/live-calls/meeting-choices", () => HttpResponse.json({ ...CHOICES, ...choices })),
     http.post("/api/live-calls/:uuid/meeting/people", async ({ request }) => {
+      if (slow) await delay(300);
       posted.push({ url: new URL(request.url), body: await request.json() });
       return HttpResponse.json(answer[1], { status: answer[0] });
     }),
@@ -124,5 +126,31 @@ describe("Add someone", () => {
     await user.type(screen.getByLabelText("Phone number"), "12");
     await user.click(screen.getByRole("button", { name: "Call them in" }));
     expect(await screen.findByText("That doesn't look like a UAE number.")).toBeInTheDocument();
+  });
+
+  it("can be closed while ringing, the outcome still arrives, and a second add waits", async () => {
+    const posted = mockApi({}, {}, [200, { result: "added", label: "Sara Ali" }], true);
+    const { user } = renderDialog();
+    await user.click(await screen.findByRole("button", { name: "Add someone" }));
+    await user.selectOptions(await screen.findByLabelText("Which colleague"), "Sara Ali");
+    await user.click(screen.getByRole("button", { name: "Call them in" }));
+    expect(await screen.findByText(/Answer your phone first/)).toBeInTheDocument();
+    await user.click(screen.getAllByRole("button", { name: "Close" })[0]!);
+    expect(screen.queryByRole("dialog", { name: "Add someone" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add someone" })).toBeDisabled();
+    expect(await screen.findByText("Sara Ali joined.")).toBeInTheDocument();
+    expect(posted).toHaveLength(1);
+  });
+
+  it("is disabled while the call is being put through", async () => {
+    mockApi();
+    renderPage(<LiveCallDialog call={{ ...CALL, status: "transferring" }} open onOpenChange={() => {}} />, { me: me() });
+    expect(await screen.findByRole("button", { name: "Add someone" })).toBeDisabled();
+  });
+
+  it("is disabled when someone else is putting the call through", async () => {
+    mockApi();
+    renderPage(<LiveCallDialog call={{ ...CALL, taken_by: "Alex Kim" }} open onOpenChange={() => {}} />, { me: me() });
+    expect(await screen.findByRole("button", { name: "Add someone" })).toBeDisabled();
   });
 });

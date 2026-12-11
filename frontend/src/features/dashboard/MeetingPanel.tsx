@@ -1,5 +1,5 @@
 // The meeting on a live call (#57): who is in it and in what state, with Drop, Leave and End meeting.
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useAuth } from "@/auth/auth";
 import { useConfirm } from "@/components/common/confirm";
@@ -8,7 +8,7 @@ import { formatTime } from "@/lib/format";
 import { errorMessage } from "@/lib/errors";
 import type { LiveCall, LivePerson } from "@/types/api";
 import { AddSomeone } from "./AddSomeone";
-import { dropFromMeeting, endMeeting, leaveMeeting } from "./api";
+import { dropFromMeeting, endMeeting, leaveMeeting, liveCallOptionsQuery } from "./api";
 
 function stateText(person: LivePerson) {
   switch (person.state) {
@@ -31,6 +31,8 @@ export function MeetingPanel({ call }: { call: LiveCall }) {
   const { user } = useAuth();
   const confirm = useConfirm();
   const meeting = call.meeting;
+  // Drop, Leave and End need calls.meetings (the API refuses otherwise); without it the panel is a list to read.
+  const canAct = useQuery(liveCallOptionsQuery(call.tenant_id)).data?.can_meet === true;
   const act = useMutation({
     mutationFn: (run: () => Promise<unknown>) => run(),
     meta: { handlesErrors: true },
@@ -63,11 +65,11 @@ export function MeetingPanel({ call }: { call: LiveCall }) {
                 <p className="text-sm font-medium [overflow-wrap:anywhere]">{person.label}</p>
                 <p className="text-xs text-muted-foreground">{stateText(person)}</p>
               </div>
-              {mine ? (
+              {!canAct ? null : mine ? (
                 <Button type="button" variant="outline" className="min-h-11 shrink-0" disabled={act.isPending} onClick={() => act.mutate(() => leaveMeeting(call))}>
                   Leave
                 </Button>
-              ) : active && person.kind !== "caller" ? (
+              ) : active ? (
                 <Button
                   type="button"
                   variant="outline"
@@ -85,9 +87,9 @@ export function MeetingPanel({ call }: { call: LiveCall }) {
       </ul>
       <div className="grid gap-3 sm:flex sm:flex-wrap sm:items-start">
         <AddSomeone call={call} full={live >= meeting.max_people} />
-        <Button type="button" variant="destructive" className="min-h-11 w-full sm:w-auto" disabled={act.isPending} onClick={() => void end()}>
+        {canAct && <Button type="button" variant="destructive" className="min-h-11 w-full sm:w-auto" disabled={act.isPending} onClick={() => void end()}>
           End meeting
-        </Button>
+        </Button>}
       </div>
     </section>
   );

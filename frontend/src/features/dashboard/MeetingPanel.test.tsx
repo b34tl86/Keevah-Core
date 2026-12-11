@@ -34,7 +34,7 @@ const OPTIONS: LiveCallOptions = {
   meeting_max_people: 6,
 };
 
-function mockApi() {
+function mockApi(options: Partial<LiveCallOptions> = {}) {
   const calls: Array<{ method: string; url: URL }> = [];
   const record =
     (method: string, body: object) =>
@@ -43,7 +43,7 @@ function mockApi() {
       return HttpResponse.json(body);
     };
   server.use(
-    http.get("/api/live-calls/options", () => HttpResponse.json(OPTIONS)),
+    http.get("/api/live-calls/options", () => HttpResponse.json({ ...OPTIONS, ...options })),
     http.get("/api/live-calls/meeting-choices", () => HttpResponse.json({ staff: [], departments: [], outside: false })),
     http.delete("/api/live-calls/:uuid/meeting/people/:id", record("DELETE", { result: "dropped" })),
     http.post("/api/live-calls/:uuid/meeting/leave", record("LEAVE", { result: "left" })),
@@ -118,6 +118,20 @@ describe("Meeting panel", () => {
     const add = await screen.findByRole("button", { name: "Add someone" });
     expect(add).toBeDisabled();
     expect(screen.getByText("This meeting is full.")).toBeInTheDocument();
+  });
+
+  it("offers Drop on the caller too", async () => {
+    mockApi();
+    renderDialog(meeting());
+    expect(await screen.findByRole("button", { name: "Drop Jane Doe" })).toBeInTheDocument();
+  });
+
+  it("is a list to read without the meetings permission", async () => {
+    mockApi({ can_meet: false });
+    renderDialog(meeting());
+    await screen.findByRole("list", { name: "People in the meeting" });
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    for (const name of [/^Drop /, "Leave", "End meeting"]) expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
   });
 
   it("has no Take call or Send to fallback", async () => {
