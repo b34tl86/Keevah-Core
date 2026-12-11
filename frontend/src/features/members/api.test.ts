@@ -1,7 +1,7 @@
 import { http, HttpResponse } from "msw";
 import { server } from "@/test/msw";
 import { makeMember as member } from "@/test/roles";
-import { accessSummary, effectiveCaps, hasSwitches, membersApi, memberStatus, rolesApi } from "./api";
+import { accessSummary, effectiveCaps, EXTRA_ACCESS, withImpliedView, hasSwitches, membersApi, memberStatus, rolesApi } from "./api";
 
 describe("members api", () => {
   it("summarises access", () => {
@@ -22,6 +22,13 @@ describe("members api", () => {
       "Transcripts · All departments · Contacts: delete · Appointments",
     );
     expect(accessSummary({ ...base, extra_caps: [] })).toBe("Transcripts · All departments");
+    expect(accessSummary({ ...base, extra_caps: ["settings.sharing", "settings.staff"] })).toBe(
+      "Transcripts · All departments · Staff directory · Emailing calls",
+    );
+    expect(accessSummary({ ...base, extra_caps: ["guide.ask", "guide.view"] })).toBe("Transcripts · All departments · Ask for help");
+    expect(accessSummary({ ...base, extra_caps: ["guide.view"] })).toBe("Transcripts · All departments · About Keevah");
+    expect(withImpliedView(["guide.ask"])).toEqual(["guide.ask", "guide.view"]);
+    expect(EXTRA_ACCESS.filter((e) => e.cap.startsWith("guide.")).map((e) => e.label)).toEqual(["About Keevah", "Ask for help"]);
   });
 
   it("joins extra access into what they can do, with view implied", () => {
@@ -95,5 +102,52 @@ describe("members api", () => {
       "POST /api/tenants/7/members/5/two-step/reset",
       "DELETE /api/tenants/7/members/5",
     ]);
+  });
+});
+
+describe("effectiveCaps: the staff list", () => {
+  const all = { can_read_transcripts: true, can_export: true, departments: null };
+  it("comes with editing departments, and goes with a department limit unless given to the person", () => {
+    expect(effectiveCaps(["settings.departments"], false, all).has("settings.staff")).toBe(true);
+    expect(effectiveCaps(["settings.departments"], false, { ...all, departments: ["sales"] }).has("settings.staff")).toBe(false);
+    const own = { ...all, departments: ["sales"], extra_caps: ["settings.staff" as const] };
+    expect(effectiveCaps(["calls.view"], false, own).has("settings.staff")).toBe(true);
+  });
+
+  it("never narrows who calls can be emailed to, given to the person or in their role", () => {
+    const limited = { ...all, departments: ["sales"] };
+    expect(effectiveCaps(["calls.view"], false, { ...limited, extra_caps: ["settings.sharing"] }).has("settings.sharing")).toBe(true);
+    expect(effectiveCaps(["calls.view", "settings.sharing"], false, limited).has("settings.sharing")).toBe(true);
+    expect(effectiveCaps(["settings.departments"], false, all).has("settings.sharing")).toBe(false); // nothing brings it
+  });
+});
+
+// backend/permissions.py effective_caps: the What they can do panel must never claim more than the server allows.
+describe("effectiveCaps: the switches, as the server applies them", () => {
+  const all = { can_read_transcripts: true, can_export: true, departments: null };
+  const role = ["calls.view", "calls.export", "reports.view", "reports.export", "reports.schedule", "callers.data_requests"] as const;
+
+  it("takes caller data requests away with a department limit, since they span every department", () => {
+    expect(effectiveCaps(role, false, all).has("callers.data_requests")).toBe(true);
+    expect(effectiveCaps(role, false, { ...all, departments: ["sales"] }).has("callers.data_requests")).toBe(false);
+  });
+
+  it("takes report exports and schedules away with export off, not only call exports", () => {
+    const held = effectiveCaps(role, false, { ...all, can_export: false });
+    expect(held.has("calls.export")).toBe(false);
+    expect(held.has("reports.export")).toBe(false);
+    expect(held.has("reports.schedule")).toBe(false);
+    expect(held.has("reports.view")).toBe(true);
+  });
+
+  it("gives the role's own capabilities what they imply, as the server does (with_implied)", () => {
+    const held = effectiveCaps(["contacts.edit", "guide.ask"], false, all);
+    expect(held.has("contacts.view")).toBe(true);
+    expect(held.has("guide.view")).toBe(true);
+  });
+
+  it("leaves Owners and Admins every capability their role has, whatever the switches say", () => {
+    const held = effectiveCaps(role, true, { can_read_transcripts: false, can_export: false, departments: ["sales"] });
+    expect([...held].sort()).toEqual([...role].sort());
   });
 });

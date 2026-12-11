@@ -23,16 +23,18 @@ from backend.permissions import (
 from backend.schemas.tenant import SUPER_ADMIN_TENANT_FIELDS, TenantUpdate
 
 MANAGER = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_EXPORT, Cap.CALLS_MARK_RETURNED,
-           Cap.SETTINGS_VIEW, Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_HOURS, Cap.KNOWLEDGE_VIEW, Cap.KNOWLEDGE_EDIT,
+           Cap.SETTINGS_VIEW, Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_STAFF, Cap.SETTINGS_HOURS, Cap.KNOWLEDGE_VIEW, Cap.KNOWLEDGE_EDIT,
            Cap.CALLS_TAKE_OVER,  # sending a live call to the fallback (issue #16)
            Cap.CALLS_TAKE,  # and taking it to their own phone (issue #17)
            Cap.CALLS_BLOCK,  # blocking spam callers (issue #35)
            Cap.REPORTS_VIEW, Cap.REPORTS_EXPORT,  # ready-made reports (#49)
            Cap.REPORTS_BUILD,  # saved report templates
-           Cap.REPORTS_SCHEDULE}  # scheduled report emails (#49)
-STAFF = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_EXPORT, Cap.CALLS_MARK_RETURNED}
+           Cap.REPORTS_SCHEDULE,  # scheduled report emails (#49)
+           Cap.GUIDE_VIEW, Cap.GUIDE_ASK}  # About Keevah and Ask for help
+STAFF = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_EXPORT, Cap.CALLS_MARK_RETURNED,
+         Cap.GUIDE_VIEW, Cap.GUIDE_ASK}
 RECEPTIONIST = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_MARK_RETURNED,
-                Cap.CALLS_TAKE_OVER, Cap.CALLS_TAKE, Cap.CALLS_BLOCK}
+                Cap.CALLS_TAKE_OVER, Cap.CALLS_TAKE, Cap.CALLS_BLOCK, Cap.GUIDE_VIEW, Cap.GUIDE_ASK}
 
 
 def builtin(key: str) -> RoleSpec:
@@ -72,7 +74,7 @@ def test_switches_take_caps_away_from_everyone_but_owners_and_admins():
     assert effective_caps(builtin("staff"), Access(False, False, None)) == STAFF - {
         Cap.CALLS_TRANSCRIPTS, Cap.CALLS_EXPORT}
     assert effective_caps(builtin("manager"), Access(True, True, frozenset({"support"}))) == MANAGER - {
-        Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_HOURS}
+        Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_STAFF, Cap.SETTINGS_HOURS}
     assert effective_caps(builtin("owner"), Access(False, False, frozenset({"support"}))) == frozenset(Cap)
     assert effective_caps(custom(Cap.CALLS_EXPORT, Cap.CALLS_VIEW), Access(True, False, None)) == {Cap.CALLS_VIEW}
 
@@ -126,8 +128,9 @@ def test_every_tenant_update_field_has_a_capability():
     assert set(TENANT_FIELD_CAPS) == set(TenantUpdate.model_fields)
     assert {f for f, c in TENANT_FIELD_CAPS.items() if c is None} == SUPER_ADMIN_TENANT_FIELDS
     assert {f for f, c in TENANT_FIELD_CAPS.items() if c == Cap.SETTINGS_DEPARTMENTS} == {
-        "department_extensions", "department_options", "ai_fallback_extension", "staff_directory",
+        "department_extensions", "department_options", "ai_fallback_extension",
         "allow_live_transfer", "staff_extension_length", "staff_strip_prefixes", "staff_match_caller_name"}
+    assert TENANT_FIELD_CAPS["staff_directory"] == (Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_STAFF)  # either will do
     assert TENANT_FIELD_CAPS["opening_hours"] == Cap.SETTINGS_HOURS
     assert TENANT_FIELD_CAPS["ai_notice_template"] == Cap.SETTINGS_AI_NOTICE
     assert TENANT_FIELD_CAPS["time_zone"] == TENANT_FIELD_CAPS["pbx_host"] == Cap.SETTINGS_RECEPTION
@@ -172,11 +175,14 @@ def test_contacts_and_appointments_view_are_explained():
         "contacts.view", "contacts.edit", "contacts.delete", "appointments.view")
 
 
-def test_person_grantable_is_the_four_and_no_limited_built_in_has_them():
+def test_person_grantable_is_the_extras_and_no_limited_built_in_has_them():
     assert PERSON_GRANTABLE == (Cap.CONTACTS_VIEW, Cap.CONTACTS_EDIT, Cap.CONTACTS_DELETE, Cap.APPOINTMENTS_VIEW,
-                                Cap.BRANDING_MANAGE)
-    for key in ("manager", "receptionist", "staff"):
-        assert not ROLE_CAPS[key] & set(PERSON_GRANTABLE)
+                                Cap.BRANDING_MANAGE, Cap.SETTINGS_STAFF, Cap.SETTINGS_SHARING, Cap.GUIDE_VIEW,
+                                Cap.GUIDE_ASK)
+    # Managers already edit staff, and every built-in role holds the two help permissions
+    assert ROLE_CAPS["manager"] & set(PERSON_GRANTABLE) == {Cap.SETTINGS_STAFF, Cap.GUIDE_VIEW, Cap.GUIDE_ASK}
+    for key in ("receptionist", "staff"):
+        assert ROLE_CAPS[key] & set(PERSON_GRANTABLE) == {Cap.GUIDE_VIEW, Cap.GUIDE_ASK}
 
 
 def test_with_implied_adds_contacts_view_to_edit_or_delete():

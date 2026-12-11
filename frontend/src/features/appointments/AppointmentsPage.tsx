@@ -15,6 +15,8 @@ import { Card, CardContent } from "@/components/ui/card";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { RowBody } from "@/components/common/RowBody";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { tenantsQuery } from "@/features/tenants/api";
 import { parseTenantId } from "@/lib/params";
 import { pluralize } from "@/lib/format";
@@ -226,35 +228,38 @@ function CallLink({ appointment }: { appointment: Appointment }) {
 }
 
 function Rows({ items, busy }: { items: Appointment[]; busy: boolean }) {
+  const isMobile = useIsMobile();
   return (
     <div aria-busy={busy || undefined} className={cn("transition-opacity", busy && "opacity-60")}>
-      {/* Phones: a card per appointment. */}
-      <ul aria-label="Appointments" className="divide-y md:hidden">
-        {items.map((a) => (
-          <li key={a.id} className="space-y-1 p-(--card-spacing)">
-            <div className="flex items-start justify-between gap-3">
-              <p className="font-medium tabular-nums">{formatWhen(a.start_at, a.time_zone)}</p>
-              <StatusBadge status={a.status} />
-            </div>
-            <p className="wrap-break-word">{a.type_name}</p>
-            <p className="text-sm wrap-break-word text-muted-foreground">
-              {a.caller_name || "Unknown caller"}
-              {a.caller_number && (
-                <>
-                  {" · "}
-                  <PhoneNumber value={a.caller_number} />
-                </>
-              )}
-            </p>
-            {a.call_id !== null && (
-              <p className="text-sm">
-                <CallLink appointment={a} />
-              </p>
-            )}
-          </li>
-        ))}
-      </ul>
-      <Table aria-label="Appointments" className="hidden md:table">
+      {isMobile ? (
+        <ul aria-label="Appointments" className="divide-y divide-board-rule">
+          {items.map((a) => {
+            const when = formatWhen(a.start_at, a.time_zone);
+            return (
+              <li key={a.id}>
+                <RowBody
+                  to={a.call_id === null ? undefined : `/call-logs/${a.call_id}`}
+                  primary={<span className="tabular-nums">{when}</span>}
+                  secondary={a.type_name}
+                  tertiary={
+                    <>
+                      {a.caller_name || "Unknown caller"}
+                      {a.caller_number && (
+                        <>
+                          {" · "}
+                          <PhoneNumber value={a.caller_number} />
+                        </>
+                      )}
+                    </>
+                  }
+                  end={<StatusBadge status={a.status} />}
+                />
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+      <Table aria-label="Appointments">
         <TableHeader>
           <TableRow className="hover:bg-transparent">
             <TableHead scope="col" className="pl-(--card-spacing)">
@@ -288,6 +293,7 @@ function Rows({ items, busy }: { items: Appointment[]; busy: boolean }) {
           ))}
         </TableBody>
       </Table>
+      )}
     </div>
   );
 }

@@ -112,9 +112,9 @@ def require_role(roles: list[str]) -> Callable[..., User]:
     return dependency
 
 
-def org_scope(*caps: Cap, allow_platform: bool = False) -> Callable[..., OrgScope]:
+def org_scope(*caps: Cap, any_of: tuple[Cap, ...] = (), allow_platform: bool = False) -> Callable[..., OrgScope]:
     """The organisation this request is for and what the person may do there. tenant_id binds to the path when the
-    route has {tenant_id}, otherwise to the query. Checks every capability given."""
+    route has {tenant_id}, otherwise to the query. Checks every capability given, and one of any_of when it is set."""
 
     def dependency(
         request: Request,
@@ -126,6 +126,8 @@ def org_scope(*caps: Cap, allow_platform: bool = False) -> Callable[..., OrgScop
         scope = resolve_scope(db, user, tenant_id, allow_platform=allow_platform)
         for cap in caps:
             scope.require(cap)
+        if any_of and not any(scope.can(cap) for cap in any_of):
+            scope.require(any_of[0])  # the refusal, as for a single capability
         return scope
 
     return dependency

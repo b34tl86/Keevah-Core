@@ -1,5 +1,6 @@
 import {
   ActivityIcon,
+  BookOpenIcon,
   CalendarCheckIcon,
   ChartColumnIcon,
   LayoutDashboardIcon,
@@ -29,6 +30,8 @@ export interface NavItem {
 /** Settings opens for anyone who can use one of its organisation pages. */
 export const SETTINGS_CAPS: readonly Capability[] = [
   "settings.view",
+  "settings.staff", // the staff list, without the rest of settings
+  "settings.sharing", // who on the staff list a call can be emailed to (the Staff page)
   "knowledge.view",
   "members.view",
   "usage.view",
@@ -64,6 +67,7 @@ export const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
       { to: "/settings", label: "Settings", icon: SlidersHorizontalIcon, cap: SETTINGS_CAPS },
       { to: "/audit", label: "Audit log", icon: ScrollTextIcon, cap: "audit.view" },
       { to: "/system", label: "System health", icon: ActivityIcon, superOnly: true },
+      { to: "/about", label: "About Keevah", icon: BookOpenIcon, cap: "guide.view" },
     ],
   },
 ];

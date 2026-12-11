@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { ME_KEY, useUser } from "@/auth/auth";
 import { Section } from "@/components/common/Section";
 import { Button } from "@/components/ui/button";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
@@ -34,6 +35,7 @@ export function ExtensionSection() {
 
 function ExtensionField({ membership }: { membership: MembershipSummary }) {
   const id = useId();
+  const phoneButton = useIsMobile() ? "min-h-11" : undefined;
   const queryClient = useQueryClient();
   const [value, setValue] = useState(membership.extension ?? "");
   const [error, setError] = useState<string | null>(null);
@@ -73,7 +75,7 @@ function ExtensionField({ membership }: { membership: MembershipSummary }) {
             aria-invalid={!!error}
             aria-describedby={`${id}-hint${error ? ` ${id}-error` : ""}`}
           />
-          <Button type="submit" variant="outline" disabled={!changed || save.isPending}>
+          <Button type="submit" variant="outline" className={phoneButton} disabled={!changed || save.isPending}>
             {save.isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
             Save
           </Button>

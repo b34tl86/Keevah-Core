@@ -37,6 +37,21 @@ export interface Branding {
   color_sidebar: string | null;
   logo_light_url: string | null;
   logo_dark_url: string | null;
+  /** A key of THEME_KEYS (src/theme/themes.ts); "keevah" for an organisation that hasn't chosen one. */
+  theme: string;
+  /** The accent as each mode uses it, readable under the theme's accent text; null: none set. */
+  accent_light: string | null;
+  accent_dark: string | null;
+  /** fira_sans, inter, ibm_plex_sans, noto_sans, ibm_plex_sans_arabic or uploaded. */
+  font: string;
+  /** The uploaded font's @font-face files, when font is "uploaded". */
+  font_faces: BrandFontFace[];
+}
+
+/** One @font-face of the uploaded font: weight is "400", or "300 700" for a variable font. */
+export interface BrandFontFace {
+  url: string;
+  weight: string;
 }
 
 /** The organisation this tab is using, and what the person may do there. */
@@ -462,6 +477,9 @@ export interface WaitingAudio {
   unrecorded: string[];
 }
 
+/** Who on the staff directory "Email this call to a member" offers (backend tenants.staff_share_mode). */
+export type StaffShareMode = "off" | "domains" | "anyone";
+
 /** TenantOut. The AMI and SMTP passwords are write-only and never returned. */
 export interface Tenant {
   id: number;
@@ -502,6 +520,9 @@ export interface Tenant {
   staff_strip_prefixes?: string[];
   /** The caller ID name may name the person when the number matches nobody. */
   staff_match_caller_name?: boolean;
+  /** Who on the staff directory a call can be emailed to: nobody, staff at the Owners' and Admins' own domains (the
+   * default), or everyone with an address. */
+  staff_share_mode?: StaffShareMode;
   /** Staff calling from their extension can ask Keevah to dial a UAE number, after keying in their PIN. */
   dial_out_enabled: boolean;
   /** Staff may send a call in progress to the fallback extension from the dashboard. */
@@ -605,6 +626,8 @@ export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password" | "owner">>
   /** Up to 10, digits only. */
   staff_strip_prefixes?: string[];
   staff_match_caller_name?: boolean;
+  /** settings.sharing only; audited as tenant.staff_share_mode_changed. */
+  staff_share_mode?: StaffShareMode;
   dial_out_enabled?: boolean;
   allow_live_transfer?: boolean;
   return_calls_enabled?: boolean;
@@ -975,7 +998,7 @@ export interface Member {
   can_export: boolean;
   /** null: every department. A name the organisation no longer has stays until someone changes it. */
   departments: string[] | null;
-  /** Access added to their role for them alone: contacts.view, contacts.edit, contacts.delete, appointments.view. Sorted. */
+  /** Access added to their role for them alone: contacts.view, contacts.edit, contacts.delete, appointments.view, branding.manage, settings.staff, settings.sharing, guide.view, guide.ask. Sorted. */
   extra_caps: Capability[];
   /** Their own phone here, for Take call. */
   extension: string | null;

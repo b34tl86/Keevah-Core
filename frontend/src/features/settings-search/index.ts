@@ -18,7 +18,11 @@ const DEPARTMENT_WAITING = org("Departments", "/settings/departments", "settings
 const HOURS = org("Opening hours", "/settings/hours", "settings.hours");
 const TIMING = org("Call timing", "/settings/call-timing", "settings.reception");
 const DEPARTMENTS = org("Departments", "/settings/departments", "settings.departments");
+// The list is settings.staff alone; the PIN and the matching options are settings.departments, with settings.view.
+const STAFF_LIST: Page = { page: "Staff directory", path: "/settings/staff", who: "settings.staff", scoped: true };
 const STAFF = org("Staff directory", "/settings/staff", "settings.departments");
+// Who on the staff list a call can be emailed to: settings.sharing alone, like the list.
+const STAFF_SHARING: Page = { page: "Staff directory", path: "/settings/staff", who: "settings.sharing", scoped: true };
 const DIAL_OUT = org("Dialling out", "/settings/dial-out", "dial_out.manage");
 const EMAIL_SUMMARIES = org("Email summaries", "/settings/email-summaries", "settings.reception");
 const RETENTION = org("Data retention", "/settings/retention", "settings.reception");
@@ -66,7 +70,7 @@ export const SETTINGS: readonly Setting[] = [
   whole(HOURS, ["opening hours", "time zone", "schedule"]),
   whole(TIMING, ["call handling", "timings", "timeouts", "ring time"]),
   whole(DEPARTMENTS, ["routing", "transfer", "fallback"]),
-  whole(STAFF, ["people", "names", "extensions"]),
+  whole(STAFF_LIST, ["people", "names", "extensions"]),
   whole(DIAL_OUT, ["outside line", "call out", "pin"]),
   whole(EMAIL_SUMMARIES, ["email notifications", "summaries", "alerts"]),
   whole(RETENTION, ["privacy", "history", "delete"]),
@@ -318,10 +322,16 @@ export const SETTINGS: readonly Setting[] = [
     words: ["notes email", "handover", "transfer notes"],
   },
   {
-    ...STAFF,
+    ...STAFF_LIST,
     label: "Staff",
     id: "staff",
     words: ["people", "person", "employees", "colleagues", "directory", "names", "transfer"],
+  },
+  {
+    ...STAFF_SHARING,
+    label: "Who calls can be emailed to",
+    id: "staff-sharing",
+    words: ["email a call", "share a call", "send a call", "staff email", "gmail", "outlook", "domains"],
   },
   {
     ...STAFF,
@@ -450,7 +460,22 @@ export const SETTINGS: readonly Setting[] = [
 
   // ---- Organisation → Branding
   whole(BRANDING, ["logo", "colour", "color", "brand", "theme", "email footer", "white label", "appearance"]),
-  { ...BRANDING, label: "Colour", id: "brand-colour", words: ["brand colour", "brand color", "primary colour", "accent"] },
+  {
+    ...BRANDING,
+    label: "Theme",
+    id: "brand-theme",
+    words: ["themes", "palette", "look", "corporate blue", "emerald", "slate", "sand", "high contrast"],
+  },
+  { ...BRANDING, label: "Colours", id: "brand-colour", words: ["brand colour", "brand color", "primary colour", "colors"] },
+  { ...BRANDING, label: "Brand", section: "Colours", id: "brand-color", words: ["brand colour", "brand color", "button colour"] },
+  { ...BRANDING, label: "Accent", section: "Colours", id: "accent-color", words: ["accent colour", "accent color", "highlight colour"] },
+  { ...BRANDING, label: "Sidebar", section: "Colours", id: "sidebar-color", words: ["sidebar colour", "sidebar color", "menu colour"] },
+  {
+    ...BRANDING,
+    label: "Typeface",
+    id: "brand-typeface",
+    words: ["font", "fonts", "upload a font", "font file", "custom font", "woff", "woff2", "inter", "ibm plex", "noto", "arabic"],
+  },
   { ...BRANDING, label: "Email footer", id: "brand-footer", words: ["footer line", "signature", "address in emails"] },
   { ...BRANDING, label: "Logos", id: "brand-logos", words: ["upload logo", "dark logo", "picture", "image"] },
   { ...BRANDING, label: "Preview", id: "brand-preview", words: ["how it looks"] },

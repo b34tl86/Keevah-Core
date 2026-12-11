@@ -76,6 +76,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       P("settings.reception", "Edit reception settings"),
       P("settings.ai_notice", "Edit the AI notice"),
       P("settings.departments", "Edit departments"),
+      P("settings.staff", "Manage staff directory"),
       P("settings.hours", "Edit opening hours"),
       P("dial_out.manage", "Manage dialling out"),
       P("setup.run", "Run setup"),

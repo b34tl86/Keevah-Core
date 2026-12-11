@@ -25,3 +25,5 @@ CLAUDE.local.md
 restore-staging/
 .keevah-backup-*/
 *.before-restore-*
+# Generated from CHANGELOG.md by frontend/scripts/build-whats-new.mjs
+frontend/src/features/guide/whats-new.json

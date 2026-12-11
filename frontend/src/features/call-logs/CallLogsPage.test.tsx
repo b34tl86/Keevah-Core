@@ -3,6 +3,7 @@ import { http, HttpResponse } from "msw";
 import type { RouteObject } from "react-router";
 import { server } from "@/test/msw";
 import { makeCallLog, makeMe, makeTenant, renderRoutes } from "@/test/render";
+import { resetWidth, setWidth } from "@/test/width";
 import type { Me } from "@/types/api";
 import { CallDetailRoute } from "./CallDetailSheet";
 import { CallLogsPage } from "./CallLogsPage";
@@ -435,5 +436,20 @@ describe("CallLogsPage", () => {
     expect(await screen.findByRole("link", { name: "<script>alert(1)</script>" })).toBeInTheDocument();
     expect(screen.getByText('<img src="x" onerror="alert(1)"> · +971 50 123 4567')).toBeInTheDocument();
     expect(document.querySelector("script, img")).toBeNull();
+  });
+});
+
+describe("Export CSV tap target", () => {
+  afterEach(resetWidth);
+
+  it.each([
+    [375, true],
+    [1024, false],
+  ])("at %i px, min-h-11 is %s", async (width, expected) => {
+    setWidth(width);
+    mockCallLogList([makeCallLog()], 60);
+    renderCallLogs("/call-logs");
+    const link = await screen.findByRole("link", { name: "Export CSV" });
+    expect(link.classList.contains("min-h-11")).toBe(expected);
   });
 });

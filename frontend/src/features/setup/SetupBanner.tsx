@@ -6,6 +6,7 @@ import { Link } from "react-router";
 import { toast } from "sonner";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { setupQuery } from "./api";
 
 const storageKey = (tenantId: number) => `keevah.setup-banner-hidden.${tenantId}`;
@@ -30,6 +31,7 @@ function rememberHidden(tenantId: number): void {
 
 /** Key it by organisation: each one's banner is hidden on its own. */
 export function SetupBanner({ tenantId, isSuper }: { tenantId: number; isSuper: boolean }) {
+  const phoneButton = useIsMobile() ? "min-h-11" : undefined;
   const [hidden, setHidden] = useState(() => readHidden(tenantId));
   const setup = useQuery({ ...setupQuery(tenantId), enabled: !hidden });
   if (hidden || !setup.data) return null;
@@ -68,7 +70,7 @@ export function SetupBanner({ tenantId, isSuper }: { tenantId: number; isSuper: 
           {`Finish setting up Keevah: ${done} of ${total} done`}
         </Link>
       </div>
-      <Button variant="ghost" size="sm" onClick={hide}>
+      <Button variant="ghost" size="sm" className={phoneButton} onClick={hide}>
         Hide for now
       </Button>
     </section>

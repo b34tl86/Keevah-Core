@@ -4,6 +4,7 @@ import { ArrowDownIcon, ArrowUpIcon, ChevronsUpDownIcon, SearchIcon } from "luci
 import type { ReactNode, Ref } from "react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -24,6 +25,7 @@ export function SearchInput({
   inputRef?: Ref<HTMLInputElement>;
   className?: string;
 }) {
+  const phone = useIsMobile();
   return (
     <div className={cn("relative w-full", className)}>
       <SearchIcon
@@ -39,7 +41,7 @@ export function SearchInput({
         spellCheck={false}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="pl-8"
+        className={phone ? "min-h-11 pl-8" : "pl-8"}
       />
     </div>
   );
@@ -59,9 +61,10 @@ export function FilterSelect<V extends string>({
   options: ReadonlyArray<{ value: V; label: string }>;
   className?: string;
 }) {
+  const phone = useIsMobile();
   return (
     <Select value={value} onValueChange={(next) => onChange(next as V)}>
-      <SelectTrigger aria-label={label} className={cn("w-full sm:w-40", className)}>
+      <SelectTrigger aria-label={label} className={cn("w-full sm:w-40", phone && "min-h-11", className)}>
         <SelectValue />
       </SelectTrigger>
       <SelectContent>

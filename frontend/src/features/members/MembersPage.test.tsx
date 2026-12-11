@@ -1,9 +1,10 @@
+import { setWidth, resetWidth } from "@/test/width";
 import { screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import type { RouteObject } from "react-router";
 import { LegacyRedirect } from "@/components/layout/LegacyRedirect";
 import { withCaps } from "@/test/caps";
-import { server } from "@/test/msw";
+import { server, testFile } from "@/test/msw";
 import { makeMe, makeTenant, renderRoutes } from "@/test/render";
 import { builtinRoles, makeMember, mockRoles, ROLE_IDS } from "@/test/roles";
 import type { Me, Member, MemberInvite, MemberUpdate } from "@/types/api";
@@ -234,7 +235,8 @@ describe("MembersPage: extra access", () => {
   it("shows the fieldset for a Staff member and hides it for an Admin", async () => {
     const { user, dialog } = await openEdit();
     expect(within(dialog).getByText("Extra access")).toBeInTheDocument();
-    for (const name of ["View contacts", "Add and edit contacts", "Merge and delete contacts", "View appointments", "Manage branding"]) {
+    for (const name of ["View contacts", "Add and edit contacts", "Merge and delete contacts", "View appointments", "Manage branding",
+      "Manage staff directory", "Manage who calls can be emailed to"]) {
       expect(within(dialog).getByRole("checkbox", { name })).not.toBeChecked();
     }
     await user.selectOptions(within(dialog).getByLabelText("Role"), "Admin");
@@ -248,7 +250,9 @@ describe("MembersPage: extra access", () => {
       .getAllByRole("checkbox")
       .map((b) => b.id)
       .filter((id) => id.includes("-extra-"));
-    expect(boxes.map((id) => id.split("-extra-")[1])).toEqual(["contacts.view", "contacts.edit", "branding.manage"]);
+    expect(boxes.map((id) => id.split("-extra-")[1])).toEqual([
+      "contacts.view", "contacts.edit", "branding.manage", "settings.staff", "settings.sharing", "guide.view", "guide.ask",
+    ]);
   });
 
   it("ticks View when Add and edit is ticked, and keeps it while it's needed", async () => {
@@ -407,5 +411,159 @@ describe("MembersPage: find, filter and sort", () => {
     expect(screen.getByRole("searchbox", { name: "Find a member" })).toHaveValue("Ana");
     expect(has("Ben Okafor")).toBeNull();
     expect(screen.getByText("Showing 1 of 5")).toBeInTheDocument();
+  });
+});
+
+describe("MembersPage: uploading members (#51)", () => {
+  it("shows an Owner Upload list beside Invite someone", async () => {
+    mockApi();
+    render();
+    await screen.findByRole("row", { name: /Ana Kaya/ });
+    expect(screen.getByRole("button", { name: "Invite someone" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Upload list" })).toBeEnabled();
+  });
+
+  it("keeps Upload from a Manager who can't invite, who can still download the shown rows", async () => {
+    mockApi();
+    const { user } = render(makeMe("manager"));
+    await screen.findByRole("row", { name: /Ana Kaya/ });
+    expect(screen.queryByRole("button", { name: "Upload list" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Download" }));
+    expect(await screen.findByRole("menuitem", { name: "Shown rows (CSV)" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Template (CSV)" })).not.toBeInTheDocument();
+  });
+
+  it("refreshes the list after Apply", async () => {
+    const { asked } = mockApi();
+    server.use(
+      http.post("/api/tenants/:id/imports/members/preview", () =>
+        HttpResponse.json({
+          rows: [{ line: 2, status: "new", reason: null, values: { Name: "New Person", Email: "n@x.test" } }],
+          counts: { new: 1, update: 0, same: 0, error: 0 },
+          over_limit: 0,
+        }),
+      ),
+      http.post("/api/tenants/:id/imports/members/apply", () => HttpResponse.json({ added: 1, updated: 0, skipped: 0, errors: [] })),
+    );
+    const { user } = render();
+    await screen.findByRole("row", { name: /Ana Kaya/ });
+    const before = asked.length;
+    await user.click(screen.getByRole("button", { name: "Upload list" }));
+    await user.upload(await screen.findByLabelText(/choose a file/i), testFile(["Name,Email\nNew Person,n@x.test\n"], "m.csv", "text/csv"));
+    await user.click(await screen.findByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(asked.length).toBeGreaterThan(before));
+  });
+});
+
+describe("MembersPage: on phones (#56)", () => {
+  beforeEach(() => setWidth(375));
+  afterEach(() => resetWidth());
+
+  it("lists members as rows, not a table", async () => {
+    mockApi();
+    render();
+    const row = within((await screen.findByText("Ana Kaya")).closest("li")!);
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(row.getByText("ana.kaya@harbourline.test")).toBeInTheDocument();
+    expect(row.getByText("Staff")).toBeInTheDocument();
+    expect(row.getByText("Active")).toBeInTheDocument();
+    expect(row.getByText("Transcripts · Sales, Support")).toBeInTheDocument();
+  });
+
+  it("an owner's menu for an active member lists Edit, Switch off and Remove", async () => {
+    mockApi();
+    const { user } = render();
+    await user.click(await screen.findByRole("button", { name: "Actions for Ana Kaya" }));
+    expect(await screen.findByRole("menuitem", { name: "Edit" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Switch off" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Remove" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Resend invite" })).toBeNull();
+  });
+
+  it("an invited member's menu has Resend invite", async () => {
+    mockApi([owner, member({ ...invited, can_resend: true })]);
+    const { user } = render();
+    await user.click(await screen.findByRole("button", { name: "Actions for Ben Okafor" }));
+    expect(await screen.findByRole("menuitem", { name: "Resend invite" })).toBeInTheDocument();
+  });
+
+  it("a switched-off member's menu has Switch on", async () => {
+    mockApi();
+    const { user } = render();
+    await user.click(await screen.findByRole("button", { name: "Actions for Dev Shah" }));
+    expect(await screen.findByRole("menuitem", { name: "Switch on" })).toBeInTheDocument();
+  });
+
+  it("a row with nothing to do has no menu button", async () => {
+    mockApi([member({ user_id: 1, full_name: "Me Myself", can_manage: false, can_resend: false }), ana]);
+    render();
+    await screen.findByText("Me Myself");
+    expect(screen.getByText("(you)")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Actions for Me Myself" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Actions for Ana Kaya" })).toBeInTheDocument();
+  });
+
+  it("Edit opens the member dialog, and Escape returns focus to the row's menu button", async () => {
+    mockApi();
+    const { user } = render();
+    const button = await screen.findByRole("button", { name: "Actions for Ana Kaya" });
+    await user.click(button);
+    await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(button).toHaveFocus());
+  });
+
+  it("Remove asks, and confirming sends the DELETE", async () => {
+    mockApi();
+    const deleted: string[] = [];
+    server.use(
+      http.delete("/api/tenants/:id/members/:userId", ({ params }) => {
+        deleted.push(String(params.userId));
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { user } = render();
+    await user.click(await screen.findByRole("button", { name: "Actions for Ana Kaya" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Remove" }));
+    expect(deleted).toEqual([]);
+    await user.click(await screen.findByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(deleted).toEqual(["5"]));
+  });
+
+  it("Sort by Name sorts A to Z", async () => {
+    mockApi();
+    const { user } = render();
+    await screen.findByText("Ana Kaya");
+    expect(screen.getByText("Sort by")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^Name/ }));
+    const names = screen.getAllByRole("listitem").map((li) => li.textContent ?? "");
+    const order = ["Ana Kaya", "Ben Okafor", "Cara Lim", "Dev Shah", "Owner Person"].map((n) => names.findIndex((t) => t.includes(n)));
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(order[0]).toBeGreaterThanOrEqual(0);
+  });
+
+  it("keeps the table from 768 px up", async () => {
+    resetWidth();
+    setWidth(1024);
+    mockApi();
+    render();
+    expect(await screen.findByRole("table", { name: "Members" })).toBeInTheDocument();
+  });
+});
+
+describe("MembersPage: Invite someone tap target", () => {
+  afterEach(() => resetWidth());
+
+  it.each([
+    [375, true],
+    [1024, false],
+  ])("at %i px, min-h-11 is %s", async (width, expected) => {
+    setWidth(width);
+    mockApi();
+    render();
+    const button = await screen.findByRole("button", { name: "Invite someone" });
+    expect(button.classList.contains("min-h-11")).toBe(expected);
   });
 });

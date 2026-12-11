@@ -98,6 +98,15 @@ export const routes: RouteObject[] = [
           { path: "audit", lazy: async () => ({ Component: (await import("@/features/audit/AuditLogPage")).AuditLogPage }) },
         ],
       },
+      // About Keevah (#62): getting started, what Keevah can do and what's new.
+      {
+        element: <RequireCap cap="guide.view" />,
+        children: [
+          { path: "about", lazy: async () => ({ Component: (await import("@/features/guide/GuidePage")).GuidePage }) },
+          { path: "about/guide", lazy: async () => ({ Component: (await import("@/features/guide/ManualIndexPage")).ManualIndexPage }) },
+          { path: "about/guide/:anchor", lazy: async () => ({ Component: (await import("@/features/guide/ManualPage")).ManualPage }) },
+        ],
+      },
       {
         element: <RequireCap cap="reports.view" />,
         children: [
@@ -133,7 +142,7 @@ export const routes: RouteObject[] = [
               // The organisation's settings, a page per job (features/settings/pages.ts). Listed here so the router
               // doesn't load the settings form up front.
               {
-                element: <RequireCap cap="settings.view" />,
+                element: <RequireCap cap={["settings.view", "settings.staff", "settings.sharing"]} />,
                 children: SETTINGS_PAGE_SLUGS.map((slug) => ({
                 path: slug,
                 lazy: async () => {

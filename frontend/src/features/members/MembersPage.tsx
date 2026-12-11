@@ -6,7 +6,7 @@ import { useMemo, useRef, useState } from "react";
 import { Navigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { useUser } from "@/auth/auth";
-import { RoleBadge, StateWord, type StateTone } from "@/components/common/badges";
+import { RoleBadge, StateWord } from "@/components/common/badges";
 import { useConfirm } from "@/components/common/confirm";
 import { PageHeader, useDocumentTitle } from "@/components/common/PageHeader";
 import { EmptyState, ErrorState } from "@/components/common/states";
@@ -14,11 +14,14 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ListToolbar } from "@/components/common/ListToolbar";
+import { SortBar } from "@/components/common/SortBar";
 import { SortHeader } from "@/components/common/SortHeader";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { ImportMenu } from "@/features/imports/ImportDialog";
 import { signInOptionsQuery } from "@/features/login/api";
 import { tenantQuery, tenantsQuery } from "@/features/tenants/api";
 import { SkeletonRows } from "@/features/users/table-parts";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { useListControls, type FilterDef } from "@/hooks/use-list-controls";
 import { can } from "@/lib/capabilities";
 import { errorMessage } from "@/lib/errors";
@@ -26,8 +29,9 @@ import { refocusSoon } from "@/lib/focus";
 import { formatDateTime, humanize } from "@/lib/format";
 import { parseTenantId } from "@/lib/params";
 import type { Member } from "@/types/api";
-import { accessSummary, memberKeys, membersApi, membersQuery, memberStatus, ROLE_ORDER } from "./api";
+import { accessSummary, memberKeys, membersApi, membersQuery, memberStatus, ROLE_ORDER, STATUS_TONE } from "./api";
 import { MemberDialog } from "./MemberDialog";
+import { MemberRows } from "./MemberRows";
 
 const PAGE_TITLE = "Members";
 
@@ -46,13 +50,6 @@ const SORTERS: Record<MemberSort, (m: Member) => string | number | null> = {
 const INITIAL_SORT: { key: MemberSort; direction: "asc" | "desc" } = { key: "role", direction: "asc" };
 const searchText = (m: Member) =>
   [m.full_name, m.email, m.role_name, m.extension ?? "", ...(m.departments ?? []).flatMap((d) => [d, humanize(d)])].join(" ");
-
-const STATUS_TONE: Record<ReturnType<typeof memberStatus>, StateTone> = {
-  Active: "success",
-  Invited: "progress",
-  "Invite failed": "danger",
-  "Switched off": "neutral",
-};
 
 export function MembersPage() {
   const me = useUser();
@@ -81,8 +78,18 @@ export function MembersPage() {
   return <Members key={tenantId} tenantId={tenantId} />;
 }
 
+/** A member as the Members upload columns name them. */
+const memberRecord = (m: Member): Record<string, string> => ({
+  Name: m.full_name,
+  Email: m.email,
+  Role: m.role_name,
+  Extension: m.extension ?? "",
+  Departments: m.full_access || m.departments === null ? "" : m.departments.join("; "),
+});
+
 function Members({ tenantId }: { tenantId: number }) {
   const me = useUser();
+  const isMobile = useIsMobile();
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const members = useQuery(membersQuery(tenantId));
@@ -214,11 +221,24 @@ function Members({ tenantId }: { tenantId: number }) {
     if (ok) remove.mutate(member);
   };
 
-  const inviteAction = canInvite && (
-    <Button ref={inviteButton} onClick={(e) => open(null, e.currentTarget)}>
+  const inviteButtonEl = canInvite && (
+    <Button ref={inviteButton} className={isMobile ? "min-h-11" : undefined} onClick={(e) => open(null, e.currentTarget)}>
       <PlusIcon data-icon="inline-start" aria-hidden="true" />
       Invite someone
     </Button>
+  );
+  // Upload and its downloads are for people who can invite and see members (the routes need both); anyone who sees
+  // the list can download the rows shown.
+  const inviteAction = (
+    <div className="flex flex-wrap items-start gap-2">
+      <ImportMenu
+        tenantId={tenantId}
+        list="members"
+        canChange={canInvite && can(me, "members.view")}
+        shown={members.data ? controls.visible.map(memberRecord) : undefined}
+      />
+      {inviteButtonEl}
+    </div>
   );
 
   return (
@@ -226,7 +246,7 @@ function Members({ tenantId }: { tenantId: number }) {
       <PageHeader
         title={PAGE_TITLE}
         description={`The people who use Keevah for ${organisation}, their role and what they can see.`}
-        actions={inviteAction || undefined}
+        actions={inviteAction}
       />
 
       <Card className="gap-0 py-0">
@@ -244,8 +264,28 @@ function Members({ tenantId }: { tenantId: number }) {
         ) : (
           <>
             <div className="p-(--card-spacing) pb-2">
-              <ListToolbar controls={controls} searchLabel="Find a member" />
+              <ListToolbar controls={controls} searchLabel="Find a member" noun="members" />
             </div>
+          {isMobile ? (
+            <>
+              <div className="px-(--card-spacing)">
+                <SortBar controls={controls} columns={Object.entries(SORT_LABELS) as [MemberSort, string][]} />
+              </div>
+              {controls.visible.length === 0 ? (
+                <p className="py-8 text-center text-muted-foreground">No members match.</p>
+              ) : (
+                <MemberRows
+                  rows={controls.visible}
+                  meId={me.id}
+                  onEdit={(m, trigger) => open(m, trigger)}
+                  onResend={(m) => resend.mutate(m)}
+                  onSwitchOff={(m, trigger) => void onSwitchOff(m, trigger)}
+                  onSwitchOn={(m) => setActive.mutate({ member: m, on: true })}
+                  onRemove={(m, trigger) => void onRemove(m, trigger)}
+                />
+              )}
+            </>
+          ) : (
           <Table aria-label="Members">
             <TableHeader>
               <TableRow className="hover:bg-transparent">
@@ -316,6 +356,7 @@ function Members({ tenantId }: { tenantId: number }) {
               })}
             </TableBody>
           </Table>
+          )}
           </>
         )}
       </Card>

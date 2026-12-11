@@ -55,3 +55,7 @@ __all__ += ["OutboundCall", "ReturnCallLink"]
 from backend.models.brand_logo import BrandLogo  # noqa: E402 - branding per organisation (#22)
 
 __all__ += ["BrandLogo"]
+
+from backend.models.brand_font import BrandFont  # noqa: E402 - uploaded fonts (#22, themes)
+
+__all__ += ["BrandFont"]

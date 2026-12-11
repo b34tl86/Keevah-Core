@@ -65,6 +65,10 @@ class Tenant(Base):
     staff_extension_length: Mapped[int | None] = mapped_column(Integer, nullable=True)
     staff_strip_prefixes: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")
     staff_match_caller_name: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # Who on the staff list "Email this call to a member" offers (routers/call_logs.py _StaffGate): "off", nobody;
+    # "domains", an address at a domain an Owner or Admin signs in with, never a public provider (v1.23.0's rule, and
+    # every organisation's until it is changed); "anyone", any plain address. Changed with settings.sharing.
+    staff_share_mode: Mapped[str] = mapped_column(String(10), default="domains", server_default="domains")
     # Staff calling from their extension may ask Keevah to dial a UAE number, after their PIN (models/staff_pin.py).
     # Off until the organisation turns it on: the calls are on its phone bill.
     dial_out_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
@@ -102,6 +106,11 @@ class Tenant(Base):
     branding_allowed: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     brand_color: Mapped[str | None] = mapped_column(String(7), nullable=True, default=None)  # "#rrggbb", lower case
     email_footer: Mapped[str | None] = mapped_column(String(200), nullable=True, default=None)  # one line, plain text
+    theme: Mapped[str] = mapped_column(String(20), default="keevah", server_default="keevah")  # a key of services.themes
+    accent_color: Mapped[str | None] = mapped_column(String(7), nullable=True, default=None)  # "#rrggbb", lower case
+    sidebar_color: Mapped[str | None] = mapped_column(String(7), nullable=True, default=None)  # "#rrggbb", lower case
+    font: Mapped[str] = mapped_column(String(24), default="fira_sans", server_default="fira_sans")  # themes.FONT_KEYS
+    signin_welcome: Mapped[str | None] = mapped_column(String(120), nullable=True, default=None)  # set from PR 2
 
     # Who gets this organisation's call summaries.
     notification_email: Mapped[str | None] = mapped_column(String(254), nullable=True)

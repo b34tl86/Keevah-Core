@@ -20,6 +20,7 @@ from backend.database import Base, utcnow
 from backend.models import (
     ApiToken,
     AuditEvent,
+    BrandFont,
     BrandLogo,
     CallLog,
     CallTally,
@@ -161,6 +162,8 @@ def populate(db, tenant, tag: str) -> dict:
                      answered=False, pbx_call_id=f"1.{tag}"),  # #58
         ReturnCallLink(tenant_id=tenant.id, state="connected"),
         BrandLogo(tenant_id=tenant.id, variant="light", content_type="image/png", data=b"png-bytes"),  # #22
+        BrandFont(tenant_id=tenant.id, slot="400", data=b"wOF2-bytes", sha256="ab" * 32, weight_min=400, weight_max=400,
+                  filename="Brand.woff2"),  # #22: uploaded fonts
         WaitingAudioFile(tenant_id=tenant.id, kind="music", name="Jingle.wav", key="ab" * 32, duration_ms=2000,
                          rights_confirmed=True),
         AuditEvent(action="tenant.created", tenant_id=tenant.id, target_type="tenant", target_id=str(tenant.id),

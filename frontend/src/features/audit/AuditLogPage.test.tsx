@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
+import { resetWidth, setWidth } from "@/test/width";
 import { http, HttpResponse } from "msw";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { server } from "@/test/msw";
 import { makeMe, makeTenant, renderPage } from "@/test/render";
 import type { AuditEvent, AuditPage } from "./api";
@@ -84,5 +85,60 @@ describe("AuditLogPage", () => {
     mockEvents([]);
     renderPage(<AuditLogPage />, { path: "/audit", me: makeMe("admin") });
     expect(await screen.findByText("Nothing recorded yet")).toBeInTheDocument();
+  });
+});
+
+describe("AuditLogPage: on phones (#56)", () => {
+  beforeEach(() => setWidth(375));
+  afterEach(() => resetWidth());
+
+  it("lists events as rows, not a table", async () => {
+    mockEvents();
+    renderPage(<AuditLogPage />, { path: "/audit", me: makeMe("admin") });
+    await screen.findByText("Sign-in failed");
+    expect(screen.queryByRole("table")).toBeNull();
+    const row = screen.getByText("Sign-in failed").closest("li")!;
+    expect(within(row).getByText(/mallory@acme.test/)).toBeInTheDocument();
+    expect(within(row).getByText("Failed")).toBeInTheDocument();
+  });
+
+  it("filters by outcome in the sheet and removes it with the chip", async () => {
+    const seen = mockEvents();
+    const { user } = renderPage(<AuditLogPage />, { path: "/audit", me: makeMe("admin") });
+    await screen.findByText("Sign-in failed");
+    await user.click(screen.getByRole("button", { name: "Filter" }));
+    await user.click(await screen.findByRole("combobox", { name: "Filter by outcome" }));
+    await user.click(await screen.findByRole("option", { name: "Failed" }));
+    await waitFor(() => expect(seen.at(-1)!.get("outcome")).toBe("failure"));
+    await user.click(screen.getByRole("button", { name: "Show events" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByText("Outcome:")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Remove filter: Outcome" }));
+    await waitFor(() => expect(seen.at(-1)!.get("outcome")).toBeNull());
+  });
+});
+
+describe("AuditLogPage: at 1024 px", () => {
+  beforeEach(() => setWidth(1024));
+  afterEach(() => resetWidth());
+  it("still has the table", async () => {
+    mockEvents();
+    renderPage(<AuditLogPage />, { path: "/audit", me: makeMe("admin") });
+    expect(await screen.findByRole("table", { name: "Audit log" })).toBeInTheDocument();
+  });
+});
+
+describe("AuditLogPage: find box tap target", () => {
+  afterEach(() => resetWidth());
+
+  it.each([
+    [375, true],
+    [1024, false],
+  ])("at %i px, min-h-11 is %s", async (width, expected) => {
+    setWidth(width);
+    mockEvents();
+    renderPage(<AuditLogPage />, { path: "/audit", me: makeMe("admin") });
+    await screen.findByText("Sign-in failed");
+    expect(screen.getByRole("searchbox", { name: "Search by email" }).classList.contains("min-h-11")).toBe(expected);
   });
 });

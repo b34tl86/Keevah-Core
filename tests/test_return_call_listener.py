@@ -6,10 +6,11 @@ import socket
 from datetime import datetime, timedelta
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.orm import sessionmaker
 
 from backend import main
+from backend.database import Base, get_engine
 from backend.models import OutboundCall, ReturnCallLink
 from backend.services import return_call_listener
 from backend.services.ami_events import SIGN_IN_REFUSED
@@ -25,6 +26,20 @@ from backend.services.return_call_listener import (
 )
 from backend.services.scheduler import Scheduler
 from tests.ami_cdr_server import REAL_CDR
+
+
+@pytest.fixture
+def engine(tmp_path):
+    """A database file, as in production, not the shared in-memory connection: the supervisor's database work runs
+    in threads, and sessions on one shared connection share its transaction, so a read closing in one thread could
+    roll back another thread's stop write after it had reported success (and the refused key would be started
+    again)."""
+    eng = get_engine(f"sqlite:///{tmp_path / 'keevah.db'}")
+    # No fsync per commit (half a second per test otherwise); a test needs no crash safety, and isolation is unchanged.
+    event.listen(eng, "connect", lambda connection, _record: connection.execute("PRAGMA synchronous=OFF"))
+    Base.metadata.create_all(eng)
+    yield eng
+    eng.dispose()
 
 
 @pytest.fixture

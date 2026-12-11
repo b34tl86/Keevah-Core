@@ -1,6 +1,7 @@
 // The people in one organisation (backend/routers/members.py), its roles (backend/routers/roles.py), and the words
 // the pages use about them. Which roles someone may give, and a role's defaults, come from the API.
 import { queryOptions } from "@tanstack/react-query";
+import type { StateTone } from "@/components/common/badges";
 import { api } from "@/lib/api";
 import type { Capability } from "@/lib/capabilities";
 import { humanize } from "@/lib/format";
@@ -81,14 +82,19 @@ export const EXTRA_ACCESS: ReadonlyArray<{ cap: Capability; label: string; hint:
   { cap: "contacts.edit", label: "Add and edit contacts", hint: "Add, change and answer name suggestions. Includes viewing." },
   { cap: "contacts.delete", label: "Merge and delete contacts", hint: "Merge duplicates and delete contacts. Includes viewing." },
   { cap: "appointments.view", label: "View appointments", hint: "See the Appointments list and the ones on each call." },
-  { cap: "branding.manage", label: "Manage branding", hint: "Change the logo, colour and email footer under Settings → Branding." },
+  { cap: "branding.manage", label: "Manage branding", hint: "Change the theme, colours, typeface and font files, logo and email footer under Settings → Branding." },
+  { cap: "settings.staff", label: "Manage staff directory", hint: "See and edit the staff list (names, extensions, departments and email addresses). Not dial-out PINs." },
+  { cap: "settings.sharing", label: "Manage who calls can be emailed to", hint: "Choose whether calls can be emailed to people on the staff directory, and to which of them, under Settings → Staff directory." },
+  { cap: "guide.view", label: "About Keevah", hint: "Open the About Keevah page: how to get started, what Keevah can do and what's new." },
+  { cap: "guide.ask", label: "Ask for help", hint: "Ask questions about using Keevah and get answers from its manuals. Questions are sent to Google's Gemini. Includes About Keevah." },
 ];
 const EXTRA_CAPS = new Set<Capability>(EXTRA_ACCESS.map((e) => e.cap));
 
-/** Contacts edit and delete include view, as the API stores them. */
+/** Contacts edit and delete include view, and Ask for help includes About Keevah, as the API stores them. */
 export function withImpliedView(extras: readonly Capability[]): Capability[] {
   const out = new Set(extras);
   if (out.has("contacts.edit") || out.has("contacts.delete")) out.add("contacts.view");
+  if (out.has("guide.ask")) out.add("guide.view");
   return [...out].sort();
 }
 
@@ -106,6 +112,10 @@ export function accessSummary(
   if (contacts) parts.push(`Contacts: ${contacts}`);
   if (extras.includes("appointments.view")) parts.push("Appointments");
   if (extras.includes("branding.manage")) parts.push("Branding");
+  if (extras.includes("settings.staff")) parts.push("Staff directory");
+  if (extras.includes("settings.sharing")) parts.push("Emailing calls");
+  if (extras.includes("guide.ask")) parts.push("Ask for help");
+  else if (extras.includes("guide.view")) parts.push("About Keevah");
   return parts.join(" · ");
 }
 
@@ -116,26 +126,38 @@ export function memberStatus(m: Member): "Active" | "Invited" | "Invite failed" 
   return "Active";
 }
 
+export const STATUS_TONE: Record<ReturnType<typeof memberStatus>, StateTone> = {
+  Active: "success",
+  Invited: "progress",
+  "Invite failed": "danger",
+  "Switched off": "neutral",
+};
+
 /** The backend's words for why a shared account's sign-in details are locked (memberships.STEWARDS_ONLY). */
 export const STEWARDS_ONLY = "This person also uses Keevah elsewhere, so only they can change their sign-in details.";
 export const NO_DEPARTMENTS = "Choose at least one department, or All departments";
 /** An extension as the phone system dials it (backend schemas Extension). */
 export const EXTENSION_RE = /^[0-9]{1,15}$/;
 
-/** The capabilities a role gives once the switches apply (backend/permissions.py effective_caps). */
+/** What the Export switch takes away, and what a department limit takes away (backend/permissions.py effective_caps). */
+const EXPORT_CAPS: readonly Capability[] = ["calls.export", "reports.export", "reports.schedule"];
+// Caller data requests span every department, so they go with the organisation-wide pages.
+const WHOLE_ORGANISATION_CAPS: readonly Capability[] = ["settings.departments", "settings.hours", "callers.data_requests"];
+
+/** The capabilities a role gives once the switches apply, as backend/permissions.py effective_caps works them out. */
 export function effectiveCaps(
   caps: readonly Capability[],
   fullAccess: boolean,
   access: { can_read_transcripts: boolean; can_export: boolean; departments: string[] | null; extra_caps?: readonly Capability[] },
 ): Set<Capability> {
-  const out = new Set(caps);
-  if (fullAccess) return out;
-  for (const cap of withImpliedView(access.extra_caps ?? [])) if (EXTRA_CAPS.has(cap)) out.add(cap);
+  if (fullAccess) return new Set(caps);
+  const out = new Set(withImpliedView([...caps, ...(access.extra_caps ?? []).filter((cap) => EXTRA_CAPS.has(cap))]));
+  if (out.has("settings.departments")) out.add("settings.staff"); // editing departments always brings the staff list
   if (!access.can_read_transcripts) out.delete("calls.transcripts");
-  if (!access.can_export) out.delete("calls.export");
+  if (!access.can_export) for (const cap of EXPORT_CAPS) out.delete(cap);
   if (access.departments !== null) {
-    out.delete("settings.departments");
-    out.delete("settings.hours");
+    for (const cap of WHOLE_ORGANISATION_CAPS) out.delete(cap);
+    if (!(access.extra_caps ?? []).includes("settings.staff")) out.delete("settings.staff"); // the role's, not one given to the person
   }
   return out;
 }

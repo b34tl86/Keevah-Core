@@ -93,6 +93,7 @@ ROWS: list[Row] = [
     Row("DELETE", "/api/call-logs/{call_id}/returned", outsider(RETURNERS, HIDDEN)),  # as above
     Row("POST", "/api/call-logs/{call_id}/email", outsider(ADMINS, HIDDEN)),  # past the guard: 409, no recipient
     Row("GET", "/api/call-logs/{call_id}/recipients", outsider(ADMINS, HIDDEN)),
+    Row("GET", "/api/call-logs/{call_id}/staff-recipients", outsider(ADMINS, HIDDEN)),
     Row("POST", "/api/call-logs/{call_id}/share", outsider(ADMINS, HIDDEN), body={"user_ids": [999999]}),  # past the guard: 422, not a member
     # --- dashboard
     Row("GET", "/api/dashboard", outsider(EVERYONE, HIDDEN)),
@@ -113,6 +114,10 @@ ROWS: list[Row] = [
     Row("GET", "/api/usage", outsider(ADMINS, HIDDEN)),
     Row("GET", "/api/voices", outsider(EVERYONE, ALLOW)),  # signed in: the catalogue names no organisation
     Row("GET", "/api/voices/{voice_name}/preview", outsider(ADMINS, HIDDEN)),
+    # --- About Keevah and Ask for help (#62): guide.view and guide.ask, which every built-in role holds
+    Row("GET", "/api/guide/sections", outsider(EVERYONE, HIDDEN)),
+    Row("GET", "/api/guide/sections/{anchor}", outsider(EVERYONE, HIDDEN)),
+    Row("POST", "/api/guide/ask", outsider(EVERYONE, HIDDEN)),  # past the guard: 422, no body
     # --- knowledge
     Row("GET", "/api/knowledge", outsider(MANAGERS, HIDDEN)),
     Row("POST", "/api/knowledge/ask", outsider(MANAGERS, HIDDEN)),
@@ -129,8 +134,10 @@ ROWS: list[Row] = [
     # --- organisations
     Row("GET", "/api/tenants", outsider(SUPER, DENY)),
     Row("POST", "/api/tenants", outsider(SUPER, DENY)),
-    Row("GET", "/api/tenants/{tenant_id}", outsider(MANAGERS, HIDDEN)),  # settings.view
-    Row("PUT", "/api/tenants/{tenant_id}", outsider(MANAGERS, HIDDEN)),  # settings.view, then each changed field
+    # settings.view, settings.staff or settings.sharing (none of the people here has either of the last two alone:
+    # tests/test_staff_access.py and tests/test_staff_share_mode.py cover them); a PUT then checks each changed field.
+    Row("GET", "/api/tenants/{tenant_id}", outsider(MANAGERS, HIDDEN)),
+    Row("PUT", "/api/tenants/{tenant_id}", outsider(MANAGERS, HIDDEN)),
     Row("DELETE", "/api/tenants/{tenant_id}", outsider(SUPER, DENY)),
     Row("GET", "/api/tenants/{tenant_id}/ai-notice", outsider(MANAGERS, HIDDEN)),
     Row("POST", "/api/tenants/{tenant_id}/ai-notice/preview", outsider(ADMINS, HIDDEN)),
@@ -144,6 +151,20 @@ ROWS: list[Row] = [
     # settings.view and settings.departments, as the staff list it tests: past the guard, 422 (no caller_id)
     # a department limit removes settings.departments, which the test needs
     Row("POST", "/api/tenants/{tenant_id}/staff-recognition/test", outsider({**MANAGERS, "manager_limited": DENY}, HIDDEN)),
+    # Uploading departments needs settings.departments, so a department-limited manager is out. The POSTs are past
+    # the guard: 422, no file
+    Row("POST", "/api/tenants/{tenant_id}/imports/departments/preview", outsider({**MANAGERS, "manager_limited": DENY}, HIDDEN)),
+    Row("POST", "/api/tenants/{tenant_id}/imports/departments/apply", outsider({**MANAGERS, "manager_limited": DENY}, HIDDEN)),
+    Row("GET", "/api/tenants/{tenant_id}/imports/departments/template", outsider({**MANAGERS, "manager_limited": DENY}, HIDDEN)),
+    Row("GET", "/api/tenants/{tenant_id}/imports/departments/current", outsider({**MANAGERS, "manager_limited": DENY}, HIDDEN)),
+    Row("POST", "/api/tenants/{tenant_id}/imports/staff/preview", outsider({**MANAGERS, "manager_limited": DENY}, HIDDEN)),
+    Row("POST", "/api/tenants/{tenant_id}/imports/staff/apply", outsider({**MANAGERS, "manager_limited": DENY}, HIDDEN)),
+    Row("GET", "/api/tenants/{tenant_id}/imports/staff/template", outsider({**MANAGERS, "manager_limited": DENY}, HIDDEN)),
+    Row("GET", "/api/tenants/{tenant_id}/imports/staff/current", outsider({**MANAGERS, "manager_limited": DENY}, HIDDEN)),
+    Row("POST", "/api/tenants/{tenant_id}/imports/members/preview", outsider(ADMINS, HIDDEN)),
+    Row("POST", "/api/tenants/{tenant_id}/imports/members/apply", outsider(ADMINS, HIDDEN)),
+    Row("GET", "/api/tenants/{tenant_id}/imports/members/template", outsider(ADMINS, HIDDEN)),
+    Row("GET", "/api/tenants/{tenant_id}/imports/members/current", outsider(ADMINS, HIDDEN)),
     Row("GET", "/api/tenants/{tenant_id}/test-calls", outsider(ADMINS, HIDDEN)),
     Row("POST", "/api/tenants/{tenant_id}/test-calls", outsider(ADMINS, HIDDEN)),  # the guard now answers before the body is read
     Row("GET", "/api/tenants/{tenant_id}/test-calls/{test_id}", outsider(ADMINS, HIDDEN)),
@@ -165,6 +186,11 @@ ROWS: list[Row] = [
     Row("PUT", "/api/tenants/{tenant_id}/branding/logo/{variant}", outsider(ADMINS, HIDDEN)),
     Row("DELETE", "/api/tenants/{tenant_id}/branding/logo/{variant}", outsider(ADMINS, HIDDEN)),
     Row("GET", "/api/branding/logo/{variant}", outsider(EVERYONE, HIDDEN)),
+    # Uploaded fonts: branding.manage, as above (past the guard: 422, no file; removing Harbourline's 400 answers 200).
+    Row("PUT", "/api/tenants/{tenant_id}/branding/font/{slot}", outsider(ADMINS, HIDDEN)),
+    Row("DELETE", "/api/tenants/{tenant_id}/branding/font/{slot}", outsider(ADMINS, HIDDEN)),
+    # The font itself: anyone using the organisation named in the path (Harbourline has one); the outsider gets 404.
+    Row("GET", "/api/branding/font/{tenant_id}/{name}", outsider(EVERYONE, HIDDEN), params={"name": "font_name"}),
     # --- people
     Row("GET", "/api/users", outsider(SUPER, DENY)),
     Row("POST", "/api/users", outsider(SUPER, DENY)),
@@ -421,14 +447,29 @@ def _a_shared_template(world, db):
 
 
 @pytest.fixture(autouse=True)
+def _a_guide_section(world):
+    """A section of the manuals, for the reading view's route (a name it doesn't know is 404 for everyone)."""
+    from backend.services import guide_corpus
+
+    world.ids["anchor"] = guide_corpus.load()[0].anchor
+
+
+@pytest.fixture(autouse=True)
 def _branding_on_with_a_logo(world, db):
-    """Harbourline has branding allowed and a light logo."""
-    from backend.models import BrandLogo
+    """Harbourline has branding allowed and a light logo, and an uploaded font in its 400 slot."""
+    import hashlib
+
+    from backend.models import BrandFont, BrandLogo
 
     world.tenant_a.branding_allowed = True
     db.add(BrandLogo(tenant_id=world.tenant_a.id, variant="light", content_type="image/png", data=b"png"))
+    digest = hashlib.sha256(b"wOF2").hexdigest()
+    db.add(BrandFont(tenant_id=world.tenant_a.id, slot="400", data=b"wOF2", sha256=digest, weight_min=400, weight_max=400,
+                     filename="Brand.woff2"))
     db.commit()
     world.ids["variant"] = "light"
+    world.ids["slot"] = "400"
+    world.ids["font_name"] = f"400.{digest[:16]}.woff2"
 
 
 def _send(client, row: Row, world) -> int:

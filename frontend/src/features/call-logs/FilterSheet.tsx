@@ -1,5 +1,4 @@
-import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { PhoneFilterSheet } from "@/components/common/PhoneFilters";
 import type { CallLogFilters } from "@/types/api";
 import { FilterFields } from "./FilterBar";
 import type { UpdateOptions } from "./useCallLogFilters";
@@ -19,21 +18,8 @@ export function FilterSheet({
   onChange: (partial: Partial<CallLogFilters>, options?: UpdateOptions) => void;
 }) {
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="bottom" showCloseButton={false} className="max-h-[85dvh]">
-        <SheetHeader>
-          <SheetTitle>Filter calls</SheetTitle>
-          <SheetDescription>The list updates as you choose.</SheetDescription>
-        </SheetHeader>
-        <div className="overflow-y-auto px-4">
-          <FilterFields filters={filters} canFilterTenant={canFilterTenant} onChange={onChange} />
-        </div>
-        <SheetFooter className="pb-[max(1rem,env(safe-area-inset-bottom))]">
-          <Button type="button" className="min-h-11" onClick={() => onOpenChange(false)}>
-            Show calls
-          </Button>
-        </SheetFooter>
-      </SheetContent>
-    </Sheet>
+    <PhoneFilterSheet open={open} onOpenChange={onOpenChange} title="Filter calls" doneLabel="Show calls">
+      <FilterFields filters={filters} canFilterTenant={canFilterTenant} onChange={onChange} />
+    </PhoneFilterSheet>
   );
 }

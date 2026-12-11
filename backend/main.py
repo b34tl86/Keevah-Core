@@ -26,6 +26,8 @@ from backend.routers import (
     contacts,
     dashboard,
     first_run,
+    guide,
+    imports,
     integrations,
     internal,
     internal_booking,
@@ -51,10 +53,12 @@ from backend.routers import (
 from backend.services import (
     ai_notice,
     asterisk_config,
+    brand_fonts,
     call_facts,
     call_tally,
     caller_numbers,
     contacts_caps_backfill,
+    guide_caps_backfill,
     identity,
     membership_backfill,
     return_call_listener,
@@ -90,6 +94,7 @@ async def lifespan(_app: FastAPI):
         membership_backfill.backfill(db)  # once: everyone into a membership of their organisation
         role_service.backfill(db)  # the built-in roles, and every membership pointing at its role row
         contacts_caps_backfill.backfill(db)  # once: custom roles that could dial out keep the contact list
+        guide_caps_backfill.backfill(db)  # once: custom roles get About Keevah and Ask for help
         asterisk_config.sync(db)  # Asterisk's trunks and routes match the organisations, even after a restore
         backup_restore.report_outcome(db)  # a restore the helper finished: audited in the restored database
     identity.server_id()  # made on first start, kept in the identity folder (never backed up)
@@ -178,6 +183,14 @@ def create_app() -> FastAPI:
     attach_to_app(app)
     app.add_middleware(CSRFMiddleware, secure=settings.cookies_secure)
     app.add_middleware(BodyLimit)  # report bodies (a list of caller numbers): before CSRF, inside the headers
+    # List uploads: a 1 MB file plus room for the multipart framing, refused before the form is parsed.
+    app.add_middleware(BodyLimit, pattern=r"/api/tenants/[^/]+/imports/", max_bytes=imports.MAX_BODY,
+                       detail=imports.TOO_BIG)
+    # Font uploads (#22): a 500 KB file plus the framing, likewise.
+    app.add_middleware(BodyLimit, pattern=r"/api/tenants/[^/]+/branding/font/", max_bytes=brand_fonts.MAX_BODY,
+                       detail=brand_fonts.TOO_BIG)
+    # Ask for help (#62): a question and the conversation so far, refused unread when over 40 KB.
+    app.add_middleware(BodyLimit, prefix="/api/guide", max_bytes=guide.MAX_BODY, detail=guide.TOO_BIG)
     app.add_middleware(SecurityHeadersMiddleware, hsts=prod)
 
     app.include_router(auth.router)
@@ -191,6 +204,7 @@ def create_app() -> FastAPI:
     app.include_router(branding.router)
     app.include_router(users.router)
     app.include_router(members.router)
+    app.include_router(imports.router)
     app.include_router(roles.router)
     app.include_router(voices.router)
     app.include_router(call_logs.router)
@@ -214,6 +228,7 @@ def create_app() -> FastAPI:
     app.include_router(report_templates.router)  # before reports: POST /api/reports/templates is not a report key
     app.include_router(reports.router)
     app.include_router(report_schedules.router)
+    app.include_router(guide.router)
 
     # Last: the React dashboard answers every path the API routers didn't.
     register_spa(app)

@@ -2,7 +2,7 @@ import re
 import unicodedata
 from datetime import datetime
 from itertools import pairwise
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import (
@@ -87,7 +87,8 @@ class StaffMember(BaseModel):
     email: Annotated[EmailStr | None, BeforeValidator(_tidy_staff_email)] = None
 
 
-StaffDirectory = Annotated[list[StaffMember], Field(max_length=200)]
+STAFF_MAX = 200
+StaffDirectory = Annotated[list[StaffMember], Field(max_length=STAFF_MAX)]
 # Staff recognition (issue #28): the extension length a longer caller ID is read by (its last digits), and digits a
 # PBX may put before an extension. Digits only: the dashboard strips spaces, dashes and + before sending them.
 StaffExtensionLength = Annotated[int, Field(ge=2, le=10)]
@@ -121,6 +122,14 @@ def staff_directory_problem(staff: list[dict], departments: dict[str, str]) -> s
 
 
 EmailTrigger =Literal["all", "action_required"]
+# Who on the staff directory a call can be emailed to (models/tenant.py staff_share_mode).
+StaffShareMode = Literal["off", "domains", "anyone"]
+STAFF_SHARE_MODES: tuple[str, ...] = get_args(StaffShareMode)
+
+
+def share_mode(value: object) -> str:
+    """The mode as it acts: anything the API never writes (a hand-edited database) offers nobody, so it reads "off"."""
+    return value if isinstance(value, str) and value in STAFF_SHARE_MODES else "off"
 # What Keeva does when she notices a frustrated caller (issue #42): offer a person, or put them through at once.
 FrustrationAction = Literal["offer", "transfer"]
 RECEPTIONIST_NAME_MAX = 40
@@ -309,6 +318,7 @@ class TenantUpdate(BaseModel):
     staff_extension_length: StaffExtensionLength | None = None  # null: the caller ID must be the extension itself
     staff_strip_prefixes: StaffPrefixes | None = None
     staff_match_caller_name: bool | None = None
+    staff_share_mode: StaffShareMode | None = None  # settings.sharing; audited on its own
     dial_out_enabled: bool | None = None
     allow_live_transfer: bool | None = None
     return_calls_enabled: bool | None = None
@@ -401,6 +411,12 @@ class TenantOut(BaseModel):
     staff_extension_length: int | None = None
     staff_strip_prefixes: list[str] = Field(default_factory=list)
     staff_match_caller_name: bool = False
+    staff_share_mode: StaffShareMode = "domains"  # who on the staff list a call can be emailed to; as it acts
+
+    @field_validator("staff_share_mode", mode="before")
+    @classmethod
+    def _share_mode_as_it_acts(cls, v: object) -> str:
+        return share_mode(v)
     dial_out_enabled: bool = False
     # Staff may send a call in progress to the fallback extension from the dashboard (issue #16).
     allow_live_transfer: bool = False

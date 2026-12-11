@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { resetWidth, setWidth } from "@/test/width";
 import { ME_KEY } from "@/auth/auth";
 import { fieldError, server } from "@/test/msw";
 import { routes as appRoutes } from "@/router";
@@ -599,5 +600,21 @@ describe("My account in the app", () => {
     renderRoutes(appRoutes, { me: makeMe("staff"), path: "/account" });
     expect(await screen.findByRole("heading", { level: 1, name: "My account" })).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Settings" })).not.toBeInTheDocument();
+  });
+});
+
+describe("My account Save buttons", () => {
+  afterEach(resetWidth);
+
+  it.each([
+    [375, true],
+    [1024, false],
+  ])("at %i px, min-h-11 is %s", async (width, expected) => {
+    setWidth(width);
+    mockAccount();
+    await renderAccount();
+    const saves = screen.getAllByRole("button", { name: "Save" });
+    expect(saves.length).toBeGreaterThanOrEqual(2);
+    for (const save of saves) expect(save.classList.contains("min-h-11")).toBe(expected);
   });
 });

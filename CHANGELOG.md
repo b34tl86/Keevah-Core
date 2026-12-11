@@ -6,12 +6,50 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- **About Keevah, with the manuals and Ask for help.** A new About Keevah page (under Manage, or More on a phone) shows how to get started, what each page is for and what changed in each release, and opens Keevah's two manuals section by section. Ask for help answers questions about using Keevah from those manuals only, shows the sections it used, and says so when they don't cover a question; the question is sent to Google's Gemini, and Keevah keeps nothing about it. Two new permissions under Settings → Roles & permissions, About Keevah and Ask for help, are on for every role to start with and can be unticked. (#62)
+- **Choose who on the staff directory a call can be emailed to.** Settings → Staff directory has a new choice, "Who calls can be emailed to": nobody on the staff directory, staff at your own domains, or everyone on the staff directory with an email address, Gmail and Outlook included. Nothing changes until someone switches it: every organisation starts on "Staff at your own domains", which is how it worked before. Owners and Admins can change it, and they can give it to someone else as a role permission or under Settings → Members → Extra access ("Manage who calls can be emailed to"). Being able to edit the staff directory isn't enough to change it. Each change is in the audit log. "Email this call to a member" now says in one line which staff aren't listed and why, for example "3 staff aren't listed: no email address (1), an address at a domain no Owner or Admin signs in with (2)." Whatever the choice, the call goes to the address on the staff directory, never the transcript or a "View in Keevah" link, and only over an encrypted connection. (#63)
+
+## [1.23.0] - 2026-12-10
+
+Each organisation can have its own look (themes, colours and fonts), and a call can be emailed to people on the staff directory.
+
+### Added
+- **Themes, colours and fonts per organisation.** Under Settings → Branding, an organisation with branding allowed picks one of six themes, each with a light and a dark version: Keevah, Corporate Blue, Emerald, Slate, Sand and High Contrast. It can add an Accent and a Sidebar colour to its Brand colour; Keevah keeps text on each one readable (7:1 on High Contrast) and says what it changed. It can use Inter, IBM Plex Sans, Noto Sans or IBM Plex Sans Arabic instead of Fira Sans, or upload its own font after ticking that it has the right to use it. The preview switches between light and dark, and desktop and phone, and nothing changes until Save. Call emails take the theme's colours. Organisations branded before look exactly as they did. (#22)
+- **Email a call to people on the staff directory too.** "Email this call to a member" now lists, after the members, staff-directory people whose email address is on a domain that Owners or Admins (people who can invite members) already sign in with. Addresses at the common public email, internet-provider and relay domains (Gmail, Outlook, Yahoo, BT, Comcast, Orange, Duck and others, and any part of them) are never listed: invite those people as members instead. Keevah takes the address from the staff directory and checks it again when sending; if it changed since the dialog showed it, nothing is sent and the dialog unticks that person, so they are picked again from the list, which shows the new address. They get the caller details and summary, never the transcript or a "View in Keevah" link.
+
+### Fixed
+- **Reloading a page no longer signs you out later.** A reload could leave your sign-in out of step, and about 30 seconds later the next page you opened sent you to the sign-in page.
+
+## [1.22.2] - 2026-12-08
+
+Give someone the staff list without PINs, and pick members from a dropdown when emailing a call.
+
+### Added
+- **The other lists are rows on a phone, settings is a list of pages, and Keevah can be added to the home screen.** Below 768 px, Members, Contacts, Appointments, the Audit log and Organisations are lists of one-line rows. Members, Contacts and Organisations add a find box, a Filter sheet and an actions menu, the Audit log has a find box and a Filter sheet, and Appointments has its Upcoming, Past and All tabs. Settings is a list of pages with a back link on each. On iPhone or Android you can add Keevah to the home screen and open it like an app. On a phone, the rows, their actions menus, the find box, the Filter button, the filter chips and the Save buttons are at least 44 px high. (#56)
+- **Give someone the staff list without the PINs.** A new permission, Manage staff directory, lets a person see and edit the staff list (names, extensions, departments and email addresses) and upload it, without dial-out PINs or the rest of Settings. Tick it for one person under Settings → Members → Extra access (for example a receptionist who keeps the extension list), or in a role. Owners, Admins and Managers have it already, and so does any role that can edit departments. A department limit does not narrow it when given to one person, who then edits the whole organisation's staff list.
+
+### Changed
+- **Emailing a call to members: pick people from a dropdown.** "Send to" is now one dropdown with a find box (by name or email) and a ticked list, so it stays short however many members there are. The people picked show as tags under it, each with a button to remove them.
+
+## [1.22.1] - 2026-12-08
+
+The Staff directory keeps each person on one line, with the dial-out PIN behind the key button.
+
+### Changed
+- **The Staff directory keeps each person on one line.** The dial-out PIN is set, changed or removed from the key button at the end of the line, which opens the same small dialog. The key is strong when a PIN is set and faint when not.
+
+## [1.22.0] - 2026-12-07
+
+Phones get rows, a full-screen call and a dashboard that opens on what needs you; upload Departments, Staff and Members from a CSV or Excel file; and colleagues are told who is calling.
+
 ### Fixed
 - **Colleagues are told who's calling.** When a caller hasn't said their name, the colleague Keeva rings is now told the name their number is saved under (in Contacts or from an earlier call, said as "the number is saved as…") and the caller's number, instead of hearing that Keeva doesn't know. This applies to every warm transfer.
 
 ### Added
 - **Phones get rows, a full-screen call and a dashboard that opens on what needs you.** Below 768 px, Call logs is a list of rows with a find box and a Filter sheet, and Call logs and Messages rows have swipe and menu actions: Call back and Mark returned. A call opens full screen with the message first and Call back and Mark returned at the bottom, and shows whether it was returned. The dashboard opens with one period menu (Today, Yesterday, 7 days, 30 days, Dates…), an hours line (tap it for the full day), Messages to return and compact tiles; the group dashboard lists its organisations as rows. Tablets and desktop look the same as before. (#56)
 - **A reminder when a returned call is put through.** For a return call, Keeva reminds the colleague when they rang the caller, for example "you rang them today at 2:20 pm". Only the colleague hears the time. (#58)
+- **Upload Departments, the Staff directory and Members from a CSV or Excel file.** Upload list and Download are next to the find box (and beside Invite someone on Members). You see every row as New, Update, No change or Error before anything is saved, then choose Add new only (the default) or Add and update. Uploads only add or update and never remove anyone. Download a template, the current list, the rows with errors, or the rows you are looking at. (#51)
 
 ## [1.21.0] - 2026-12-07
 

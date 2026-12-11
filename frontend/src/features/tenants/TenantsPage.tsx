@@ -4,11 +4,14 @@ import { useMemo, useRef, useState, type MouseEvent } from "react";
 import { Link, useSearchParams } from "react-router";
 import { ActiveBadge, ToneBadge } from "@/components/common/badges";
 import { PageHeader } from "@/components/common/PageHeader";
+import { PhoneListBar } from "@/components/common/PhoneFilters";
+import { SortBar } from "@/components/common/SortBar";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { FilterSelect, SearchInput, SkeletonRows, SortableHead, TableSummary } from "@/features/users/table-parts";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { useTableControls } from "@/hooks/use-table-controls";
 import { formatDate, parseUtc } from "@/lib/format";
 import { parseTenantId } from "@/lib/params";
@@ -16,6 +19,7 @@ import type { Tenant } from "@/types/api";
 import { tenantsQuery } from "./api";
 import { NewTenantDialog } from "./NewTenantDialog";
 import { OrganisationInspector } from "./OrganisationInspector";
+import { TenantRows } from "./TenantRows";
 
 type StatusFilter = "any" | "active" | "inactive";
 type SortKey = "name" | "created";
@@ -35,6 +39,8 @@ const sorters: Record<SortKey, (t: Tenant) => string | number> = {
 
 export function TenantsPage() {
   const tenants = useQuery(tenantsQuery());
+  const isMobile = useIsMobile();
+  const inspector = useRef<HTMLDivElement>(null);
   const [params, setParams] = useSearchParams();
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("any");
   const filtered = useMemo(
@@ -66,6 +72,14 @@ export function TenantsPage() {
       },
       { replace: true },
     );
+  };
+
+  // On a phone the inspector sits below the list: "Show details" brings it into view.
+  const showDetails = (id: number) => {
+    selectTenant(id);
+    inspector.current?.scrollIntoView?.({ block: "start" });
+    // The menu hands focus over (dialog: true), so it is not pulled back to the row: the heading takes it.
+    setTimeout(() => inspector.current?.querySelector<HTMLElement>("[data-inspector-heading]")?.focus({ preventScroll: true }), 0);
   };
 
   const [open, setOpen] = useState(false);
@@ -100,7 +114,7 @@ export function TenantsPage() {
         title="Organisations"
         description="Each organisation is one customer PBX with its own receptionist and email notification settings."
         actions={
-          <Button ref={newButton} onClick={openCreate}>
+          <Button ref={newButton} className={isMobile ? "min-h-11" : undefined} onClick={openCreate}>
             <PlusIcon data-icon="inline-start" aria-hidden="true" />
             New organisation
           </Button>
@@ -129,17 +143,49 @@ export function TenantsPage() {
         <div className="xl:grid xl:grid-cols-[28rem_minmax(0,1fr)] xl:gap-8 items-start">
           {/* Master Column: Fleet Directory */}
           <Card className="gap-0 py-0 overflow-hidden shadow-sm">
-            <div className="flex flex-col gap-2 border-b p-(--card-spacing) sm:flex-row sm:items-center">
-              <SearchInput
-                label="Search organisations"
-                placeholder="Search by name, subdomain or PBX host"
-                value={table.query}
-                onChange={table.setQuery}
-                inputRef={searchInput}
-                className="sm:max-w-sm"
-              />
-              <FilterSelect label="Filter by status" value={statusFilter} onChange={setStatusFilter} options={STATUS_OPTIONS} />
-            </div>
+            {isMobile ? (
+              <div className="flex flex-col gap-2 border-b p-(--card-spacing)">
+                <PhoneListBar
+                  search={
+                    <div className="min-w-0 flex-1">
+                      <SearchInput
+                        label="Search organisations"
+                        placeholder="Search by name, subdomain or PBX host"
+                        value={table.query}
+                        onChange={table.setQuery}
+                        inputRef={searchInput}
+                      />
+                    </div>
+                  }
+                  chips={statusFilter === "any" ? [] : [{ key: "status", label: "Status", value: statusFilter === "active" ? "Active" : "Deactivated" }]}
+                  onRemove={() => setStatusFilter("any")}
+                  onClearAll={() => setStatusFilter("any")}
+                  title="Filter organisations"
+                  doneLabel="Show organisations"
+                >
+                  <FilterSelect label="Filter by status" value={statusFilter} onChange={setStatusFilter} options={STATUS_OPTIONS} />
+                </PhoneListBar>
+                <SortBar
+                  controls={table}
+                  columns={[
+                    ["name", "Organisation"],
+                    ["created", "Created"],
+                  ]}
+                />
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2 border-b p-(--card-spacing) sm:flex-row sm:items-center">
+                <SearchInput
+                  label="Search organisations"
+                  placeholder="Search by name, subdomain or PBX host"
+                  value={table.query}
+                  onChange={table.setQuery}
+                  inputRef={searchInput}
+                  className="sm:max-w-sm"
+                />
+                <FilterSelect label="Filter by status" value={statusFilter} onChange={setStatusFilter} options={STATUS_OPTIONS} />
+              </div>
+            )}
 
             {tenants.isPending ? (
               <>
@@ -163,6 +209,8 @@ export function TenantsPage() {
                   </Button>
                 }
               />
+            ) : isMobile ? (
+              <TenantRows rows={table.visible} activeId={activeTenantId} onShow={showDetails} />
             ) : (
               <Table aria-label="Organisations">
                 <TableHeader>
@@ -255,7 +303,7 @@ export function TenantsPage() {
           </Card>
 
           {/* Inspector Column: Configuration Command Hub */}
-          <div className="mt-6 xl:mt-0 sticky top-6">
+          <div ref={inspector} className={isMobile ? "mt-6 xl:mt-0 sticky top-6 scroll-mt-16" : "mt-6 xl:mt-0 sticky top-6"}>
             {activeTenantId ? (
               <OrganisationInspector
                 tenantId={activeTenantId}

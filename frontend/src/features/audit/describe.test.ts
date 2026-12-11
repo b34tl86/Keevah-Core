@@ -197,6 +197,19 @@ describe("commercial launch pack events", () => {
     );
   });
 
+  it("say who calls can be emailed to now, and before", () => {
+    expect(eventLabel("tenant.staff_share_mode_changed")).toBe("Changed who calls can be emailed to");
+    const change = (from: string, to: string) =>
+      eventSummary(event("tenant.staff_share_mode_changed", { field: "staff_share_mode", from, to }));
+    expect(change("domains", "anyone")).toBe("Everyone on the staff directory · before: Staff at your own domains");
+    expect(change("anyone", "off")).toBe("Nobody on the staff directory · before: Everyone on the staff directory");
+    expect(change("off", "domains")).toBe("Staff at your own domains · before: Nobody on the staff directory");
+    expect(change("domains", "later")).toBe("Later · before: Staff at your own domains"); // a mode added later
+    expect(eventSummary(event("user.access_changed", { changes: { extra_caps: [[], ["settings.sharing"]] } }))).toBe(
+      "Extra access: none → Manage who calls can be emailed to",
+    );
+  });
+
   it("summarise the transcript setting, the wiring and a test call", () => {
     expect(eventSummary(event("tenant.email_transcript_changed", { include: true }))).toBe("Transcript included");
     expect(eventSummary(event("tenant.email_transcript_changed", { include: false }))).toBe("Transcript left out");
@@ -569,6 +582,9 @@ describe("per-person access and platform defaults", () => {
     expect(eventSummary(event("user.access_changed", { changes: { extra_caps: [[], ["contacts.edit", "contacts.view"]] } }))).toBe(
       "Extra access: none → Add and edit contacts, View contacts",
     );
+    expect(eventSummary(event("user.access_changed", { changes: { extra_caps: [[], ["guide.ask", "guide.view"]] } }))).toBe(
+      "Extra access: none → Ask for help, About Keevah",
+    );
     expect(eventSummary(event("tenant.updated", { changes: { appointments_enabled: [true, false] } }))).toBe("Appointments: on → off");
     expect(eventSummary(event("platform.defaults_updated", { changes: { appointments_enabled: [true, false] } }))).toBe(
       "Appointments: on → off",
@@ -581,6 +597,33 @@ describe("per-person access and platform defaults", () => {
     expect(eventLabel("tenant.branding_updated")).toBe("Changed the organisation's branding");
     expect(eventSummary(event("tenant.branding_updated", { changes: { brand_color: [null, "#336699"], logo_light: "changed", logo_dark: "removed" } }))).toBe(
       "Brand colour: none → #336699 · Light logo changed · Dark logo removed",
+    );
+  });
+
+  it("names a theme and a typeface as the Branding page does", () => {
+    expect(
+      eventSummary(event("branding.theme_changed", {
+        changes: { theme: ["keevah", "high_contrast"], accent_color: [null, "#1a3d7c"], font: ["fira_sans", "uploaded"] },
+      })),
+    ).toBe("Theme: Keevah → High Contrast · Accent colour: none → #1a3d7c · Typeface: Fira Sans → Uploaded font");
+    expect(eventSummary(event("branding.theme_changed", { changes: { font: ["ibm_plex_sans_arabic", "inter"] } }))).toBe(
+      "Typeface: IBM Plex Sans Arabic → Inter",
+    );
+    // A key this build doesn't know is shown as it is.
+    expect(eventSummary(event("branding.theme_changed", { changes: { theme: ["keevah", "ocean"] } }))).toBe("Theme: Keevah → ocean");
+  });
+
+  it("says which font file was uploaded or removed, and when the typeface went back to Fira Sans", () => {
+    const upload = { slot: "700", bytes: 41000, sha256: "ab".repeat(32), filename: "acme-bold.woff2", licence_confirmed: true, replaced: [] };
+    expect(eventLabel("branding.font_uploaded")).toBe("Uploaded a font");
+    expect(eventSummary(event("branding.font_uploaded", upload))).toBe("Bold (700) · acme-bold.woff2");
+    expect(eventSummary(event("branding.font_uploaded", { ...upload, slot: "variable", filename: "acme-vf.woff2", replaced: ["400", "700"] }))).toBe(
+      "Variable (all weights) · acme-vf.woff2 · replaced Regular (400), Bold (700)",
+    );
+    expect(eventLabel("branding.font_removed")).toBe("Removed a font");
+    expect(eventSummary(event("branding.font_removed", { slot: "500" }))).toBe("Medium (500)");
+    expect(eventSummary(event("branding.font_removed", { slot: "400", font: ["uploaded", "fira_sans"] }))).toBe(
+      "Regular (400) · Typeface: Uploaded font → Fira Sans",
     );
   });
 });

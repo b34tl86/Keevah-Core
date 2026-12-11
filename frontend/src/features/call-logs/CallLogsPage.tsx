@@ -160,7 +160,7 @@ export function CallLogsPage() {
         description={`Every call the receptionist handled — search, filter and open a call to read its transcript. Times are in ${zoneLabel(new Date(), zone)}.`}
         actions={
           can(user, "calls.export") ? (
-            <Button variant="outline" asChild>
+            <Button variant="outline" className={phone ? "min-h-11" : undefined} asChild>
               <a href={exportUrl(filters)} download>
                 <DownloadIcon data-icon="inline-start" aria-hidden="true" />
                 Export CSV

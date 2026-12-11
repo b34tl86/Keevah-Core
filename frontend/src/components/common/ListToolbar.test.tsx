@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { resetWidth, setWidth } from "@/test/width";
 import { useListControls } from "@/hooks/use-list-controls";
 import { ListToolbar } from "./ListToolbar";
 import { SortHeader } from "./SortHeader";
@@ -22,7 +23,7 @@ function Harness({ storageKey }: { storageKey?: string } = {}) {
   });
   return (
     <div>
-      <ListToolbar controls={controls} searchLabel="Find people" />
+      <ListToolbar controls={controls} searchLabel="Find people" noun="people" />
       <div role="table">
         <SortHeader label="Name" sortKey="name" controls={controls} inForm />
       </div>
@@ -79,7 +80,7 @@ describe("ListToolbar", () => {
       });
       return (
         <form onSubmit={(e) => { e.preventDefault(); submitted++; }}>
-          <ListToolbar controls={controls} searchLabel="Find people" />
+          <ListToolbar controls={controls} searchLabel="Find people" noun="people" />
           <button type="submit">Save</button>
         </form>
       );
@@ -119,5 +120,74 @@ describe("SortHeader", () => {
   it("is a 44px target on phones", () => {
     render(<Harness />);
     expect(screen.getByRole("button", { name: "Name" }).className).toContain("min-h-11");
+  });
+});
+
+describe("ListToolbar on phones", () => {
+  afterEach(resetWidth);
+
+  function Spy({ onSet }: { onSet?: (f: string, v: string[]) => void }) {
+    const controls = useListControls({
+      rows: ROWS,
+      searchText: (r) => r.name,
+      sorters: { name: (r) => r.name },
+      initialSort: { key: "name", direction: "asc" },
+      filters: { role: { label: "Role", options: [{ value: "Owner", label: "Owner", test: () => true }, { value: "Admin", label: "Admin", test: () => true }] } },
+      storageKey: undefined,
+    });
+    return (
+      <ListToolbar
+        noun="members"
+        searchLabel="Find a member"
+        controls={{ ...controls, setFilter: (f, v) => { onSet?.(f, v); controls.setFilter(f, v); } }}
+      />
+    );
+  }
+
+  it("counts the active filters and shows a chip for each", async () => {
+    setWidth(375);
+    const user = userEvent.setup();
+    render(<Spy />);
+    await user.click(screen.getByRole("button", { name: "Filter" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Owner" }));
+    await user.click(screen.getByRole("button", { name: "Show members" }));
+    expect(screen.getByRole("button", { name: "Filter (1)" })).toBeInTheDocument();
+    expect(screen.getByText("Role:")).toBeInTheDocument();
+    expect(screen.getByRole("list", { name: "Active filters" })).toHaveTextContent("Role: Owner");
+  });
+
+  it("removes a filter from its chip", async () => {
+    setWidth(375);
+    const user = userEvent.setup();
+    const onSet = vi.fn();
+    render(<Spy onSet={onSet} />);
+    await user.click(screen.getByRole("button", { name: "Filter" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Owner" }));
+    await user.click(screen.getByRole("button", { name: "Show members" }));
+    await user.click(screen.getByRole("button", { name: "Remove filter: Role" }));
+    expect(onSet).toHaveBeenLastCalledWith("role", []);
+    expect(screen.getByRole("button", { name: "Filter" })).toBeInTheDocument();
+  });
+
+  it("opens a sheet titled for the noun, with the options as checkboxes", async () => {
+    setWidth(375);
+    const user = userEvent.setup();
+    render(<Spy />);
+    await user.click(screen.getByRole("button", { name: "Filter" }));
+    expect(await screen.findByRole("dialog", { name: "Filter members" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Owner" })).not.toBeChecked();
+    await user.click(screen.getByRole("checkbox", { name: "Owner" }));
+    expect(screen.getByRole("checkbox", { name: "Owner" })).toBeChecked();
+  });
+
+  it("keeps the popover, with no chips, from 768 px up", async () => {
+    setWidth(1024);
+    const user = userEvent.setup();
+    render(<Spy />);
+    await user.click(screen.getByRole("button", { name: "Filter" }));
+    expect(screen.queryByRole("dialog", { name: "Filter members" })).toBeNull();
+    await user.click(screen.getByRole("checkbox", { name: "Owner" }));
+    expect(screen.queryByRole("list", { name: "Active filters" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Filter (1)" })).toBeInTheDocument();
   });
 });

@@ -1,18 +1,20 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useEffect, useMemo, useRef, useState, type Ref } from "react";
-import { useForm, type FieldErrors } from "react-hook-form";
+import { useForm, type FieldErrors, type Resolver, type ResolverResult } from "react-hook-form";
 import { Link } from "react-router";
 import { toast } from "sonner";
 import { ME_KEY, useUser } from "@/auth/auth";
+import { can } from "@/lib/capabilities";
 import { PageHeader } from "@/components/common/PageHeader";
 import { PAGE_COLUMN } from "@/components/common/layout";
 import { FormError } from "@/components/common/states";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { tenantApi, tenantKeys } from "@/features/tenants/api";
+import { tenantApi, tenantKeys, tenantQuery } from "@/features/tenants/api";
 import { DangerZone } from "@/features/tenants/DangerZone";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes";
 import { ApiError, errorMessage } from "@/lib/errors";
 import type { PbxTestDraft, Tenant, TenantUpdate } from "@/types/api";
@@ -28,6 +30,7 @@ import { FallbackSection, NoticeSection, ReceptionistSection } from "./Reception
 import { RetentionSection } from "./RetentionSection";
 import { StaffRecognitionSection } from "./StaffRecognitionSection";
 import { StaffSection } from "./StaffSection";
+import { StaffSharingSection } from "./StaffSharingSection";
 import { PageLabel } from "./page-label";
 import { FORM_PAGES, sectionsOf, type FormPage } from "./pages";
 import { SoleSection } from "./sole-section";
@@ -54,13 +57,27 @@ import {
 
 const SAVED_MESSAGE = "Settings saved. New calls use them immediately.";
 
+/** The schema, but only what is wrong on the Staff page's cards counts: the other cards are blank for this person. */
+function staffOnlyResolver(schema: Parameters<typeof zodResolver>[0]): Resolver<SettingsValues> {
+  const full = zodResolver(schema) as unknown as Resolver<SettingsValues>;
+  return async (values, context, options) => {
+    const result = await full(values, context, options);
+    const { staff, staff_share_mode } = result.errors ?? {};
+    const errors = { ...(staff && { staff }), ...(staff_share_mode && { staff_share_mode }) };
+    return (Object.keys(errors).length ? { values: {}, errors } : { values, errors: {} }) as ResolverResult<SettingsValues>;
+  };
+}
+
 export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage }) {
   const me = useUser();
   const isSuper = me.is_super_admin;
   const queryClient = useQueryClient();
   const schema = useMemo(() => makeSchema(isSuper), [isSuper]);
+  // Only the Staff page (settings.staff or settings.sharing, no settings.view): the rest of the organisation comes
+  // back blank, so only its cards are checked here. The API checks the rest.
+  const staffOnly = !isSuper && !can(me, "settings.view");
   const form = useForm<SettingsValues>({
-    resolver: zodResolver(schema),
+    resolver: staffOnly ? staffOnlyResolver(schema) : zodResolver(schema),
     defaultValues: valuesFrom(tenant),
     mode: "onTouched",
   });
@@ -179,6 +196,15 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
     }
   };
 
+  // An upload saves on the server at once. Once the saved organisation is back, the form takes it, as after a save,
+  // so the new rows show and the form isn't left stale or dirty.
+  const refreshAfterImport = () => {
+    void queryClient
+      .fetchQuery({ ...tenantQuery(tenant.id), staleTime: 0 })
+      .then((updated) => form.reset(valuesFrom(updated)))
+      .catch(() => undefined);
+  };
+
   const discard = () => {
     keepFocusOutOfSaveBar();
     form.reset();
@@ -214,11 +240,13 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
       case "report-attachments":
         return <ReportAttachmentsSection form={form} />;
       case "departments":
-        return <DepartmentsSection form={form} tenantId={tenant.id} savedNames={savedNames} />;
+        return <DepartmentsSection form={form} tenantId={tenant.id} savedNames={savedNames} dirty={isDirty} onImported={refreshAfterImport} />;
       case "fallback":
         return <FallbackSection form={form} />;
       case "staff":
-        return <StaffSection form={form} tenant={tenant} />;
+        return <StaffSection form={form} tenant={tenant} dirty={isDirty} onImported={refreshAfterImport} />;
+      case "staff-sharing":
+        return <StaffSharingSection form={form} />;
       case "staff-recognition":
         return <StaffRecognitionSection form={form} tenantId={tenant.id} />;
       case "hours":
@@ -281,16 +309,17 @@ function SaveBar({
   saving: boolean;
   onDiscard: () => void;
 }) {
+  const phoneButton = useIsMobile() ? "min-h-11" : undefined;
   return (
     // The opaque strip hides content scrolling underneath; the card floats on it.
     <div ref={ref} className="sticky bottom-[var(--phone-bottom,0px)] z-10 bg-background pt-2 pb-4">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-xl border bg-card px-4 py-3 shadow-[0_-6px_16px_-8px_color-mix(in_oklab,var(--foreground)_22%,transparent)]">
         <p className="text-sm font-medium">You have unsaved changes</p>
         <div className="ml-auto flex items-center gap-2">
-          <Button type="button" variant="outline" disabled={saving} onClick={onDiscard}>
+          <Button type="button" variant="outline" className={phoneButton} disabled={saving} onClick={onDiscard}>
             Discard
           </Button>
-          <Button type="submit" disabled={saving}>
+          <Button type="submit" className={phoneButton} disabled={saving}>
             {saving && <Spinner data-icon="inline-start" aria-hidden="true" />}
             Save changes
           </Button>

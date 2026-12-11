@@ -201,8 +201,8 @@ function EditableOrganisation({ form, tenant }: { form: UseFormReturn<SettingsVa
             <div className="flex items-center gap-1">
               <FieldLabel htmlFor="org-branding">Allow branding</FieldLabel>
               <InfoTip label="Allow branding" id="org-branding-description">
-                Lets this organisation's owners and admins set a logo, a colour and an email footer under Settings →
-                Branding. Off hides it everywhere; what they set is kept, and comes back when you turn it on again.
+                Lets this organisation's owners and admins set a theme, colours, a typeface, a logo and an email footer under
+                Settings → Branding. Off hides it everywhere; what they set is kept, and comes back when you turn it on again.
               </InfoTip>
             </div>
           </Field>

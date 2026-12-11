@@ -4,6 +4,10 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { useForm } from "react-hook-form";
+import { KeyRoundIcon } from "lucide-react";
+import { cn } from "cn";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import type { PinState } from "./StaffSection";
 import { toast } from "sonner";
 import { z } from "zod";
 import { FormError } from "@/components/common/states";
@@ -29,45 +33,60 @@ import { ApiError, errorMessage } from "@/lib/errors";
 const pinSchema = z.object({ pin: z.string().regex(/^[0-9]{4,6}$/, "Use 4 to 6 digits.") });
 type PinValues = z.infer<typeof pinSchema>;
 
-export function StaffPinControl({
-  tenantId,
-  name,
-  hasPin,
-  id,
-}: {
-  tenantId: number;
-  /** As saved on the staff list. */
-  name: string;
-  hasPin: boolean;
-  id: string;
-}) {
+/**
+ * The key button on a staff row: a strong key when a PIN is set, a faint one when not. It opens the PIN dialog for a
+ * saved person; a new or renamed person must be saved first, so their key stays inert and says so.
+ */
+export function StaffPinButton({ tenantId, pin, id }: { tenantId: number; pin: PinState; id: string }) {
   const [open, setOpen] = useState(false);
   const statusId = `${id}-pin-status`;
-  return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-      <span className="text-muted-foreground">Dial-out PIN:</span>
-      <span id={statusId} className={hasPin ? "font-medium" : "text-muted-foreground"}>
-        {hasPin ? "PIN set" : "No PIN"}
-      </span>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogTrigger asChild>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="min-h-11 sm:min-h-0"
-            aria-label={`${hasPin ? "Change or remove" : "Set"} the dial-out PIN for ${name}`}
-            aria-describedby={statusId}
+  if (pin.kind === "none") return <span className="size-8" aria-hidden="true" />;
+  if (pin.kind === "unsaved") {
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span
+            tabIndex={0}
+            className="relative inline-flex size-8 items-center justify-center rounded-md text-muted-foreground/40 outline-none pointer-coarse:after:absolute pointer-coarse:after:-inset-2.5 focus-visible:ring-3 focus-visible:ring-ring/50"
           >
-            {hasPin ? "Change" : "Set PIN"}
-          </Button>
-        </DialogTrigger>
-        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-sm">
-          {/* Mounted only while open, so every opening starts with an empty field. */}
-          <PinForm tenantId={tenantId} name={name} hasPin={hasPin} onDone={() => setOpen(false)} />
-        </DialogContent>
-      </Dialog>
-    </div>
+            <KeyRoundIcon className="size-4" aria-hidden="true" />
+            <span className="sr-only">Dial-out PIN: </span>
+            <span className="sr-only">Save first</span>
+          </span>
+        </TooltipTrigger>
+        <TooltipContent>Save first, then set a dial-out PIN.</TooltipContent>
+      </Tooltip>
+    );
+  }
+  const { name, hasPin } = pin;
+  const status = hasPin ? "PIN set" : "No PIN";
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <DialogTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className={cn("relative pointer-coarse:after:absolute pointer-coarse:after:-inset-1.5", hasPin ? "text-foreground" : "text-muted-foreground/50")}
+              aria-label={`${hasPin ? "Change or remove" : "Set"} the dial-out PIN for ${name}`}
+              aria-describedby={statusId}
+            >
+              <KeyRoundIcon aria-hidden="true" />
+            </Button>
+          </DialogTrigger>
+        </TooltipTrigger>
+        <TooltipContent>{hasPin ? "PIN set: change or remove it" : "No PIN: set one"}</TooltipContent>
+      </Tooltip>
+      <span id={statusId} className="sr-only">
+        {status}
+      </span>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-sm">
+        {/* Mounted only while open, so every opening starts with an empty field. */}
+        <PinForm tenantId={tenantId} name={name} hasPin={hasPin} onDone={() => setOpen(false)} />
+      </DialogContent>
+    </Dialog>
   );
 }
 

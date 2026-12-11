@@ -23,7 +23,7 @@ async function show(branding: Branding | null) {
   await screen.findByText("ready");
 }
 
-const base = { color_light: null, color_dark: null, color_sidebar: null };
+const base = { color_light: null, color_dark: null, color_sidebar: null, theme: "keevah", accent_light: null, accent_dark: null, font: "fira_sans", font_faces: [] };
 
 describe("BrandLogo", () => {
   it("renders nothing without branding", async () => {
