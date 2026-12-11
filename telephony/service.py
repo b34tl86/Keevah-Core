@@ -491,7 +491,9 @@ class TelephonyService:
         if control_port:
             # The dashboard's commands to calls in progress. Without it calls still work; only taking them doesn't.
             try:
-                servers.append(await serve_control(control_port, control_secret, self.put_through))
+                servers.append(await serve_control(control_port, control_secret, {
+                    "put_through": lambda c: self.put_through(c["call_uuid"], c["extension"], c["by"], c["reason"]),
+                }))
             except OSError:
                 log.exception("Couldn't listen for the dashboard's call commands on port %s; staff can't take live "
                               "calls until this is fixed", control_port)
