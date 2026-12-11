@@ -3233,11 +3233,18 @@ describe("SettingsPage: the staff directory without PINs (settings.staff)", () =
     expect(screen.queryByRole("region", { name: "Staff recognition" })).not.toBeInTheDocument();
   });
 
-  it("offers the PIN filter and the buttons to someone who also has settings.departments", async () => {
+  it("offers the PIN buttons to someone who manages dialling out", async () => {
     mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN] }) });
-    renderSettings({ me: makeMe("manager"), page: "staff" });
+    renderSettings({ me: makeMe("admin"), page: "staff" });
     const staff = await screen.findByRole("region", { name: "Staff directory" });
     expect(await within(staff).findByRole("button", { name: "Set the dial-out PIN for John Smith" })).toBeInTheDocument();
+  });
+
+  it("shows a manager, who edits departments, no PIN buttons", async () => {
+    mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN] }) });
+    renderSettings({ me: makeMe("manager"), page: "staff" });
+    expect(await screen.findByDisplayValue("John Smith")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /dial-out PIN/ })).not.toBeInTheDocument();
   });
 
   it("keeps the Departments page and the phone system closed to them", async () => {
@@ -3292,7 +3299,7 @@ describe("SettingsPage: staff list for someone who sees nothing else of the orga
 
   it("does not say it to someone who sees PINs", async () => {
     mockTenantApi({ tenant: makeTenant({ staff_directory: [JOHN] }) });
-    const { user } = renderSettings({ me: makeMe("manager"), page: "staff" });
+    const { user } = renderSettings({ me: makeMe("admin"), page: "staff" });
     const name = await screen.findByDisplayValue("John Smith");
     await user.clear(name);
     await user.type(name, "John Smyth");
