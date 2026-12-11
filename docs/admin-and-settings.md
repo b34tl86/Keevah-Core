@@ -1099,10 +1099,16 @@ last full question (not another follow-up). A follow-up about something the manu
 guide doesn't cover that." **New conversation** starts again.
 
 **What is sent, and what is kept.** Your question, and the last few questions and answers, are sent to Google's Gemini
-with the parts of the manuals that match it, using the same Gemini key as calls (Settings → AI models). If that key is
+with the parts of the manuals that match it, using the same Gemini key as calls unless Ask for help has its own
+(below). If the key it uses is
 on Google's free tier, Google may use what is sent to improve its products. So, as the panel says, don't type caller
 names, phone numbers or other personal details. Keevah doesn't store questions or answers: they aren't saved, logged or
 put in the audit log, and the conversation is gone when you leave the page.
+
+**Its own key (optional).** A super admin can give Ask for help a separate Gemini key under Settings → AI models →
+Ask for help key, so help questions don't use up the limit calls depend on. While one is saved, Ask for help uses only
+that key: if it reaches its limit, help is unavailable for a while and calls aren't affected. **Remove help key** goes
+back to the calls' key.
 
 **When it can't answer**, the panel says why:
 

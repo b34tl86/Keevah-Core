@@ -343,7 +343,7 @@ def _points_back(text: str, covered: bool, sections: Sequence[guide_corpus.Secti
 async def _answer(db: Session, caps: frozenset[Cap], question: str, history: Sequence[Turn | dict],
                   client) -> AskAnswer:
     if client is None:
-        key = gemini_key.current(db)
+        key = gemini_key.for_help(db)
         if not key:
             raise NoKey
         client = _client(key)
