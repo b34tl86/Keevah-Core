@@ -420,9 +420,9 @@ export const SETTINGS: readonly Setting[] = [
   { ...KNOWLEDGE, label: "Notes", id: "notes", words: ["faq", "answers"] },
   {
     ...KNOWLEDGE,
-    label: "Couldn't answer",
+    label: "Questions to answer",
     id: "couldnt-answer",
-    words: ["unanswered questions", "gaps", "missing answers"],
+    words: ["couldn't answer", "unanswered questions", "gaps", "missing answers"],
   },
 
   // ---- Organisation → Appointments

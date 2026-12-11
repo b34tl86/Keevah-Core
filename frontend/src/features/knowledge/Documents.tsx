@@ -93,6 +93,7 @@ export function Documents({
       id="documents"
       title="Documents"
       flush
+      tabbed
       description={<span id={`${id}-hint`}>PDF or Word (.docx) files, up to 20 MB each and 50 in all.</span>}
       info="Catalogues, price lists and policies. To replace one, remove it and upload the new version."
     >

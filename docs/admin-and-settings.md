@@ -283,12 +283,14 @@ instructions or in what she found, and otherwise says she doesn't have them and 
 caller through. Nothing here is ever shared with another organisation. An organisation with no knowledge gets no
 lookup at all.
 
-**Couldn't answer** lists the questions callers asked in the last 30 days that the receptionist couldn't find in
+**Questions to answer**, at the top of the page, lists the questions callers asked in the last 30 days that the receptionist couldn't find in
 your knowledge, with how often each was asked, and nothing about who asked (email addresses and phone numbers are
-blanked out). Press **Answer with a note** to write the answer as a note, or **Dismiss** to clear it; a question comes
+blanked out). Press **Answer** to write the answer as a note, or **Dismiss** to clear it; a question comes
 back if it is asked again.
 
-**Ask Keevah**, at the top of the page, puts a question the way a caller would and shows the answer from the same
+Your material is under three tabs: **Documents**, **Links** and **Notes**.
+
+**Ask Keevah**, beside them (below the questions on a phone), puts a question the way a caller would and shows the answer from the same
 search a caller's question gets; the receptionist's own words on a call may differ slightly. **Show the passage it
 came from** (or **Show the 3 passages it came from**) shows what it found. Type the question and press **Ask**: use it
 to check an answer before a caller asks. Each person can ask 10 questions a minute.

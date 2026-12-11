@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { createMemoryRouter, RouterProvider, type RouteObject } from "react-router";
@@ -227,7 +227,16 @@ async function renderKnowledge({ me = makeMe("admin"), path }: { me?: Me; path?:
   return utils;
 }
 
-const region = (name: string | RegExp) => screen.getByRole("region", { name });
+/** The tab each part sits under: asking for the part opens its tab, as a person would. */
+const TAB_OF: Record<string, RegExp> = { Documents: /^Documents/, "URL links": /^Links/, Notes: /^Notes/ };
+const region = (name: string | RegExp) => {
+  const tab = typeof name === "string" ? TAB_OF[name] : undefined;
+  // Only when it is closed: pressing the open tab would take the focus a test is looking for.
+  const trigger = tab ? screen.queryByRole("tab", { name: tab }) : null;
+  if (trigger && trigger.getAttribute("aria-selected") !== "true") fireEvent.mouseDown(trigger, { button: 0 });
+  return screen.getByRole("region", { name });
+};
+const QUESTIONS = /questions? to answer$/;
 /** Opens the page title's "?" and returns what it says: the rules the receptionist follows. */
 async function howItAnswers(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: "More about Knowledge" }));
@@ -298,10 +307,10 @@ describe("KnowledgePage", () => {
     expect(screen.getByText(/A note wins over documents and URL links/)).toBeInTheDocument();
     await user.keyboard("{Escape}");
 
-    const question = itemWith(region("Couldn't answer"), "Does the X-200 come in stainless steel?");
+    const question = itemWith(region(QUESTIONS), "Does the X-200 come in stainless steel?");
     expect(within(question).getByText("“Does the X-200 come in stainless steel?”")).toBeInTheDocument();
     expect(within(question).getByText("Asked 3 times · last on 22 Oct 2026 · put through to staff")).toBeInTheDocument();
-    expect(within(question).getByRole("button", { name: /^Answer with a note/ })).toBeInTheDocument();
+    expect(within(question).getByRole("button", { name: "Answer" })).toBeInTheDocument();
     expect(within(question).getByRole("button", { name: /^Dismiss/ })).toBeInTheDocument();
 
     // The four rules sit behind the page title's "?", not in a card of their own.
@@ -320,11 +329,27 @@ describe("KnowledgePage", () => {
   it("is read only for someone who can view knowledge but not edit it", async () => {
     mockKnowledge();
     await renderKnowledge({ me: withCaps(makeMe("manager"), { remove: ["knowledge.edit"] }) });
-    expect(screen.getByRole("region", { name: "Notes" })).toBeInTheDocument();
-    for (const name of ["Upload a document", "Add a URL link", "Add a note", "Answer with a note", "Dismiss"]) {
+    expect(region("Notes")).toBeInTheDocument();
+    for (const name of ["Upload a document", "Add a URL link", "Add a note", "Answer", "Dismiss"]) {
       expect(screen.queryByText(name)).not.toBeInTheDocument();
     }
     expect(screen.queryByRole("button", { name: /^(Remove|Update|Edit)\b/ })).not.toBeInTheDocument();
+  });
+
+  it("shows one kind of material at a time, and answering a question opens Notes", async () => {
+    mockKnowledge();
+    const { user } = await renderKnowledge();
+    await screen.findByRole("tab", { name: "Documents 1" });
+    expect(screen.getByRole("region", { name: "Documents" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Notes" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("tab", { name: "Links 1" }));
+    expect(screen.getByRole("region", { name: "URL links" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Documents" })).not.toBeInTheDocument();
+
+    await user.click(within(screen.getByRole("region", { name: "1 question to answer" })).getByRole("button", { name: "Answer" }));
+    expect(screen.getByRole("tab", { name: "Notes 1" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("textbox", { name: "Note" })).toHaveFocus();
   });
 
   it("says plainly when nothing has been added yet", async () => {
@@ -561,7 +586,7 @@ describe("KnowledgePage", () => {
     const { user } = await renderKnowledge();
 
     await user.click(
-      within(itemWith(region("Couldn't answer"), "stainless steel")).getByRole("button", { name: /^Answer with a note/ }),
+      within(itemWith(region(QUESTIONS), "stainless steel")).getByRole("button", { name: "Answer" }),
     );
     const notes = region("Notes");
     const box = within(notes).getByRole("textbox", { name: "Note" });
@@ -575,7 +600,7 @@ describe("KnowledgePage", () => {
     await user.click(within(notes).getByRole("button", { name: "Save note" }));
 
     await waitFor(() =>
-      expect(within(region("Couldn't answer")).queryByText(/stainless steel\?/)).not.toBeInTheDocument(),
+      expect(within(region(QUESTIONS)).queryByText(/stainless steel\?/)).not.toBeInTheDocument(),
     );
     expect(itemWith(region("Notes"), "Yes, in stainless steel and brushed aluminium.")).toBeInTheDocument();
     expect(api.writes()).toEqual([
@@ -592,8 +617,8 @@ describe("KnowledgePage", () => {
     const api = mockKnowledge();
     const { user } = await renderKnowledge();
 
-    await user.click(within(itemWith(region("Couldn't answer"), "stainless steel")).getByRole("button", { name: /^Dismiss/ }));
-    await waitFor(() => expect(within(region("Couldn't answer")).queryByText(/stainless steel/)).not.toBeInTheDocument());
+    await user.click(within(itemWith(region(QUESTIONS), "stainless steel")).getByRole("button", { name: /^Dismiss/ }));
+    await waitFor(() => expect(within(region(QUESTIONS)).queryByText(/stainless steel/)).not.toBeInTheDocument());
     expect(api.writes()).toEqual([{ method: "POST", path: "/api/knowledge/questions/5/dismiss", tenantId: "7", body: undefined }]);
   });
 
@@ -757,7 +782,7 @@ describe("KnowledgePage", () => {
     await user.click(within(region("URL links")).getByRole("button", { name: "Add a URL link" }));
     await user.type(within(region("Ask Keevah")).getByLabelText("Question"), "Do you deliver?");
     await user.click(within(region("Ask Keevah")).getByRole("button", { name: "Ask" }));
-    await user.click(within(itemWith(region("Couldn't answer"), "stainless steel")).getByRole("button", { name: /^Dismiss/ }));
+    await user.click(within(itemWith(region(QUESTIONS), "stainless steel")).getByRole("button", { name: /^Dismiss/ }));
     await waitFor(() => expect(api.writes()).toHaveLength(4));
     await act(() => vi.advanceTimersByTimeAsync(3_000)); // a poll while the new sources are read
 
