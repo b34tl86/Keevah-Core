@@ -5,13 +5,31 @@ import type { Branding } from "@/types/api";
 import { FONT_FAMILY, FONT_SHEETS, syncFontSheets } from "./fonts";
 import { THEMES, themeOf } from "./themes";
 
-const CACHE_KEY = "ng:brand:last";
+export const BRAND_CACHE_KEY = "ng:brand:last";
+/** An organisation's short name (backend/schemas/common.py Subdomain). */
+export const SHORT_NAME = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const STYLE_ID = "org-brand";
 const HEX = /^#[0-9a-f]{6}$/i;
 /** An uploaded font's file, as the server names it (backend/services/brand_fonts.py face_url). */
 export const FACE_URL = /^\/api\/branding\/font\/\d+\/(?:400|500|600|700|variable)\.[0-9a-f]{16}\.woff2$/;
 /** "400", or "300 700" for a variable font. */
 export const FACE_WEIGHT = /^\d{3}( \d{3})?$/;
+
+/** The short name of the branded sign-in page last used here, or null. The cache is untrusted: only a short name counts. */
+export function rememberedSignin(): string | null {
+  try {
+    const s = JSON.parse(localStorage.getItem(BRAND_CACHE_KEY) || "null")?.signin;
+    return typeof s === "string" && SHORT_NAME.test(s) ? s : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Where signed-out people go: their organisation's sign-in page, else /login. */
+export const signinPath = () => {
+  const s = rememberedSignin();
+  return s ? `/o/${s}` : "/login";
+};
 
 const hexOrNull = (v: string | null | undefined) => (v && HEX.test(v) ? v : null);
 
@@ -144,12 +162,14 @@ export function lookCss(look: OrgLook): string {
 /** Applies an organisation's look, or removes it (null), and keeps it for first paint (cache v2). */
 export function applyBranding(b: Branding | null, tenantId: number | null) {
   const look = lookFrom(b);
+  const signin = rememberedSignin();
   syncFontSheets(look?.font?.links ?? []);
   let el = document.getElementById(STYLE_ID);
   if (!look) {
     el?.remove();
     try {
-      localStorage.removeItem(CACHE_KEY);
+      if (signin) localStorage.setItem(BRAND_CACHE_KEY, JSON.stringify({ v: 2, tenantId: null, look: null, signin }));
+      else localStorage.removeItem(BRAND_CACHE_KEY);
     } catch {
       /* private mode */
     }
@@ -162,8 +182,7 @@ export function applyBranding(b: Branding | null, tenantId: number | null) {
   }
   el.textContent = lookCss(look);
   try {
-    // signin: PR 2's remembered sign-in link.
-    localStorage.setItem(CACHE_KEY, JSON.stringify({ v: 2, tenantId, look, signin: null }));
+    localStorage.setItem(BRAND_CACHE_KEY, JSON.stringify({ v: 2, tenantId, look, signin }));
   } catch {
     /* private mode */
   }

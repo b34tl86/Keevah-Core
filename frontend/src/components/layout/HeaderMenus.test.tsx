@@ -40,3 +40,28 @@ describe("UserMenu", () => {
     expect(within(menu).queryByRole("menuitemradio")).toBeNull();
   });
 });
+
+describe("UserMenu sign-out", () => {
+  afterEach(() => localStorage.clear());
+  const signOutTo = async (signin: string | null) => {
+    if (signin) localStorage.setItem("ng:brand:last", JSON.stringify({ v: 2, tenantId: null, look: null, signin }));
+    setWidth(1024);
+    const { user, router } = renderRoutes(
+      [{ path: "/", element: <UserMenu /> }, { path: "/o/:short", element: <p>Branded</p> }, { path: "/login", element: <p>Plain</p> }],
+      { me: makeMe("owner") },
+    );
+    await user.click(await screen.findByRole("button", { name: /^Account:/ }));
+    await user.click(await screen.findByRole("menuitem", { name: /sign out/i }));
+    return router;
+  };
+  it("lands on the remembered branded page", async () => {
+    const router = await signOutTo("acme");
+    await screen.findByText("Branded");
+    expect(router.state.location.pathname).toBe("/o/acme");
+  });
+  it("lands on /login without one", async () => {
+    const router = await signOutTo(null);
+    await screen.findByText("Plain");
+    expect(router.state.location.pathname).toBe("/login");
+  });
+});

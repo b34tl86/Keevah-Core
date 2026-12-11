@@ -1,5 +1,5 @@
 import type { Branding } from "@/types/api";
-import { applyBranding, brandCss, lookCss, lookFrom, type OrgLook } from "./branding";
+import { applyBranding, brandCss, lookCss, lookFrom, rememberedSignin, signinPath, type OrgLook } from "./branding";
 import { FONT_SHEETS, loadFontSheets } from "./fonts";
 import { THEME_VARS, THEMES } from "./themes";
 
@@ -307,5 +307,39 @@ describe("typefaces", () => {
     expect(style()).toBeNull();
     expect(fontLinks()).toHaveLength(0);
     expect(localStorage.getItem("ng:brand:last")).toBeNull();
+  });
+});
+
+describe("the remembered sign-in link", () => {
+  const KEY = "ng:brand:last";
+  const put = (signin: unknown) => localStorage.setItem(KEY, JSON.stringify({ v: 2, tenantId: 7, look: lookFrom(brand), signin }));
+
+  it("applyBranding(null) keeps only the link, or removes the key without one", () => {
+    put("acme");
+    applyBranding(null, null);
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual({ v: 2, tenantId: null, look: null, signin: "acme" });
+    put(null);
+    applyBranding(null, null);
+    expect(localStorage.getItem(KEY)).toBeNull();
+  });
+
+  it("applyBranding(b, 9) keeps the link", () => {
+    put("acme");
+    applyBranding(brand, 9);
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({ tenantId: 9, signin: "acme" });
+  });
+
+  it.each(["//evil.com", "../x", "a/b", "ACME", 42, null])("rememberedSignin ignores %j", (v) => {
+    put(v);
+    expect(rememberedSignin()).toBeNull();
+    expect(signinPath()).toBe("/login");
+  });
+
+  it("rememberedSignin ignores broken JSON and reads a good name", () => {
+    localStorage.setItem(KEY, "{nope");
+    expect(rememberedSignin()).toBeNull();
+    put("acme");
+    expect(rememberedSignin()).toBe("acme");
+    expect(signinPath()).toBe("/o/acme");
   });
 });
