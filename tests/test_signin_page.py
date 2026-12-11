@@ -4,6 +4,7 @@ organisation, one without branding allowed and one with nothing set all answer t
 anyone which organisations exist, and nothing an owner sets can break out of CSS or HTML."""
 import hashlib
 import re
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
@@ -11,7 +12,7 @@ from sqlalchemy import event
 
 import backend.spa
 from backend.models import BrandFont, BrandLogo
-from backend.services import brand_logos, signin_page
+from backend.services import brand_logos, branding, signin_page
 from backend.services.org_look import look_css
 from tests.conftest import SPA_INDEX, make_tenant, set_cookie
 
@@ -75,6 +76,25 @@ def _headers(resp) -> dict:
     return {k: v for k, v in resp.headers.items() if k != "date"}
 
 
+@contextmanager
+def _statements(engine):
+    """Every SQL statement sent while the block runs, as text (the values are bound apart, so not in it)."""
+    seen: list[str] = []
+
+    def keep(_conn, _cursor, statement, *_args):
+        seen.append(statement)
+
+    event.listen(engine, "before_cursor_execute", keep)
+    try:
+        yield seen
+    finally:
+        event.remove(engine, "before_cursor_execute", keep)
+
+
+def _table(statement: str) -> str:
+    return statement.split("FROM", 1)[1].split()[0] if "FROM" in statement else statement
+
+
 def test_short_name_and_link_tag():
     assert signin_page.short_name("ACME") == "acme"
     assert signin_page.short_name("acme-1") == "acme-1"
@@ -132,32 +152,82 @@ def test_unknown_inactive_unallowed_and_plain_are_identical(warm, acme, db):
     assert warm.get("/o/nobody-here/look.json").content == warm.get("/o/hidden-co/look.json").content
 
 
-def test_every_lookup_does_the_same_work(acme, db, engine):
-    """The same three queries for a name nobody has, an inactive or unallowed organisation, and a branded one."""
+def test_every_lookup_does_the_same_work(acme, db, engine, monkeypatch):
+    """The same three queries, word for word, and the same work after them (the colours and the CSS, on Keevah's own
+    look when there's no usable organisation) for a name nobody has, an inactive or unallowed organisation, one
+    allowed with nothing set, and a branded one."""
     gone = make_tenant(db, "Gone Ltd", "gone-co")
     gone.branding_allowed, gone.is_active = True, False
     hidden = make_tenant(db, "Hidden Ltd", "hidden-co")
+    plain = make_tenant(db, "Plain Ltd", "plain-co")
+    plain.branding_allowed = True
+    db.commit()
     for t in (gone, hidden, acme):
         _branded(db, t, t.name)
     _font(db, acme)
-    seen: list[str] = []
-
-    def count(_conn, _cursor, statement, *_args):
-        seen.append(statement.split("FROM", 1)[1].split()[0] if "FROM" in statement else statement)
-
-    event.listen(engine, "before_cursor_execute", count)
-    try:
-        shapes = {}
-        for name in ("nobody-here", "gone-co", "hidden-co", "acme"):
+    calls: list[str] = []
+    real_css, real_colours = signin_page.look_css, branding.colours
+    monkeypatch.setattr(signin_page, "look_css", lambda out: calls.append("look_css") or real_css(out))
+    monkeypatch.setattr(branding, "colours", lambda org: calls.append("colours") or real_colours(org))
+    shapes = {}
+    with _statements(engine) as seen:
+        for name in ("nobody-here", "gone-co", "hidden-co", "plain-co", "acme"):
             db.expire_all()
             seen.clear()
+            calls.clear()
             signin_page.look_for(db, name)
-            shapes[name] = list(seen)
-    finally:
-        event.remove(engine, "before_cursor_execute", count)
-    assert shapes["acme"] == shapes["nobody-here"] == shapes["gone-co"] == shapes["hidden-co"]
-    assert shapes["acme"] == ["tenants", "brand_logos", "brand_fonts"]
+            shapes[name] = (list(seen), list(calls))
+    for name, shape in shapes.items():
+        assert shape == shapes["acme"], name
+    assert [_table(s) for s in shapes["acme"][0]] == ["tenants", "brand_logos", "brand_fonts"]
+    assert shapes["acme"][1] == ["colours", "look_css"]
     assert signin_page.look_for(db, "acme").branded
+
+
+def test_public_lookups_read_only_the_columns_they_need(acme, db, engine):
+    """The look and the files read a few columns of the organisation, never its staff directory, its PBX password or
+    the rest of the row: nothing is loaded or decoded for a public page that it doesn't show."""
+    _branded(db, acme, "Acme")
+    acme.font = "uploaded"
+    db.commit()
+    _font(db, acme)
+    with _statements(engine) as seen:
+        look = signin_page.look_for(db, "acme")
+        assert signin_page.logo_file(db, "acme", "light", look.logo_light_url.split(".")[1]) == LIGHT_PNG
+        assert signin_page.font_file(db, "acme", "400", hashlib.sha256(FONT).hexdigest()[:16]) == FONT
+    reads = [s for s in seen if "tenants" in s]
+    assert len(reads) == 3, seen
+    for statement in reads:
+        for column in ("staff_directory", "ami_password_enc", "ai_persona_prompt", "tenants.name"):
+            assert column not in statement, (column, statement)
+
+
+def test_every_file_lookup_does_the_same_work(acme, db, engine):
+    """A logo or font request runs the same query for a name nobody has, an inactive or unallowed organisation, one
+    allowed with nothing set, and a branded one."""
+    gone = make_tenant(db, "Gone Ltd", "gone-co")
+    gone.branding_allowed, gone.is_active = True, False
+    hidden = make_tenant(db, "Hidden Ltd", "hidden-co")
+    plain = make_tenant(db, "Plain Ltd", "plain-co")
+    plain.branding_allowed = True
+    db.commit()
+    for t in (gone, hidden, acme):
+        _branded(db, t, t.name)
+        t.font = "uploaded"
+        db.commit()
+        _font(db, t)
+    for fetch in (lambda name: signin_page.logo_file(db, name, "light", "0" * 16),
+                  lambda name: signin_page.font_file(db, name, "400", "0" * 16)):
+        shapes = {}
+        with _statements(engine) as seen:
+            for name in ("nobody-here", "gone-co", "hidden-co", "plain-co", "acme"):
+                db.expire_all()
+                seen.clear()
+                assert fetch(name) is None  # a wrong hash for every name
+                shapes[name] = list(seen)
+        for name, shape in shapes.items():
+            assert shape == shapes["acme"], name
+        assert len(shapes["acme"]) == 1
 
 
 def test_look_json_for_a_branded_org(warm, acme, db):
