@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.24.2] - 2026-12-14
+
+A tidier Members page.
+
+### Fixed
+- **The Members table fits the screen.** Long names, email addresses and access summaries wrap, so the table no longer scrolls sideways and the edit buttons stay in view.
+
 ## [1.24.1] - 2026-12-11
 
 A clearer Knowledge page.
