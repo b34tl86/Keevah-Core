@@ -327,7 +327,14 @@ def update_tenant(
     changes = {f: v for f, v in changes.items() if f in changed_now}  # the rest is already saved as sent
     # A staff list on its own touches no call, notice or phone wiring: no recordings, no Asterisk rewrite. Nor does
     # who on it a call can be emailed to.
-    side_effects = bool(set(changes) - {"staff_directory", "staff_share_mode"})
+    side_effects = bool(set(changes) - {"staff_directory", "staff_share_mode", "wait_amber_seconds", "wait_red_seconds"})
+    if "wait_amber_seconds" in changes or "wait_red_seconds" in changes:
+        amber = changes.get("wait_amber_seconds", tenant.wait_amber_seconds)
+        red = changes.get("wait_red_seconds", tenant.wait_red_seconds)
+        if amber is None or red is None:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "The waiting times need a number of seconds.")
+        if red <= amber:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "The red time must be longer than the amber time.")
     if clash := _wiring_clash(db, tenant.id, changes):
         raise HTTPException(status.HTTP_409_CONFLICT, clash)
     if changes.get("department_options") is not None:

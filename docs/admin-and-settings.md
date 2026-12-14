@@ -73,6 +73,7 @@ today:
 | Call handling | Opening hours: when closed, the receptionist doesn't put callers through to departments or staff by name and tells them when it reopens (pressing 0, return calls and staff taking a live call still work) | Per organisation | Added |
 | Call handling | Press 0 for the fallback extension | Per organisation (its fallback extension) | Added |
 | Call handling | Agent ring time (25 s), longest call (30 min), silent-caller check-in (15 s) and hang-up (30 s more) | Per organisation | Added (Settings → Call timing) |
+| Reception view | A caller waiting on a transfer turns amber after `wait_amber_seconds` (30) and red after `wait_red_seconds` (60, always longer); the live call carries both, and `waiting_since` (set by the server when the call reaches "transferring", cleared when it leaves) | Per organisation | Added (Settings → Call timing, `settings.reception`) |
 | Users | Add, edit, role, deactivate, reactivate, reset password | Per organisation | Working (now audited) |
 | My account | Own name, phone and email (email needs the password, plus a code to the new address when an email server is set up) | Per user | Added |
 | My account | Change own password; signed-in devices by name and address; sign out one or all others | Per user | Added |

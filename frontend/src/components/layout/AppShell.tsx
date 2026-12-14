@@ -15,6 +15,8 @@ import { ThemeMenu, UserMenu } from "./HeaderMenus";
 import { OrganisationSwitcher } from "./OrganisationSwitcher";
 
 const PhoneChrome = lazy(() => import("./PhoneChrome"));
+// Chime, notification and tab-title count for live calls; loaded after the first screen.
+const LiveAlerts = lazy(() => import("@/features/reception/LiveAlerts"));
 
 const KEEP_ALIVE_MS = 10 * 60_000;
 
@@ -100,6 +102,11 @@ function ShellContent() {
           <Outlet />
         </div>
       </main>
+      {enabled && (
+        <Suspense fallback={null}>
+          <LiveAlerts />
+        </Suspense>
+      )}
       {isMobile && (
         <Suspense fallback={null}>
           <PhoneChrome />

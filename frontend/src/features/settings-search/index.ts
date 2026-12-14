@@ -254,6 +254,20 @@ export const SETTINGS: readonly Setting[] = [
     words: ["silence", "hang up", "disconnect", "end call"],
   },
   {
+    ...TIMING,
+    label: "Waiting caller turns amber after",
+    section: "Call timing",
+    id: "call-wait_amber_seconds",
+    words: ["reception", "waiting", "amber"],
+  },
+  {
+    ...TIMING,
+    label: "Then red after",
+    section: "Call timing",
+    id: "call-wait_red_seconds",
+    words: ["reception", "waiting", "red"],
+  },
+  {
     ...DIAL_OUT,
     label: "Staff can dial outside numbers through Keevah",
     section: "Dialling out",
