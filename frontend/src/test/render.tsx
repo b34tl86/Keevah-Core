@@ -160,6 +160,8 @@ export function makeTenant(overrides: Partial<Tenant> = {}): Tenant {
     max_call_minutes: 30,
     silence_prompt_seconds: 15,
     silence_hangup_seconds: 30,
+    wait_amber_seconds: 30,
+    wait_red_seconds: 60,
     noise_reduction: true,
     english_summaries: true,
     ai_fallback_extension: "100",

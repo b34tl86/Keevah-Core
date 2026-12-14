@@ -125,6 +125,11 @@ export interface LiveCall {
   needs_attention?: boolean | null;
   /** Why, in a few words ("Asked for a person"). */
   attention_reason?: string | null;
+  /** When the caller started waiting on a transfer (ISO, UTC); absent when they are not waiting. */
+  waiting_since?: string | null;
+  /** This organisation's times, in seconds, for the wait to turn amber and red (sent while a caller waits). */
+  wait_amber_seconds?: number | null;
+  wait_red_seconds?: number | null;
 }
 
 /** backend/schemas/call_log.py StaffMatch: unavailable is a call that came without a staff list. */
@@ -508,6 +513,9 @@ export interface Tenant {
   max_call_minutes: number;
   silence_prompt_seconds: number;
   silence_hangup_seconds: number;
+  /** The reception view: a waiting caller turns amber, then red, after these many seconds. */
+  wait_amber_seconds: number;
+  wait_red_seconds: number;
   ai_fallback_extension: string;
   department_extensions: Record<string, string>;
   /** By department name; a department missing here takes the defaults. */
@@ -596,6 +604,8 @@ export interface TenantCreate {
   max_call_minutes?: number;
   silence_prompt_seconds?: number;
   silence_hangup_seconds?: number;
+  wait_amber_seconds?: number;
+  wait_red_seconds?: number;
   ai_fallback_extension: string;
   department_extensions: Record<string, string>;
   notification_email?: string | null;

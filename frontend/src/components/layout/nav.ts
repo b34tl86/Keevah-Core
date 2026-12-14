@@ -56,6 +56,7 @@ export const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
     items: [
       { to: "/", label: "Group dashboard", icon: LayoutDashboardIcon, superOnly: true, end: true },
       { to: "/", label: "Overview", icon: LayoutDashboardIcon, membersOnly: true, cap: "dashboard.view", end: true },
+      { to: "/reception", label: "Reception", icon: UserRoundIcon, membersOnly: true, cap: "dashboard.view" },
       { to: "/call-logs", label: "Call logs", icon: ListIcon, cap: "calls.view" },
       { to: "/appointments", label: "Appointments", icon: CalendarCheckIcon, cap: "appointments.view" },
       { to: "/reports", label: "Reports", icon: ChartColumnIcon, cap: "reports.view" },

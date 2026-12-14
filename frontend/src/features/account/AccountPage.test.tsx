@@ -93,6 +93,7 @@ describe("AccountPage", () => {
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
       "Profile",
       "Your extension",
+      "Live call alerts",
       "Password",
       "Two-step sign-in",
       "Signed-in devices",

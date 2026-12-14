@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.25.0] - 2026-12-14
+
+A Reception page and alerts for incoming calls.
+
+### Added
+- **A Reception page.** Under Reception in the sidebar, a page built around live calls: each call shows how long the caller has waited, turns amber after 30 seconds and red after 60 (an organisation can change both under Settings → Call timing), and has Take call, Send to fallback and Details beside it. Calls that need attention come first, then the longest wait. Messages to return and today's appointments sit underneath. Receptionists land on it when they sign in; Owners, Admins and others switch between Reception and Dashboard with the buttons at the top, and Keevah remembers their choice. (#64)
+- **Alerts for calls, even when Keevah is in the background.** Under My account → Live call alerts, each person can switch on a soft chime for a new call and a different one for a call that needs attention, a browser notification that opens the call, the live call count in the tab title with a dot on the tab icon, and quiet hours with no sound. They work on every page. Receptionists have the chime on to start with. (#64)
+
 ## [1.24.2] - 2026-12-14
 
 A tidier Members page.

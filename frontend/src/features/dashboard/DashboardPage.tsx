@@ -10,6 +10,7 @@ import { EmptyState, ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cityOf } from "@/features/board/parts";
+import { ViewSwitch } from "@/features/reception/ViewSwitch";
 import { useLiveCallsContext, useOnCallEnded } from "@/features/live/LiveCallsProvider";
 import { SetupBanner } from "@/features/setup/SetupBanner";
 import { pluralize } from "@/lib/format";
@@ -173,6 +174,7 @@ export function DashboardPage() {
         actions={
           // Phones: one period menu, then this page's action.
           <>
+            {!isSuper && !isMobile && can(user, "dashboard.view") && <ViewSwitch current="dashboard" />}
             {isMobile ? <PeriodMenu value={period} onChange={setPeriod} /> : <DateRangePicker value={period} onChange={setPeriod} />}
             {group ? (
               <Button variant="outline" asChild className={HEADER_CONTROL}>

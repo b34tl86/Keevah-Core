@@ -13,11 +13,11 @@ const switchedOff = (me: Me): Me => ({ ...me, active: me.active && { ...me.activ
 describe("NAV_GROUPS", () => {
   it("shows each person what their capabilities allow", () => {
     expect(labels(makeMe("super_admin"))).toEqual(["Group dashboard", "Call logs", "Appointments", "Reports", "Settings", "Audit log", "System health", "About Keevah"]);
-    expect(labels(makeMe("owner"))).toEqual(["Overview", "Call logs", "Appointments", "Reports", "Settings", "Audit log", "About Keevah"]);
-    expect(labels(makeMe("admin"))).toEqual(["Overview", "Call logs", "Appointments", "Reports", "Settings", "Audit log", "About Keevah"]);
+    expect(labels(makeMe("owner"))).toEqual(["Overview", "Reception", "Call logs", "Appointments", "Reports", "Settings", "Audit log", "About Keevah"]);
+    expect(labels(makeMe("admin"))).toEqual(["Overview", "Reception", "Call logs", "Appointments", "Reports", "Settings", "Audit log", "About Keevah"]);
     // Appointments is its own permission now: a Manager or Staff member needs View appointments.
-    expect(labels(makeMe("manager"))).toEqual(["Overview", "Call logs", "Reports", "Settings", "About Keevah"]);
-    expect(labels(makeMe("staff"))).toEqual(["Overview", "Call logs", "About Keevah"]);
+    expect(labels(makeMe("manager"))).toEqual(["Overview", "Reception", "Call logs", "Reports", "Settings", "About Keevah"]);
+    expect(labels(makeMe("staff"))).toEqual(["Overview", "Reception", "Call logs", "About Keevah"]);
   });
 
   it("shows Appointments to anyone given View appointments", () => {
@@ -55,7 +55,7 @@ describe("phoneTabs and moreItems", () => {
   });
 
   it("lists what the tabs leave out, then My account", () => {
-    expect(moreLabels(makeMe("owner"))).toEqual(["Appointments", "Reports", "Settings", "Audit log", "About Keevah", "My account"]);
+    expect(moreLabels(makeMe("owner"))).toEqual(["Reception", "Appointments", "Reports", "Settings", "Audit log", "About Keevah", "My account"]);
   });
 
   it("lists About Keevah on a phone's More page only with guide.view", () => {

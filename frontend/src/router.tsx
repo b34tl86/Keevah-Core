@@ -74,6 +74,7 @@ export const routes: RouteObject[] = [
     children: [
       // The operator's board of every organisation; everyone else lands on their own organisation.
       { index: true, lazy: async () => ({ Component: (await import("@/features/home/HomePage")).HomePage }) },
+      { path: "reception", lazy: async () => ({ Component: (await import("@/features/reception/ReceptionPage")).ReceptionPage }) },
       {
         element: <RequireCap cap="calls.view" />,
         children: [

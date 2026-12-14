@@ -144,6 +144,8 @@ RingSeconds = Annotated[int, Field(ge=10, le=120)]
 MaxCallMinutes = Annotated[int, Field(ge=2, le=120)]
 SilencePromptSeconds = Annotated[int, Field(ge=5, le=120)]
 SilenceHangupSeconds = Annotated[int, Field(ge=10, le=300)]
+WaitAmberSeconds = Annotated[int, Field(ge=5, le=600)]
+WaitRedSeconds = Annotated[int, Field(ge=10, le=1200)]
 
 
 def _outside_line_prefix(value: str) -> str:
@@ -244,6 +246,8 @@ class TenantCreate(BaseModel):
     appointments_enabled: bool | None = None  # None: the platform default (operators only)
     silence_prompt_seconds: SilencePromptSeconds = 15
     silence_hangup_seconds: SilenceHangupSeconds = 30
+    wait_amber_seconds: WaitAmberSeconds = 30
+    wait_red_seconds: WaitRedSeconds = 60
     ai_fallback_extension: Extension
     department_extensions: Departments = Field(default_factory=dict)
 
@@ -311,6 +315,8 @@ class TenantUpdate(BaseModel):
     max_call_minutes: MaxCallMinutes | None = None
     silence_prompt_seconds: SilencePromptSeconds | None = None
     silence_hangup_seconds: SilenceHangupSeconds | None = None
+    wait_amber_seconds: WaitAmberSeconds | None = None
+    wait_red_seconds: WaitRedSeconds | None = None
     ai_fallback_extension: Extension | None = None
     department_extensions: Departments | None = None
     department_options: DepartmentOptionsMap | None = None
@@ -404,6 +410,8 @@ class TenantOut(BaseModel):
     max_call_minutes: int = 30
     silence_prompt_seconds: int = 15
     silence_hangup_seconds: int = 30
+    wait_amber_seconds: int = 30
+    wait_red_seconds: int = 60
     ai_fallback_extension: str
     department_extensions: dict[str, str]
     department_options: dict[str, DepartmentOptions] = Field(default_factory=dict)

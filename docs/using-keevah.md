@@ -224,6 +224,28 @@ While it's off, the buttons don't appear.
   Owners, Admins, Managers and Receptionists have both. Staff don't.
 - **Send to fallback** shows only when your organisation has a fallback extension.
 
+### The Reception page
+
+**Reception** (in the sidebar, under Reception) is the page to work from when you answer for the organisation. A
+receptionist lands on it when they sign in; anyone else can switch between **Reception** and **Dashboard** with the
+buttons at the top, and Keevah remembers the one they used last.
+
+- **Live calls** come first, across the full width. Each call shows a large clock: how long the caller has been
+  **Waiting** for a person to answer a transfer, or, for a call Keeva is still handling, how long it has been **On the
+  call**. A waiting caller turns amber after 30 seconds and red after 60 ("Waiting a long time"). An organisation can
+  change both times under Settings → Call timing.
+- The list is in the order to look at it: calls that **Need attention** first, then the longest wait, then the rest in
+  the order they rang.
+- Each call has **Take call**, **Send to fallback** and **Details**, the same as the dashboard.
+- **Messages to return** and, when appointments are on, **Today's appointments** are underneath.
+
+**Alerts.** Under My account → Live call alerts, each person chooses, for this browser: a soft chime for a new call
+and a different one for a call that needs attention (on by default for receptionists, off for everyone else); a
+browser notification while Keevah is in the background, which opens the call when clicked (it asks your browser's
+permission); the number of live calls in the tab, such as "(2) Live calls · Keevah", with a dot on the tab's icon; and
+quiet hours with no sound. The chime is also silent while you are on a call you took. These work on every page, not
+only Reception.
+
 ### Seeing calls in progress
 
 - **On a computer:** **Overview** has a **Live calls** card. Each call shows the caller, why they're calling and how long

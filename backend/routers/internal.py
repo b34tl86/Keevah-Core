@@ -201,6 +201,12 @@ def live_call_update(body: LiveCallUpdate, request: Request, db: Session = Depen
     fields = body.model_dump(exclude={"call_uuid", "tenant_id"})
     if body.started_at is not None:
         fields["started_at"] = body.started_at.isoformat()
+    if body.status == "transferring":
+        # The reception view turns a waiting caller amber, then red, at this organisation's times.
+        tenant = db.get(Tenant, body.tenant_id)
+        if tenant is not None:
+            fields["wait_amber_seconds"] = tenant.wait_amber_seconds
+            fields["wait_red_seconds"] = tenant.wait_red_seconds
     registry.upsert(body.call_uuid, body.tenant_id, **fields)
     if starting:
         _call_started(db, body)

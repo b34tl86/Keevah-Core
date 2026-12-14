@@ -5,6 +5,7 @@ State lives in the uvicorn worker's memory: run the backend with a single worker
 import asyncio
 import threading
 import time
+from datetime import datetime, timezone
 from dataclasses import dataclass, field
 
 STALE_AFTER_SECONDS = 2 * 60 * 60
@@ -38,7 +39,14 @@ class LiveCallRegistry:
         updates = {k: v for k, v in fields.items() if v is not None}
         with self._lock:
             call = self._calls.setdefault(call_uuid, {"call_uuid": call_uuid, "tenant_id": tenant_id})
+            before = call.get("status")
             call.update(updates)
+            # How long a caller has waited on a transfer: from when the call reaches "transferring" until it leaves
+            # it. The server keeps the time, so a dashboard opened mid-wait still shows the true wait.
+            if call.get("status") != "transferring":
+                call.pop("waiting_since", None)
+            elif before != "transferring" or "waiting_since" not in call:
+                call["waiting_since"] = datetime.now(timezone.utc).isoformat()
             self._touched[call_uuid] = time.monotonic()
             snapshot = dict(call)
         self._publish({"type": "call_update", "call": snapshot}, tenant_id)
