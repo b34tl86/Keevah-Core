@@ -60,6 +60,7 @@ export function SendToFallback({ call }: { call: LiveCall }) {
       <Button
         type="button"
         variant="outline"
+        data-action="fallback"
         className="w-full sm:w-auto"
         disabled={send.isPending || Boolean(someoneElse) || call.status === "transferring"}
         onClick={() => setConfirming(true)}

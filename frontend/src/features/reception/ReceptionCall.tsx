@@ -9,7 +9,10 @@ import { callReasonLabel } from "@/lib/callReasons";
 import { elapsedSince, formatClock, humanize } from "@/lib/format";
 import { formatPhone } from "@/lib/phone";
 import { liveStatus } from "@/lib/status";
-import type { LiveCall } from "@/types/api";
+import type { LiveCall, LiveCallContext } from "@/types/api";
+import { contextLine } from "./api";
+import { BlockNumber } from "./BlockNumber";
+import { SendOn } from "./SendOn";
 import { waitLevel, waitSeconds, type WaitLevel } from "./wait";
 
 const EDGE: Record<WaitLevel, string> = {
@@ -28,7 +31,7 @@ const CLOCK: Record<WaitLevel, string> = {
  * long the call has run), who and what in the middle, and what to do about it at the right. Colour is never the only
  * signal: a waiting caller also says "Waiting" or "Waiting a long time".
  */
-export function ReceptionCall({ call, onOpen }: { call: LiveCall; onOpen: () => void }) {
+export function ReceptionCall({ call, context, onOpen }: { call: LiveCall; context?: LiveCallContext; onOpen: () => void }) {
   const now = useNow();
   const waited = waitSeconds(call, now);
   const level = waitLevel(call, waited);
@@ -36,10 +39,12 @@ export function ReceptionCall({ call, onOpen }: { call: LiveCall; onOpen: () => 
   const name = call.caller_name || number || "Unknown caller";
   const sub = [call.caller_company, call.caller_name ? number : null].filter(Boolean).join(" · ");
   const status = liveStatus(call.status);
+  const known = contextLine(context);
   const clock = formatClock(waited ?? elapsedSince(call.started_at, now));
 
   return (
     <div
+      data-call={call.call_uuid}
       className={cn(
         "grid gap-x-5 gap-y-3 rounded-md border border-l-4 bg-card px-4 py-3.5 sm:grid-cols-[7.5rem_minmax(0,1fr)_auto] sm:items-center",
         EDGE[level],
@@ -61,6 +66,7 @@ export function ReceptionCall({ call, onOpen }: { call: LiveCall; onOpen: () => 
         {call.needs_attention && <AttentionLine reason={call.attention_reason} />}
         <p className="truncate text-lg font-semibold">{name}</p>
         {sub && <p className="truncate text-sm text-muted-foreground">{sub}</p>}
+        {known && <p className="text-sm text-foreground">{known}</p>}
         <div className="flex flex-wrap items-center gap-2">
           <ToneBadge tone={status.tone} dot>
             {status.label}
@@ -72,6 +78,8 @@ export function ReceptionCall({ call, onOpen }: { call: LiveCall; onOpen: () => 
       <div className="flex flex-wrap items-center gap-2 sm:flex-col sm:items-stretch">
         <TakeCall call={call} />
         <SendToFallback call={call} />
+        <SendOn call={call} />
+        <BlockNumber call={call} />
         <Button type="button" variant="ghost" onClick={onOpen}>
           Details
         </Button>

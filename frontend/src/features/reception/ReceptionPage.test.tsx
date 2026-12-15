@@ -20,12 +20,20 @@ const call = (n: string, extra: Partial<LiveCall> = {}): LiveCall => ({
   ...extra,
 });
 
-function show(calls: LiveCall[]) {
+function show(calls: LiveCall[], known: Record<string, unknown> = {}) {
   ctx.value = { enabled: true, status: "live", calls };
   server.use(
     http.get("/api/live-calls/options", () =>
-      HttpResponse.json({ allow_live_transfer: true, can_send_to_fallback: true, fallback_extension: "100", can_take: true, extension: "204" }),
+      HttpResponse.json({
+        allow_live_transfer: true,
+        can_send_to_fallback: true,
+        fallback_extension: "100",
+        can_take: true,
+        extension: "204",
+        destinations: [{ name: "sales", extension: "201", kind: "department" }],
+      }),
     ),
+    http.get("/api/live-calls/context", () => HttpResponse.json(known)),
     http.get("/api/messages", () => HttpResponse.json({ items: [], total: 0 })),
   );
   return renderPage(<ReceptionPage />, { me: makeMe("receptionist") });
@@ -70,6 +78,19 @@ describe("The reception view", () => {
     act(() => {
       ctx.value = { enabled: true, status: "live", calls: [] };
     });
+  });
+
+  it("says what is already known about the caller", async () => {
+    show([call("Chatty Charlie")], {
+      "uuid-Chatty Charlie": { contact_name: "Ahmed at Emaar", calls_this_week: 3, open_messages: 1 },
+    });
+    expect(await screen.findByText("Saved as Ahmed at Emaar · Called 3 times this week · 1 message not returned")).toBeInTheDocument();
+  });
+
+  it("offers to send the call on, and to block the number, to a receptionist", async () => {
+    show([call("Chatty Charlie", { caller_id: "+971501234567" })]);
+    expect(await screen.findByRole("button", { name: /Send to…/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Block number/ })).toBeInTheDocument();
   });
 
   it("shows the empty state", async () => {

@@ -31,6 +31,7 @@ const OPTIONS: LiveCallOptions = {
   fallback_extension: "100",
   can_take: true,
   extension: "204",
+  destinations: [],
 };
 const call = (n: number, tenant = 7, extra: Partial<LiveCall> = {}): LiveCall => ({
   call_uuid: `uuid-${n}`,

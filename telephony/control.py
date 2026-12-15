@@ -6,7 +6,7 @@ It listens on loopback only and checks the same shared secret as the backend's /
 one JSON line out:
 
     {"secret": ..., "action": "put_through", "call_uuid": ..., "extension": "100", "by": "Sam Lee",
-     "reason": "fallback" | "taken"}
+     "reason": "fallback" | "taken" | "sent"}
     {"ok": true, "result": "put_through"}   or   {"ok": false, "result": "no_answer" | "busy" | "not_found" | ...}
 """
 import asyncio
@@ -23,7 +23,7 @@ MAX_LINE = 4096
 READ_TIMEOUT = 5.0
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _EXTENSION = re.compile(r"^[0-9]{1,15}$")
-REASONS = frozenset({"fallback", "taken"})
+REASONS = frozenset({"fallback", "taken", "sent"})
 
 # (call_uuid, extension, by, reason) -> result word
 PutThrough = Callable[[str, str, str, str], Awaitable[str]]

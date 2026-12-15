@@ -46,7 +46,7 @@ class TransferAttempt(BaseModel):
     contact: Annotated[str, StringConstraints(max_length=80)] | None = None
     # A takeover from the dashboard (#16, #17): who pressed it, and whether it went to the fallback or their own phone.
     by: Annotated[str, StringConstraints(max_length=80)] | None = None
-    reason: Literal["fallback", "taken"] | None = None
+    reason: Literal["fallback", "taken", "sent"] | None = None
     # When it happened (ISO 8601, UTC), for "Taken by Sam Lee (Receptionist) at 10:42". Kept as sent: it goes into JSON.
     at: Annotated[str, StringConstraints(pattern=r"^\d{4}-\d{2}-\d{2}T[0-9:.+Z-]{8,20}$")] | None = None
 
