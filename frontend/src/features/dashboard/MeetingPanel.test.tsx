@@ -32,6 +32,7 @@ const OPTIONS: LiveCallOptions = {
   can_meet_outside: false,
   meetings_enabled: true,
   meeting_max_people: 6,
+  destinations: [],
 };
 
 function mockApi(options: Partial<LiveCallOptions> = {}) {

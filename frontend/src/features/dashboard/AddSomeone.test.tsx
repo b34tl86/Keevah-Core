@@ -26,6 +26,7 @@ const OPTIONS: LiveCallOptions = {
   can_meet_outside: true,
   meetings_enabled: true,
   meeting_max_people: 6,
+  destinations: [],
 };
 
 const CHOICES: MeetingChoices = {
