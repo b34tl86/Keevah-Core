@@ -9,6 +9,7 @@ import struct
 
 import pytest
 
+from telephony import meeting_notes
 from telephony import meetings as meetings_module
 from telephony.audiosocket import KIND_AUDIO
 from telephony.gemini_audio_bridge import REPLY_DONE, ToolCall, build_meeting_tools, build_system_instruction
@@ -157,6 +158,20 @@ class NotesRig:
         return next(p for p in reversed(meeting.people) if p.kind == "keeva")
 
 
+@pytest.fixture(autouse=True)
+def quick_turns(monkeypatch):
+    """The gate's turn timings, shortened (the same rules, in tenths of a second)."""
+    monkeypatch.setattr(meeting_notes, "TRAIL_MIN_SECONDS", 0.15, raising=False)
+    monkeypatch.setattr(meeting_notes, "TRAIL_STILL_SECONDS", 0.1, raising=False)
+    monkeypatch.setattr(meeting_notes, "TRAIL_MAX_SECONDS", 0.5, raising=False)
+    monkeypatch.setattr(meeting_notes, "NAMED_SECONDS", 0.6, raising=False)
+
+
+def turn_closed(session) -> bool:
+    session._follow_room()
+    return getattr(session, "_closing_at", None) is None
+
+
 @pytest.fixture
 async def rig(tmp_path):
     rig = NotesRig(tmp_path)
@@ -180,6 +195,7 @@ async def started(rig, *, notes_requested=True):
         bridge.reply_done()
         await until(lambda: heard_from(writer))
     await until(lambda: not session.speaks_now() and not session._outbuf and not session._notice)
+    await until(lambda: turn_closed(session))
     return meeting, session, bridge, writer, task
 
 
@@ -219,6 +235,7 @@ async def test_a_name_in_an_earlier_turn_does_not_open_the_gate(rig):
     bridge.she_says()
     bridge.reply_done()  # her answer is over, and with it the turn that named her
     await settled(bridge, session)
+    await until(lambda: turn_closed(session))
     mark = len(writer.data)
     bridge.room_says("Right, back to the budget.")
     assert not session.speaks_now()
@@ -248,6 +265,57 @@ async def test_an_empty_transcript_keeps_her_silent(rig):
     bridge.she_says()  # Gemini speaking with nothing heard at all
     await settled(bridge, session)
     bridge.room_says("   ")
+    bridge.she_says()
+    bridge.reply_done()
+    await settled(bridge, session)
+    assert not heard_from(writer, mark)
+
+
+async def test_her_name_transcribed_after_her_reply_ended_opens_nothing_later(rig):
+    """The room's transcription can trail Gemini's reply: a name arriving just after a reply ended belongs to that
+    turn, not to the chatter after it."""
+    meeting, session, bridge, writer, _ = await started(rig)
+    bridge.room_says("so the figures for")  # chatter; Gemini answers it, and the answer is dropped
+    bridge.she_says()
+    bridge.reply_done()
+    await settled(bridge, session)
+    bridge.room_says("Are you still there, Keeva?")  # ...whose end is transcribed only now
+    assert not session.speaks_now()
+    await until(lambda: turn_closed(session))
+    mark = len(writer.data)
+    bridge.room_says("Back to the budget.")
+    assert not session.speaks_now()
+    bridge.she_says()
+    bridge.reply_done()
+    await settled(bridge, session)
+    assert not heard_from(writer, mark)
+
+
+async def test_a_tool_call_from_chatter_after_a_late_name_is_refused(rig):
+    meeting, session, bridge, writer, _ = await started(rig)
+    bridge.room_says("so the figures for")
+    bridge.she_says()
+    bridge.reply_done()
+    await settled(bridge, session)
+    bridge.room_says("Are you still there, Keeva?")
+    await until(lambda: turn_closed(session))
+    bridge.room_says("We should add Ahmed Saleh.")
+    bridge.tool("add_person", name="Ahmed Saleh")
+    await until(lambda: bridge.tool_results, timeout=3)
+    assert bridge.tool_results[0][1]["ok"] is False
+    assert not [r for r in rig.rooms.rung if r["dial"] == "1002"]
+
+
+async def test_a_turn_that_named_her_but_got_no_reply_doesnt_stay_open_through_chatter(rig):
+    meeting, session, bridge, writer, _ = await started(rig)
+    bridge.room_says("Keeva, hmm, never mind.")  # Gemini doesn't answer: no reply, no REPLY_DONE
+    assert session.speaks_now()
+    deadline = asyncio.get_running_loop().time() + meeting_notes.NAMED_SECONDS + 0.3
+    while asyncio.get_running_loop().time() < deadline:  # chatter with no pause long enough to start a new turn
+        bridge.room_says("and the next item")
+        await asyncio.sleep(0.05)
+    assert not session.speaks_now()
+    mark = len(writer.data)
     bridge.she_says()
     bridge.reply_done()
     await settled(bridge, session)
@@ -399,6 +467,26 @@ async def test_the_limit_says_goodbye_and_leaves(rig, monkeypatch):
     assert meeting.notes_ended_reason == "limit" and keeva.channel in rig.rooms.hung_up
     await asyncio.sleep(0.05)
     assert meeting.ended_at is None
+
+
+async def test_a_reply_to_chatter_under_way_at_the_limit_is_not_heard_and_the_goodbye_is(rig, monkeypatch):
+    monkeypatch.setattr(meetings_module, "notes_seconds", lambda config: 1.0)
+    meeting, session, bridge, writer, task = await started(rig)
+    bridge.room_says("Let's go over the figures.")
+    bridge.she_says()  # Gemini answering the chatter (dropped), still under way when the limit comes
+    await until(lambda: getattr(session, "_in_reply", True))
+    await until(lambda: len(bridge.notes) >= 2, timeout=3)
+    assert "Goodbye" in bridge.notes[-1]
+    mark = len(writer.data)
+    bridge.she_says()  # more of that answer to the chatter
+    await settled(bridge, session)
+    assert not heard_from(writer, mark)
+    bridge.reply_done()  # it ends; the goodbye is next
+    bridge.she_says()
+    await until(lambda: heard_from(writer, mark))
+    bridge.reply_done()
+    await asyncio.wait_for(task, 3)
+    assert meeting.notes_ended_reason == "limit"
 
 
 def test_the_notes_limit_is_kept_between_10_and_60_minutes():
