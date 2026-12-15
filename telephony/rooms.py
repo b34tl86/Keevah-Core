@@ -9,6 +9,7 @@ user's write permission (asterisk/manager.conf.example). A failed read is None, 
 """
 import asyncio
 import logging
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
@@ -20,6 +21,7 @@ log = logging.getLogger(__name__)
 
 MEETING_CONTEXT = "keevah-meeting"
 ROOM_VARIABLE = "KEEVAH_MEETING_ROOM"
+NOTES_VARIABLE = "KEEVAH_NOTES_UUID"
 ROOM_PREFIX = "keevah-"
 _NO_ROOM = ("no active conferences", "no conference by that name")
 
@@ -35,6 +37,10 @@ def room_call_uuid(room: str) -> str | None:
     return room[len(ROOM_PREFIX):] or None
 
 
+class RoomError(Exception):
+    """Asterisk would not do what a room needs (an Originate refused, AMI down, or an unsafe value)."""
+
+
 @dataclass(frozen=True)
 class RoomMember:
     channel: str
@@ -48,6 +54,8 @@ class Rooms(Protocol):
                       ring_timeout: int | None = None) -> bool: ...
 
     async def move_in(self, channel: str, room: str) -> bool: ...
+
+    async def add_keeva(self, room: str, notes_uuid: str) -> str: ...
 
     async def members(self, room: str) -> list[RoomMember] | None: ...
 
@@ -119,8 +127,28 @@ class AsteriskRooms:
             return False
         return True
 
+    async def add_keeva(self, room: str, notes_uuid: str) -> str:
+        """Put Keeva in the room as a leg of her own: a Local channel that runs ConfBridge on one half and, on the other,
+        [keevah-meeting],keeva (AudioSocket to the notes session registered under `notes_uuid`). Returns the leg's
+        channel id (what hang_up takes). Raises RoomError when AMI is down or refuses."""
+        if not all(v and _SAFE_TOKEN.match(v) for v in (room, notes_uuid)):
+            raise RoomError(f"Refusing to add Keeva to {room!r}: unsafe or missing value")
+        channel_id = str(uuid.uuid4())
+        try:
+            async with self._ami() as ami:
+                await ami.action(
+                    "Originate",
+                    Channel=f"Local/keeva@{MEETING_CONTEXT}/n",
+                    Application="ConfBridge", Data=room,
+                    Variable=f"{NOTES_VARIABLE}={notes_uuid}",
+                    ChannelId=channel_id,
+                )
+        except (AmiError, OSError, TimeoutError) as exc:
+            raise RoomError(f"Asterisk would not put Keeva in {room}: {exc}") from exc
+        return channel_id
+
     async def members(self, room: str) -> list[RoomMember] | None:
-        """Who is in the room: [] for a room nobody is in (or that is gone), None when Asterisk couldn't say."""
+        """Who is in the room: []for a room nobody is in (or that is gone), None when Asterisk couldn't say."""
         if not room or not _SAFE_TOKEN.match(room):
             return None
         try:

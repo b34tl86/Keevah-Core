@@ -39,6 +39,8 @@ class FakeRooms:
         self.member_reads = 0  # members() calls, failed ones included: one per poll tick, and the joins' checks
         self.rung: list[dict] = []  # one per ring_in: trunk, dial, room, consult_id, label, channel_id, ring_timeout
         self.moved: list[tuple[str, str]] = []  # (channel, room)
+        self.keeva_added: list[tuple[str, str]] = []  # (room, notes_uuid), one per add_keeva
+        self.keeva_error: Exception | None = None  # add_keeva raises it (a RoomError, as Asterisk refusing would)
         self.hung_up: list[str] = []  # channels and channel ids, including legs hung up because the ring was cancelled
         self.cancelled: list[str] = []  # channel ids of rings given up while they rang
         self.leg_results: list[str] = []  # what each leg's dialplan was told: "accept" or "decline"
@@ -91,6 +93,16 @@ class FakeRooms:
             self.members_by_room.setdefault(room, []).append(
                 member(channel=channel, uniqueid=f"1760000000.{len(self.moved)}", number="", name=""))
         return self.ok
+
+    async def add_keeva(self, room, notes_uuid):
+        """Keeva's own leg: a member whose channel is a Local half, as ConfbridgeList shows it."""
+        self.keeva_added.append((room, notes_uuid))
+        if self.keeva_error is not None:
+            raise self.keeva_error
+        channel = f"Local/keeva@keevah-meeting-{len(self.keeva_added):08x};1"
+        self.members_by_room.setdefault(room, []).append(
+            member(channel=channel, uniqueid=f"1760000001.{len(self.keeva_added)}", number="", name="Keeva"))
+        return channel
 
     async def members(self, room):
         self.member_reads += 1

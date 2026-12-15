@@ -229,3 +229,21 @@ async def test_a_meeting_saved_before_a_restart_is_resumed_at_start(tmp_path):
 
 async def _nothing():
     return None
+
+
+async def test_an_audiosocket_for_a_notes_uuid_goes_to_its_session(tmp_path):
+    """Keeva's own leg in a room connects to the notes session registered under its uuid, not to a call."""
+    service, _, _ = make_service(tmp_path)
+    notes_uuid = str(uuid.uuid4())
+    ran = []
+
+    class Session:
+        async def run(self, reader, writer):
+            ran.append((reader, writer))
+
+    service.meetings.notes[notes_uuid] = Session()
+    reader = asyncio.StreamReader()
+    reader.feed_data(encode_frame(KIND_UUID, uuid.UUID(notes_uuid).bytes))
+    writer = FakeWriter()
+    await asyncio.wait_for(service.handle_audiosocket(reader, writer), 3)
+    assert ran == [(reader, writer)] and notes_uuid not in service.meetings.notes

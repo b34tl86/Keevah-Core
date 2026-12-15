@@ -7,7 +7,7 @@ import uuid
 import pytest
 
 from backend.services.ami_service import AmiClient
-from telephony.rooms import AsteriskRooms, RoomMember, room_call_uuid, room_name
+from telephony.rooms import AsteriskRooms, RoomError, RoomMember, room_call_uuid, room_name
 from tests.test_ami import FakeAmi
 
 CALL = "5f0c7f0e-2d3a-4a66-9a43-0f2f6f3b1c11"
@@ -279,3 +279,32 @@ def test_example_config_has_the_meeting_context_and_the_reporting_permission():
     assert "GotoIf($[\"${KEEVAH_CONSULT_RESULT}\" = \"accept\"]?join,1)" in context
     write = next(line for line in (root / "manager.conf.example").read_text().splitlines() if line.startswith("write"))
     assert "reporting" in write.split(",")[-1]
+
+
+NOTES = "4b2f6a1e-7c3d-4e58-9a10-2d8e5f7a9b01"
+
+
+async def test_add_keeva_originates_a_local_leg_into_the_room():
+    server = await server_with()
+    leg = await rooms_for(server).add_keeva(ROOM, NOTES)
+    (originate,) = sent(server, "Originate")
+    assert originate["Channel"] == "Local/keeva@keevah-meeting/n"
+    assert (originate["Application"], originate["Data"]) == ("ConfBridge", ROOM)
+    assert originate["Variable"] == f"KEEVAH_NOTES_UUID={NOTES}"
+    assert leg == originate["ChannelId"] and leg
+    await server.stop()
+
+
+async def test_add_keeva_raises_when_ami_refuses():
+    server = await server_with(errors={"Originate": "Originate failed"})
+    with pytest.raises(RoomError):
+        await rooms_for(server).add_keeva(ROOM, NOTES)
+    await server.stop()
+
+
+async def test_add_keeva_refuses_an_unsafe_value():
+    server = await server_with()
+    with pytest.raises(RoomError):
+        await rooms_for(server).add_keeva(ROOM, "x\r\nAction: Hangup")
+    assert sent(server, "Originate") == []
+    await server.stop()

@@ -27,7 +27,7 @@ from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from backend.services.crypto import decrypt_value, encrypt_value
 from telephony.consult import ACCEPTED, DECLINED, ConsultResult, await_outcome
@@ -231,6 +231,9 @@ class MeetingRegistry:
         self.poll_seconds = poll_seconds
         self.heartbeat_seconds = heartbeat_seconds
         self.meetings: dict[str, Meeting] = {}  # call_uuid -> its meeting, from create() until its record is sent
+        # notes_uuid -> the session hearing the room through Keeva's leg (Task 5 types it as NotesSession); the service's
+        # AudioSocket handler hands that leg's connection to it.
+        self.notes: dict[str, Any] = {}
         self._tasks: set[asyncio.Task] = set()  # everything started here: stop() cancels it
         self._warned_no_meeting_context = False
 

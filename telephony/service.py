@@ -378,6 +378,10 @@ class TelephonyService:
             ctx = self.pending.pop(call_uuid, None)
             self._registered_at.pop(call_uuid, None)
             if ctx is None:
+                notes = self.meetings.notes.pop(call_uuid, None) if self.meetings is not None else None
+                if notes is not None:
+                    await notes.run(reader, writer)  # Keeva's own leg in a meeting's room
+                    return
                 if self._direct_audio.pop(call_uuid, None) is not None:
                     return  # a takeover's leg: nothing to say, so its audio ends and the dialplan bridges the caller
                 consult = self._consult_audio.pop(call_uuid, (None, 0.0))[0]
