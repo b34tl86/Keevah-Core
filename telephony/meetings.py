@@ -30,11 +30,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from backend.services.crypto import decrypt_value, encrypt_value
+from telephony import notice
 from telephony.consult import ACCEPTED, DECLINED, ConsultResult, await_outcome
+from telephony.gemini_audio_bridge import _plain_name
 from telephony.rooms import RoomMember, Rooms, room_name
 
 if TYPE_CHECKING:
     from telephony.call_session import Backend, CallContext, Consults, Timing
+    from telephony.meeting_notes import NotesSession
 
 log = logging.getLogger(__name__)
 
@@ -46,7 +49,10 @@ PAYLOAD_EXTRA_SECONDS = 15  # the call's own record comes after its summary (sum
 JOIN_CHECK_SECONDS = 0.25  # how often a yes (or the caller's move) is looked for in the room
 _NUMBER = re.compile(r"[+0-9]{1,20}")  # what the record and the live card accept as a number
 _SECRET_SETTINGS = ("gemini_api_key",)  # in memory for the legs' Gemini sessions; never in a state file
+DEFAULT_NOTES_MINUTES, MIN_NOTES_MINUTES, MAX_NOTES_MINUTES = 60, 10, 60  # Keeva's notes, per session
+NOTES_ENDINGS = ("asked", "limit", "meeting_ended", "failed")  # MeetingRecord.notes_ended_reason
 
+NotesOn = Literal["started", "already", "off", "unavailable"]
 PersonState = Literal["ringing", "in", "left", "no_answer", "declined", "failed"]
 
 
@@ -135,7 +141,17 @@ class Meeting:
     via: Literal["dashboard", "phone"] = "dashboard"
     asked_by_extension: str | None = None  # the staff extension that asked, for a phone request (never an email)
     notes_requested: bool = False  # notes were asked for, before anyone entered: the notice plays
+    # Keeva's notes (telephony/meeting_notes.py): asked for at least once; when her leg first came up; how they ended.
+    notes: bool = False
+    notes_started_at: datetime | None = None
+    notes_ended_reason: Literal["asked", "limit", "meeting_ended", "failed"] | None = None
+    # Someone joined with notes requested but the notice couldn't be played to them (no recording): Keeva says it.
+    notice_missed: bool = False
     # This process only:
+    notes_session: NotesSession | None = field(init=False, repr=False, default=None)  # Keeva in the room now
+    # What the room said while Keeva took notes, every session's: ("Room", text), never a person's name (one mixed
+    # stream). For the meeting's summary and transcript (Task 6); not in the state file, so a restart loses it.
+    notes_transcript: list[tuple[str, str]] = field(init=False, repr=False, default_factory=list)
     lock: asyncio.Lock = field(init=False, repr=False, default_factory=asyncio.Lock)  # the people limit
     # Person id -> the task ringing and asking them: Drop stops one, End and discard all of them.
     rings: dict[str, asyncio.Task] = field(init=False, repr=False, default_factory=dict)
@@ -161,7 +177,8 @@ class Meeting:
         return {"asked_by": self.asked_by, "asked_by_user_id": self.asked_by_user_id, "via": self.via,
                 "asked_by_extension": self.asked_by_extension,
                 "started_at": _iso(self.started_at), "ended_at": _iso(self.ended_at or _utcnow()),
-                "end_reason": self.end_reason, "ended_by": self.ended_by,
+                "end_reason": self.end_reason, "ended_by": self.ended_by, "notes": self.notes,
+                "notes_started_at": _iso(self.notes_started_at), "notes_ended_reason": self.notes_ended_reason,
                 "people": [p.record() for p in self.people]}
 
     def to_dict(self) -> dict:
@@ -173,11 +190,14 @@ class Meeting:
                 "people": [p.to_dict() for p in self.people], "opened": self.opened,
                 "ended_at": _iso(self.ended_at), "end_reason": self.end_reason, "ended_by": self.ended_by,
                 "call_payload": self.call_payload, "ring_seconds": self.ring_seconds, "via": self.via,
-                "asked_by_extension": self.asked_by_extension, "notes_requested": self.notes_requested}
+                "asked_by_extension": self.asked_by_extension, "notes_requested": self.notes_requested,
+                "notes": self.notes, "notes_started_at": _iso(self.notes_started_at),
+                "notes_ended_reason": self.notes_ended_reason, "notice_missed": self.notice_missed}
 
     @classmethod
     def from_dict(cls, data: dict) -> Meeting:
         return cls(**{**data, "started_at": _when(data["started_at"]), "ended_at": _when(data.get("ended_at")),
+                      "notes_started_at": _when(data.get("notes_started_at")),
                       "people": [Person.from_dict(p) for p in data["people"]]})
 
 
@@ -196,6 +216,15 @@ def _caller_label(ctx: CallContext, brief: dict) -> str:
 def _max_people(config: dict) -> int:
     value = config.get("meetings_max_people")
     return min(max(value, MIN_PEOPLE), MAX_PEOPLE) if isinstance(value, int) else DEFAULT_MAX_PEOPLE
+
+
+def notes_seconds(config: dict) -> int:
+    """How long Keeva may take notes: the organisation's meetings_notes_minutes, kept within 10 to 60 whatever the
+    config says (60 when it says nothing usable)."""
+    value = config.get("meetings_notes_minutes")
+    usable = isinstance(value, int) and not isinstance(value, bool)
+    minutes = min(max(value, MIN_NOTES_MINUTES), MAX_NOTES_MINUTES) if usable else DEFAULT_NOTES_MINUTES
+    return minutes * 60
 
 
 def _write_private(path: Path, text: str) -> None:
@@ -217,11 +246,15 @@ def _write_private(path: Path, text: str) -> None:
 class MeetingRegistry:
     def __init__(self, rooms: Rooms, consults: Consults, backend: Backend, *, timing: Timing,
                  store_dir: Path | None, poll_seconds: float = 2.0, heartbeat_seconds: float = 600,
-                 dead_letter_dir: Path | None = None) -> None:
+                 dead_letter_dir: Path | None = None, notice_dir: Path | None = None,
+                 notes_bridge: Callable[[dict], Any] | None = None) -> None:
         """consults: the service's consult registry. store_dir: the state files (None: none, a restart loses the
         meetings). dead_letter_dir: where a record the backend didn't take is kept for replay (CallSession's).
         heartbeat_seconds: a quiet meeting is posted this often, so the dashboard (which drops a card it hasn't heard
-        of in 2 hours) keeps it."""
+        of in 2 hours) keeps it. notice_dir: the AI notice recordings, the meeting notice's among them.
+        notes_bridge: Keeva's Live session for a meeting, from the organisation's settings (None: no notes)."""
+        self.notice_dir = notice_dir
+        self.notes_bridge = notes_bridge
         self.rooms = rooms
         self.consults = consults
         self.backend = backend
@@ -231,9 +264,9 @@ class MeetingRegistry:
         self.poll_seconds = poll_seconds
         self.heartbeat_seconds = heartbeat_seconds
         self.meetings: dict[str, Meeting] = {}  # call_uuid -> its meeting, from create() until its record is sent
-        # notes_uuid -> the session hearing the room through Keeva's leg (Task 5 types it as NotesSession); the service's
-        # AudioSocket handler hands that leg's connection to it.
-        self.notes: dict[str, Any] = {}
+        # notes_uuid -> the session hearing the room through Keeva's leg, until her leg's AudioSocket reaches the
+        # service, whose handler takes it from here (once) and hands it that connection.
+        self.notes: dict[str, NotesSession] = {}
         self._tasks: set[asyncio.Task] = set()  # everything started here: stop() cancels it
         self._warned_no_meeting_context = False
 
@@ -440,6 +473,11 @@ class MeetingRegistry:
             person.dropped_by = None  # they joined just before (dropped from the room below), or the ring ended
         if person.state != "in":
             return "not_found"
+        session = meeting.notes_session
+        if person.kind == "keeva" and session is not None and session.person is person:
+            person.dropped_by = dropped_by
+            await session.stop("asked")  # her notes end as if she'd been asked in the room, and her leg hangs up
+            return "dropped"
         if not await self._hang_up(person.channel):
             return "failed"
         if person.state != "in":  # they left on their own meanwhile
@@ -458,6 +496,148 @@ class MeetingRegistry:
         # Its own task, so the dashboard's request giving up halfway never leaves a meeting half ended.
         await asyncio.wait({self._spawn(self._close(meeting, "ended", by=by), "meeting-end")})
         return "ended"
+
+    # ------------------------------------------------------------------ Keeva taking notes
+
+    async def notes_on(self, call_uuid: str, *, by: str) -> NotesOn:
+        """Keeva joins the room as the note-taker (telephony/meeting_notes.py): her own leg (rooms.add_keeva), a person
+        of kind "keeva" on the card and the record, and from now on everyone joining hears the notice first.
+
+        "started" once her leg is in the room and her Live session is up; "already" while she's there; "off" when the
+        organisation has meetings switched off; "unavailable" otherwise, never a silent start: no meeting here, no
+        settings, no Live session, no notice recording to play (nobody would hear she's taking notes), Asterisk
+        refusing her leg, or her leg not up in time (consult_bridge and connect_timeout). A leg that fails to come up
+        is recorded as notes "failed"; the meeting carries on either way."""
+        from telephony.meeting_notes import NotesSession  # it imports this module
+
+        meeting = self.meetings.get(call_uuid)
+        if meeting is None or not meeting.opened or meeting.ended_at is not None:
+            return "unavailable"
+        if meeting.notes_session is not None:
+            return "already"
+        try:
+            config = await self.backend.get_config(meeting.tenant_id)
+        except Exception:
+            log.exception("Call %s: couldn't get the organisation's settings; notes not started", call_uuid)
+            config = None
+        if not isinstance(config, dict):
+            log.error("Call %s: no settings for the organisation; notes not started", call_uuid)
+            return "unavailable"
+        if not config.get("meetings_enabled"):
+            return "off"
+        recording = await self._meeting_notice(call_uuid, config.get("meeting_notice_key"))
+        if recording is None:
+            return "unavailable"  # logged as an error
+        if self.notes_bridge is None:
+            log.error("Call %s: this service has no Live session for notes; notes not started", call_uuid)
+            return "unavailable"
+        if meeting.ended_at is not None:  # while the settings were read
+            return "unavailable"
+        if meeting.notes_session is not None:
+            return "already"
+        if len(meeting.people) >= MAX_ATTEMPTS:
+            log.warning("Call %s: the meeting has had %d people; Keeva can't join it", call_uuid, MAX_ATTEMPTS)
+            return "unavailable"
+        try:
+            bridge = self.notes_bridge(dict(config))
+        except Exception:
+            log.exception("Call %s: couldn't set up Keeva's Live session; notes not started", call_uuid)
+            return "unavailable"
+        # Everyone in the room heard the notice as they joined only when notes were asked for before anyone entered,
+        # this is their first start, and nobody's notice failed to play. Otherwise she plays it herself.
+        played = meeting.notes_requested and meeting.notes_started_at is None and not meeting.notice_missed
+        name = _plain_name(config.get("receptionist_name")) or "Keeva"
+        session = NotesSession(meeting, bridge, self, limit_seconds=notes_seconds(config), receptionist_name=name,
+                               notice=recording, notice_played=played, config=config)
+        person = Person(id=secrets.token_hex(4), label=name, kind="keeva", dial=None, number=None, channel="",
+                        added_by=_short(by) or None)
+        session.person, session.notes_uuid = person, str(uuid.uuid4())
+        meeting.people.append(person)
+        meeting.notes_session, meeting.notes, meeting.notes_ended_reason = session, True, None
+        # From now on everyone joining hears the notice as they join (the dialplan's /meeting-notice), with the key
+        # just checked, in case the organisation's voice changed since the meeting began.
+        meeting.notes_requested, meeting.notice_missed = True, False
+        meeting.settings["meeting_notice_key"] = config["meeting_notice_key"]
+        self.notes[session.notes_uuid] = session
+        self._save(meeting)
+        await self._post(meeting)
+        try:
+            person.channel = await self.rooms.add_keeva(meeting.room, session.notes_uuid)
+        except Exception as exc:  # noqa: BLE001 - RoomError, or anything else: the meeting carries on without notes
+            log.error("Call %s: Asterisk wouldn't put Keeva in the room (%s); the meeting carries on without notes",
+                      call_uuid, type(exc).__name__)
+            await session.stop("failed")
+            return "unavailable"
+        if not await self._notes_up(meeting, person, session):
+            log.warning("Call %s: Keeva's leg didn't come up in time; the meeting carries on without notes", call_uuid)
+            await session.stop("failed")
+            return "unavailable"
+        meeting.notes_started_at = meeting.notes_started_at or _utcnow()
+        self._save(meeting)
+        await self._post(meeting)
+        log.info("Call %s: Keeva is taking notes (asked by %s)", call_uuid, _short(by))
+        return "started"
+
+    async def notes_off(self, call_uuid: str, *, by: str, reason: str = "asked") -> str:
+        """Keeva stops taking notes and her leg hangs up; the meeting carries on. "stopped", or "not_found" when she
+        isn't taking notes there. reason: how the record says notes ended (NOTES_ENDINGS; anything else is "asked")."""
+        meeting = self.meetings.get(call_uuid)
+        session = meeting.notes_session if meeting is not None else None
+        if session is None:
+            return "not_found"
+        log.info("Call %s: %s stopped Keeva's notes", call_uuid, _short(by))
+        await session.stop(reason if reason in NOTES_ENDINGS else "asked")
+        return "stopped"
+
+    async def _meeting_notice(self, call_uuid: str, key: str | None) -> bytes | None:
+        """The meeting notice's recording, at 8 kHz; None (an error in the log) when it isn't ready, so notes don't
+        start: people would be recorded without being told."""
+        recording = None
+        if key and self.notice_dir is not None:
+            try:
+                recording = await asyncio.to_thread(notice.load, key, self.notice_dir)
+            except Exception:
+                log.exception("Call %s: couldn't read the meeting notice recording", call_uuid)
+        if recording is None:
+            log.error("Call %s: the meeting notice recording isn't ready (%s), so Keeva can't take notes: nobody would "
+                      "hear that she is. It's recorded at start-up and every hour.", call_uuid,
+                      "no key in the settings" if not key else "no notice folder" if self.notice_dir is None
+                      else "not recorded yet")
+        return recording
+
+    async def _notes_up(self, meeting: Meeting, person: Person, session: NotesSession) -> bool:
+        """Keeva's leg in the room and her Live session up, within consult_bridge and connect_timeout."""
+        deadline = time.monotonic() + self.timing.consult_bridge + self.timing.connect_timeout
+        while session.reason is None and meeting.ended_at is None:
+            if person.state == "ringing":
+                members = await self._members(meeting)
+                if members is not None and _seen(person, members):
+                    person.state, person.joined_at = "in", person.joined_at or _utcnow()
+            if person.state == "in" and session.connected.is_set():
+                return True
+            left = deadline - time.monotonic()
+            if person.state == "left" or left <= 0:
+                return False
+            await asyncio.sleep(min(JOIN_CHECK_SECONDS, left))
+        return False
+
+    async def _notes_ended(self, session: NotesSession) -> None:
+        """A notes session is over, however it ended (session.reason): her leg is hung up, the transcript kept for the
+        record, and joiners from now on hear no notice."""
+        meeting, person = session.meeting, session.person
+        self.notes.pop(session.notes_uuid, None)  # a leg connecting late finds nothing
+        if meeting.notes_session is session:
+            meeting.notes_session = None
+        meeting.notes_ended_reason = session.reason or "failed"
+        meeting.notes_requested = False
+        meeting.notes_transcript.extend(session.transcript)
+        if person is not None and person.state in ("ringing", "in"):
+            if person.channel:
+                await self._hang_up(person.channel)
+            person.state, person.left_at = ("left", _utcnow()) if person.state == "in" else ("failed", None)
+        self._save(meeting)
+        await self._post(meeting)
+        log.info("Call %s: Keeva stopped taking notes (%s)", meeting.call_uuid, meeting.notes_ended_reason)
 
     # ------------------------------------------------------------------ the room
 
@@ -540,6 +720,8 @@ class MeetingRegistry:
             return
         meeting.ended_at, meeting.end_reason, meeting.ended_by = _utcnow(), reason, _short(by) or None
         await self._stop_tasks(meeting)
+        if meeting.notes_session is not None:  # first, so her transcript is whole before the record is made
+            await meeting.notes_session.stop("meeting_ended")
         staying = [p for p in meeting.people if p.state == "in"]
         # A caller nobody saw leave (never seen in the room at all) may still be in it: hung up too, best effort, so
         # nobody is left alone in a room.
@@ -668,6 +850,13 @@ class MeetingRegistry:
                     person.state = "no_answer"
                 elif person.state == "in" and members is not None:
                     person.state, person.left_at = "left", now
+            for person in meeting.people:  # her notes session went with the restart: a leg still there is hung up
+                if person.kind == "keeva" and person.state in ("ringing", "in"):
+                    if person.channel:
+                        await self._hang_up(person.channel)
+                    person.state, person.left_at = ("left", now) if person.state == "in" else ("failed", None)
+            if meeting.notes and meeting.notes_ended_reason is None:
+                meeting.notes_ended_reason, meeting.notes_requested = "failed", False
             if members is not None and meeting.count("in") == 0:
                 log.warning("Call %s: the meeting's room emptied while the service was down", meeting.call_uuid)
                 meeting.ended_at, meeting.end_reason = now, "lost"

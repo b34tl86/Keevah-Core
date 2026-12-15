@@ -68,13 +68,16 @@ class TelephonyService:
                  summarizer: Summarizer, *, timing: Timing = Timing(), dead_letter_dir: Path | None = None,
                  notice_dir: Path | None = None, waiting_dir: Path | None = None,
                  consult_bridge_factory: Callable[[ConsultContext], object] | None = None,
-                 rooms: Rooms | None = None, meetings_dir: Path | None = None) -> None:
+                 rooms: Rooms | None = None, meetings_dir: Path | None = None,
+                 notes_bridge_factory: Callable[[dict], object] | None = None) -> None:
         """bridge_factory gets the call's settings plus caller_number, caller_name and notice_played (False: the AI
         must say the notice). notice_dir: where the backend keeps the AI notice recordings (AI_NOTICE_DIR), and the
         spoken waiting messages; waiting_dir: its waiting audio uploads (WAITING_AUDIO_DIR).
         consult_bridge_factory: the Live session for a warm transfer's colleague leg (none: every consult declines).
         rooms: Asterisk's ConfBridge rooms (telephony/rooms.py), for meetings (none: no call can become one).
-        meetings_dir: each meeting's state, so a restart carries it on (none: a restart loses the meetings)."""
+        meetings_dir: each meeting's state, so a restart carries it on (none: a restart loses the meetings).
+        notes_bridge_factory: Keeva's Live session as a meeting's note-taker, from the organisation's settings (none:
+        notes can't be switched on)."""
         self.backend = backend
         self.bridge_factory = bridge_factory
         self.transferer = transferer
@@ -93,7 +96,8 @@ class TelephonyService:
         # Calls that became meetings (#57): their legs use this service's consults, and a record the backend didn't
         # take is kept with the calls'.
         self.meetings = MeetingRegistry(rooms, self, backend, timing=timing, store_dir=meetings_dir,
-                                        dead_letter_dir=dead_letter_dir) if rooms is not None else None
+                                        dead_letter_dir=dead_letter_dir, notice_dir=notice_dir,
+                                        notes_bridge=notes_bridge_factory) if rooms is not None else None
         self.pending: dict[str, CallContext] = {}
         self._registered_at: dict[str, float] = {}
         self._hung_up: dict[str, float] = {}  # calls the AI ended on purpose, until the dialplan asks
@@ -275,12 +279,15 @@ class TelephonyService:
         if self.meetings is not None and (call_uuid := room_call_uuid(env.get("agi_arg_1", ""))):
             meeting = self.meetings.meetings.get(call_uuid)
         key = meeting.settings.get("meeting_notice_key") if meeting is not None else None
-        if meeting is None or not meeting.notes_requested or not key or self.notice_dir is None:
+        if meeting is None or not meeting.notes_requested:
             return {}
-        recording = await asyncio.to_thread(notice.load, key, self.notice_dir)
+        recording = await asyncio.to_thread(notice.load, key, self.notice_dir) if key and self.notice_dir else None
         if recording is None:
-            log.warning("Call %s: the meeting notice recording isn't available; the leg joins without it",
-                        meeting.call_uuid)
+            # Keeva, if she's in the room (or when she joins), plays it herself (telephony/meeting_notes.py).
+            meeting.notice_missed = True
+            log.error("Call %s: the meeting notice recording isn't available (%s); the leg joins without it",
+                      meeting.call_uuid, "no key" if not key else "no notice folder" if self.notice_dir is None
+                      else "not recorded")
             return {}
         self._prune()
         audio_uuid = str(uuid.uuid4())

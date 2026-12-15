@@ -1,0 +1,521 @@
+"""Meetings (#57), Keeva in the room: MeetingRegistry.notes_on puts her leg in the room, and NotesSession hears the
+room's mix and stays silent unless someone says her name.
+
+No PBX and no Gemini: FakeRooms plays Asterisk (tests/meeting_fakes.py), RoomBridge plays the Live session, and each
+test plays the service's AudioSocket handler by popping the session's uuid and running it, as service.py does."""
+import asyncio
+import logging
+import struct
+
+import pytest
+
+from telephony import meetings as meetings_module
+from telephony.audiosocket import KIND_AUDIO
+from telephony.gemini_audio_bridge import REPLY_DONE, ToolCall, build_meeting_tools, build_system_instruction
+from telephony.meetings import MeetingRegistry, notes_seconds
+from telephony.rooms import RoomError
+from tests.meeting_fakes import FakeRooms
+from tests.test_call_session import FAST, UUID, FakeBackend, FakeConsults, FakeWriter, assert_valid_ingest, until
+from tests.test_meetings import BRIEF, HOST, SETTINGS, call_payload, context
+
+VOICE = struct.pack("<h", 8000) * 4800  # 0.1 s of Gemini's 24 kHz voice: loud enough to show in what the room hears
+NOTICE_PCM = struct.pack("<h", 6000) * 4800  # the meeting notice recording, as the backend makes it (24 kHz)
+STAFF = [{"name": "Ahmed Saleh", "extension": "1002", "department": "billing"},
+         {"name": "Sara Khan", "extension": "1003"}]
+CONFIG = {"meetings_enabled": True, "meetings_notes_minutes": 60, "receptionist_name": "Keeva", "tenant_name": "Acme",
+          "staff_directory": STAFF, "department_extensions": {"customer_service": "2000"},
+          "noise_reduction": False}
+
+
+class RoomBridge:
+    """Plays the notes session's Gemini Live bridge: the room's words arrive as input transcription (room_says), her
+    voice as audio chunks (she_says), and the end of each of her replies as REPLY_DONE (mark_reply_ends)."""
+
+    def __init__(self):
+        self.audio_out: asyncio.Queue = asyncio.Queue()
+        self.tool_calls: asyncio.Queue = asyncio.Queue()
+        self.sent_audio, self.tool_results, self.notes = [], [], []
+        self.transcripts: list[dict] = []
+        self.caller_heard_at = 0.0
+        self.greeted = None
+        self.closed = False
+
+    async def connect(self, greet=True):
+        self.greeted = greet
+
+    async def send_audio(self, pcm):
+        self.sent_audio.append(pcm)
+
+    async def _next(self, q):
+        item = await q.get()
+        if item is None:
+            q.put_nowait(None)
+        return item
+
+    async def recv_audio(self):
+        return await self._next(self.audio_out)
+
+    async def get_tool_call(self):
+        return await self._next(self.tool_calls)
+
+    async def send_tool_result(self, call, result):
+        self.tool_results.append((call.name, result))
+
+    async def notify(self, text):
+        self.notes.append(text)
+
+    async def close(self):
+        self.closed = True
+        self.audio_out.put_nowait(None)
+        self.tool_calls.put_nowait(None)
+
+    def room_says(self, text):
+        self.transcripts.append({"speaker": "caller", "text": text, "timestamp_ms": 0})
+
+    def she_says(self):
+        self.transcripts.append({"speaker": "ai", "text": "something she said", "timestamp_ms": 0})
+        self.audio_out.put_nowait(VOICE)
+
+    def reply_done(self):
+        self.audio_out.put_nowait(REPLY_DONE)
+
+    def tool(self, tool_name, **args):
+        self.tool_calls.put_nowait(ToolCall(id=f"id-{tool_name}", name=tool_name, args=args))
+
+
+class ConfigBackend(FakeBackend):
+    def __init__(self, config=None):
+        super().__init__()
+        self.config = dict(CONFIG) if config is None else config
+        self.config_asks = 0
+
+    async def get_config(self, tenant_id, caller=None):
+        self.config_asks += 1
+        return self.config
+
+
+def heard_from(writer: FakeWriter, mark: int = 0) -> bool:
+    """Whether anything but silence went out on Keeva's leg after byte `mark`."""
+    tail = FakeWriter()
+    tail.data = writer.data[mark:]
+    return any(kind == KIND_AUDIO and any(payload) for kind, payload in tail.frames())
+
+
+class NotesRig:
+    def __init__(self, tmp_path, *, config=None, record_notice=True):
+        from backend.services import ai_notice
+
+        self.consults = FakeConsults()
+        self.rooms = FakeRooms()
+        self.rooms.consults = self.consults
+        self.backend = ConfigBackend(config)
+        notices = tmp_path / "notices"
+        notices.mkdir()
+        if record_notice:
+            key = ai_notice.meeting_notice_key("Aoede", "m")
+            (notices / f"{key}.pcm").write_bytes(NOTICE_PCM)
+            self.backend.config.setdefault("meeting_notice_key", key)
+        self.bridges: list[RoomBridge] = []
+        self.configs: list[dict] = []
+
+        def notes_bridge(config):
+            self.configs.append(config)
+            bridge = RoomBridge()
+            self.bridges.append(bridge)
+            return bridge
+
+        self.registry = MeetingRegistry(self.rooms, self.consults, self.backend, timing=FAST, store_dir=tmp_path / "m",
+                                        poll_seconds=0.01, dead_letter_dir=tmp_path / "failed", notice_dir=notices,
+                                        notes_bridge=notes_bridge)
+        self.legs: list[tuple[asyncio.StreamReader, FakeWriter, asyncio.Task]] = []
+
+    async def open(self, *, notes_requested=False):
+        meeting = self.registry.create(context(), asked_by="Sam Lee", user_id=5, brief=BRIEF, settings=SETTINGS)
+        meeting.notes_requested = notes_requested
+        assert await self.registry.ring(meeting, HOST, by="Sam Lee", user_id=5, direct=True) == "added"
+        assert await self.registry.admit_caller(meeting) is True
+        return meeting
+
+    def connect_leg(self) -> tuple[FakeWriter, asyncio.Task]:
+        """Asterisk's AudioSocket for Keeva's leg reaching the service, which hands it to its session (one-shot)."""
+        notes_uuid = next(iter(self.registry.notes))
+        session = self.registry.notes.pop(notes_uuid)
+        reader, writer = asyncio.StreamReader(), FakeWriter()
+        task = asyncio.create_task(session.run(reader, writer))
+        self.legs.append((reader, writer, task))
+        return writer, task
+
+    async def notes_on(self, *, connect=True) -> str:
+        on = asyncio.create_task(self.registry.notes_on(UUID, by="Sam Lee"))
+        if connect:
+            await until(lambda: self.registry.notes or on.done())
+            if self.registry.notes:
+                self.connect_leg()
+        return await on
+
+    def keeva(self, meeting):
+        return next(p for p in reversed(meeting.people) if p.kind == "keeva")
+
+
+@pytest.fixture
+async def rig(tmp_path):
+    rig = NotesRig(tmp_path)
+    yield rig
+    await rig.registry.stop()
+    for _, _, task in rig.legs:
+        task.cancel()
+
+
+async def started(rig, *, notes_requested=True):
+    """A meeting with Keeva taking notes. Asked for at the start (notes_requested), so everyone heard the notice as
+    they joined and she says only her short line, which is let through and played out before the test begins."""
+    meeting = await rig.open(notes_requested=notes_requested)
+    assert await rig.notes_on() == "started"
+    bridge = rig.bridges[-1]
+    session = meeting.notes_session
+    _, writer, task = rig.legs[-1]
+    if notes_requested:
+        await until(lambda: bridge.notes)
+        bridge.she_says()
+        bridge.reply_done()
+        await until(lambda: heard_from(writer))
+    await until(lambda: not session.speaks_now() and not session._outbuf and not session._notice)
+    return meeting, session, bridge, writer, task
+
+
+async def settled(bridge, session):
+    """Everything queued on the bridge has reached the session, and the pacer has had time to send it."""
+    await until(lambda: bridge.audio_out.empty())
+    await asyncio.sleep(0.05)
+    await until(lambda: not session._outbuf)
+
+
+# ------------------------------------------------------------------ the gate
+
+
+async def test_she_is_silent_when_no_one_says_her_name(rig):
+    meeting, session, bridge, writer, _ = await started(rig)
+    mark = len(writer.data)
+    bridge.room_says("Let's look at the budget for March.")
+    assert not session.speaks_now()
+    bridge.she_says()  # Gemini answering the room anyway: dropped, not queued
+    bridge.reply_done()
+    await settled(bridge, session)
+    assert not heard_from(writer, mark)
+
+
+async def test_she_speaks_when_addressed_by_name(rig):
+    meeting, session, bridge, writer, _ = await started(rig)
+    mark = len(writer.data)
+    bridge.room_says("keeva, are you still there?")
+    assert session.speaks_now()
+    bridge.she_says()
+    await until(lambda: heard_from(writer, mark))
+
+
+async def test_a_name_in_an_earlier_turn_does_not_open_the_gate(rig):
+    meeting, session, bridge, writer, _ = await started(rig)
+    bridge.room_says("Keeva, are you still there?")
+    bridge.she_says()
+    bridge.reply_done()  # her answer is over, and with it the turn that named her
+    await settled(bridge, session)
+    mark = len(writer.data)
+    bridge.room_says("Right, back to the budget.")
+    assert not session.speaks_now()
+    bridge.she_says()
+    bridge.reply_done()
+    await settled(bridge, session)
+    assert not heard_from(writer, mark)
+
+
+@pytest.mark.parametrize("said", ["Kee, can you hear me?", "The Keevah dashboard shows it.", "Keevas everywhere",
+                                  "unkeeva", "K e e v a"])
+async def test_a_partial_name_or_her_name_inside_another_word_keeps_her_silent(rig, said):
+    meeting, session, bridge, writer, _ = await started(rig)
+    mark = len(writer.data)
+    bridge.room_says(said)
+    assert not session.speaks_now()
+    bridge.she_says()
+    bridge.reply_done()
+    await settled(bridge, session)
+    assert not heard_from(writer, mark)
+
+
+async def test_an_empty_transcript_keeps_her_silent(rig):
+    meeting, session, bridge, writer, _ = await started(rig)
+    mark = len(writer.data)
+    assert not session.speaks_now()
+    bridge.she_says()  # Gemini speaking with nothing heard at all
+    await settled(bridge, session)
+    bridge.room_says("   ")
+    bridge.she_says()
+    bridge.reply_done()
+    await settled(bridge, session)
+    assert not heard_from(writer, mark)
+
+
+async def test_a_tool_call_nobody_asked_her_for_by_name_does_nothing(rig):
+    meeting, session, bridge, writer, _ = await started(rig)
+    bridge.room_says("We should add Ahmed Saleh to this.")
+    bridge.tool("add_person", name="Ahmed Saleh")
+    await until(lambda: bridge.tool_results)
+    assert bridge.tool_results[0][1]["ok"] is False
+    assert not [r for r in rig.rooms.rung if r["dial"] == "1002"]
+
+
+# ------------------------------------------------------------------ the notice
+
+
+async def test_notes_switched_on_mid_meeting_play_the_notice_to_everyone_in_the_room(rig):
+    meeting = await rig.open(notes_requested=False)
+    assert await rig.notes_on() == "started"
+    _, writer, _ = rig.legs[-1]
+    assert meeting.notes_requested  # from now on, everyone joining hears it as they join (Task 4's dialplan step)
+    await until(lambda: heard_from(writer))  # the recording, played without anyone saying her name
+    bridge = rig.bridges[-1]
+    assert not [n for n in bridge.notes if "taking notes." in n]  # the notice is her line; nothing more is said
+
+
+async def test_notes_asked_for_at_the_start_say_only_her_short_line(rig):
+    meeting = await rig.open(notes_requested=True)
+    assert await rig.notes_on() == "started"
+    bridge = rig.bridges[-1]
+    _, writer, _ = rig.legs[-1]
+    await until(lambda: bridge.notes)
+    assert '"Keeva here, taking notes."' in bridge.notes[0]
+    await asyncio.sleep(0.05)
+    assert not heard_from(writer)  # no recording: everyone heard the notice as they joined
+    bridge.she_says()  # her line is let through though nobody said her name
+    bridge.reply_done()
+    await until(lambda: heard_from(writer))
+
+
+async def test_a_joiner_who_missed_the_notice_is_told_by_keeva(rig):
+    meeting, session, bridge, writer, _ = await started(rig)
+    mark = len(writer.data)
+    meeting.notice_missed = True  # the dialplan's notice step couldn't play the recording to someone joining
+    await until(lambda: heard_from(writer, mark), timeout=3)
+    assert meeting.notice_missed is False
+
+
+async def test_a_missed_notice_before_notes_start_means_she_plays_it(rig):
+    meeting = await rig.open(notes_requested=True)
+    meeting.notice_missed = True
+    assert await rig.notes_on() == "started"
+    _, writer, _ = rig.legs[-1]
+    await until(lambda: heard_from(writer))
+
+
+# ------------------------------------------------------------------ her tools
+
+
+async def test_add_person_adds_a_colleague(rig):
+    meeting, session, bridge, writer, _ = await started(rig)
+    bridge.room_says("Keeva, add Ahmed Saleh please.")
+    bridge.tool("add_person", name="ahmed saleh")
+    await until(lambda: bridge.tool_results, timeout=3)
+    name, result = bridge.tool_results[0]
+    assert name == "add_person" and result["ok"] is True and "Ahmed Saleh" in result["say"]
+    ahmed = next(p for p in meeting.people if p.label == "Ahmed Saleh")
+    assert ahmed.state == "in" and ahmed.kind == "staff" and ahmed.added_by == "keeva (asked in the room)"
+    assert rig.rooms.rung[-1]["dial"] == "1002"
+    mark = len(writer.data)
+    bridge.she_says()  # her answer to the tool's result
+    await until(lambda: heard_from(writer, mark))
+
+
+async def test_add_person_adds_a_department_by_its_spoken_name(rig):
+    meeting, session, bridge, writer, _ = await started(rig)
+    bridge.room_says("Keeva, can you add customer service?")
+    bridge.tool("add_person", name="Customer service")
+    await until(lambda: bridge.tool_results, timeout=3)
+    assert bridge.tool_results[0][1]["ok"] is True
+    assert rig.rooms.rung[-1]["dial"] == "2000"
+    assert next(p for p in meeting.people if p.dial == "2000").kind == "department"
+
+
+async def test_add_person_refuses_a_phone_number(rig, caplog):
+    caplog.set_level(logging.DEBUG)
+    meeting, session, bridge, writer, _ = await started(rig)
+    rung = len(rig.rooms.rung)
+    bridge.room_says("Keeva, add 050 123 4567.")
+    bridge.tool("add_person", name="050 123 4567")
+    await until(lambda: bridge.tool_results)
+    result = bridge.tool_results[0][1]
+    assert result["ok"] is False and result["say"] == "Outside numbers can only be added from the dashboard."
+    assert len(rig.rooms.rung) == rung
+    assert "4567" not in caplog.text
+
+
+async def test_add_person_says_so_for_a_name_that_isnt_listed(rig):
+    meeting, session, bridge, writer, _ = await started(rig)
+    rung = len(rig.rooms.rung)
+    bridge.room_says("Keeva, add Bob.")
+    bridge.tool("add_person", name="Bob")
+    await until(lambda: bridge.tool_results)
+    assert bridge.tool_results[0][1]["ok"] is False and len(rig.rooms.rung) == rung
+
+
+async def test_who_is_here_names_people_but_never_a_number(rig):
+    meeting, session, bridge, writer, _ = await started(rig)
+    bridge.room_says("Keeva, who is here?")
+    bridge.tool("who_is_here")
+    await until(lambda: bridge.tool_results)
+    said = bridge.tool_results[0][1]["say"]
+    assert "Sam Lee" in said and "John Doe" in said
+    assert "+1555" not in said and "Keeva" not in said  # never a number, and not herself
+
+
+async def test_stop_notes_hangs_up_her_leg_and_the_meeting_continues(rig):
+    meeting, session, bridge, writer, task = await started(rig)
+    keeva = rig.keeva(meeting)
+    bridge.room_says("Keeva, stop taking notes please.")
+    bridge.tool("stop_notes")
+    await until(lambda: bridge.tool_results)
+    mark = len(writer.data)
+    bridge.she_says()  # her goodbye
+    bridge.reply_done()
+    await asyncio.wait_for(task, 3)
+    assert heard_from(writer, mark) and writer.closed and bridge.closed
+    assert keeva.channel in rig.rooms.hung_up and keeva.state == "left"
+    assert meeting.notes_ended_reason == "asked" and meeting.notes_session is None
+    assert not meeting.notes_requested  # joiners from now on hear no notice
+    await asyncio.sleep(0.05)
+    assert meeting.ended_at is None and meeting.count("in") == 2  # the caller and Sam carry on
+    assert await rig.notes_on() == "started"  # and notes can be switched on again
+
+
+async def test_the_limit_says_goodbye_and_leaves(rig, monkeypatch):
+    monkeypatch.setattr(meetings_module, "notes_seconds", lambda config: 1.0)
+    meeting, session, bridge, writer, task = await started(rig)
+    keeva = rig.keeva(meeting)
+    await until(lambda: len(bridge.notes) >= 2, timeout=3)
+    assert "Goodbye" in bridge.notes[-1]
+    mark = len(writer.data)
+    bridge.she_says()  # her goodbye, let through though nobody said her name
+    bridge.reply_done()
+    await asyncio.wait_for(task, 3)
+    assert heard_from(writer, mark)
+    assert meeting.notes_ended_reason == "limit" and keeva.channel in rig.rooms.hung_up
+    await asyncio.sleep(0.05)
+    assert meeting.ended_at is None
+
+
+def test_the_notes_limit_is_kept_between_10_and_60_minutes():
+    assert notes_seconds({"meetings_notes_minutes": 30}) == 30 * 60
+    assert notes_seconds({"meetings_notes_minutes": 5}) == 10 * 60
+    assert notes_seconds({"meetings_notes_minutes": 600}) == 60 * 60
+    assert notes_seconds({}) == notes_seconds({"meetings_notes_minutes": "45"}) == 60 * 60
+    assert notes_seconds({"meetings_notes_minutes": True}) == 60 * 60
+
+
+# ------------------------------------------------------------------ her leg
+
+
+async def test_a_leg_that_never_comes_up_marks_notes_failed_and_the_meeting_carries_on(rig):
+    meeting = await rig.open()
+    assert await rig.notes_on(connect=False) == "unavailable"  # her AudioSocket never reached the service
+    keeva = rig.keeva(meeting)
+    assert meeting.notes is True and meeting.notes_ended_reason == "failed" and meeting.notes_started_at is None
+    assert keeva.channel in rig.rooms.hung_up and keeva.state in ("left", "failed")
+    assert rig.registry.notes == {} and meeting.notes_session is None and not meeting.notes_requested
+    await asyncio.sleep(0.05)
+    assert meeting.ended_at is None and meeting.count("in") == 2
+
+
+async def test_asterisk_refusing_her_leg_is_unavailable_and_the_meeting_carries_on(rig):
+    meeting = await rig.open()
+    rig.rooms.keeva_error = RoomError("Originate refused")
+    assert await rig.notes_on() == "unavailable"
+    assert meeting.notes_ended_reason == "failed" and rig.registry.notes == {}
+    await asyncio.sleep(0.05)
+    assert meeting.ended_at is None
+
+
+async def test_notes_off_in_the_settings_refuses_notes_on(tmp_path):
+    rig = NotesRig(tmp_path, config={**CONFIG, "meetings_enabled": False})
+    try:
+        meeting = await rig.open()
+        assert await rig.notes_on() == "off"
+        assert rig.rooms.keeva_added == [] and not meeting.notes and not meeting.notes_requested
+    finally:
+        await rig.registry.stop()
+
+
+async def test_no_notice_recording_refuses_notes_on(tmp_path, caplog):
+    rig = NotesRig(tmp_path, record_notice=False)
+    try:
+        meeting = await rig.open()
+        assert await rig.notes_on() == "unavailable"  # no key at all
+        rig.backend.config["meeting_notice_key"] = "ab" * 32  # a key whose recording isn't there yet
+        assert await rig.notes_on() == "unavailable"
+        assert rig.rooms.keeva_added == [] and not meeting.notes_requested
+        assert [r for r in caplog.records if r.levelno == logging.ERROR and "notice" in r.getMessage()]
+    finally:
+        await rig.registry.stop()
+
+
+async def test_notes_on_twice_is_already(rig):
+    meeting, session, bridge, writer, _ = await started(rig)
+    assert await rig.registry.notes_on(UUID, by="Sam Lee") == "already"
+    assert len(rig.rooms.keeva_added) == 1
+
+
+async def test_notes_off_stops_her(rig):
+    meeting, session, bridge, writer, task = await started(rig)
+    assert await rig.registry.notes_off(UUID, by="Sam Lee", reason="asked") == "stopped"
+    assert task.done() and meeting.notes_ended_reason == "asked"
+    assert await rig.registry.notes_off(UUID, by="Sam Lee", reason="asked") == "not_found"
+
+
+async def test_her_leg_never_keeps_the_meeting_open_and_the_transcript_reaches_the_record(rig):
+    meeting, session, bridge, writer, task = await started(rig)
+    rig.registry.call_finished(UUID, call_payload())  # the call's own record, which the meeting's waits for
+    bridge.room_says("The invoice is due on Friday.")
+    bridge.transcripts.append({"speaker": "ai", "text": "a reply nobody heard", "timestamp_ms": 0})
+    rig.rooms.leave(meeting.room, rig.rooms.rung[0]["channel_id"])  # Sam hangs up: only the caller and Keeva left
+    await asyncio.wait_for(task, 3)
+    assert meeting.ended_at is not None and meeting.notes_ended_reason == "meeting_ended"
+    assert ("Room", "The invoice is due on Friday.") in meeting.notes_transcript
+    assert all(speaker == "Room" for speaker, _ in meeting.notes_transcript)
+    assert "a reply nobody heard" not in str(meeting.notes_transcript)
+    await until(lambda: rig.backend.ingested)
+    record = rig.backend.ingested[0][1]
+    assert_valid_ingest(record)
+    assert record["meeting"]["notes"] is True and record["meeting"]["notes_ended_reason"] == "meeting_ended"
+    assert record["meeting"]["notes_started_at"]
+    assert [p for p in record["meeting"]["people"] if p["kind"] == "keeva"]
+
+
+async def test_dropping_keeva_from_the_dashboard_stops_her_notes(rig):
+    meeting, session, bridge, writer, task = await started(rig)
+    keeva = rig.keeva(meeting)
+    assert await rig.registry.drop(UUID, keeva.id, by="Sam Lee", user_id=99) == "dropped"
+    assert task.done() and meeting.notes_ended_reason == "asked" and keeva.dropped_by == "Sam Lee"
+
+
+# ------------------------------------------------------------------ her instructions and tools
+
+
+def test_the_meeting_tools_are_the_three_she_may_use():
+    declared = build_meeting_tools()[0]["function_declarations"]
+    assert [d["name"] for d in declared] == ["add_person", "who_is_here", "stop_notes"]
+
+
+def test_the_meeting_instruction_keeps_her_silent_unless_named():
+    text = build_system_instruction("Be cheerful and sell things.", "Acme", {"customer_service": "2000"},
+                                    receptionist_name="Keeva", staff=STAFF, meeting=True)
+    assert "I can only add people or take notes in a meeting." in text
+    assert "Outside numbers can only be added from the dashboard." in text
+    assert "Ahmed Saleh" in text and "customer service" in text and "Keeva" in text
+    assert "sell things" not in text and "1002" not in text  # no persona, never an extension
+
+
+def test_the_service_builds_her_bridge_with_the_meeting_instruction():
+    from telephony.server import build_service
+
+    bridge = build_service().meetings.notes_bridge({**CONFIG, "gemini_api_key": "k", "ai_persona_prompt": "x"})
+    assert "I can only add people or take notes in a meeting." in bridge.system_instruction
+    assert [d["name"] for d in bridge.tools[0]["function_declarations"]] == ["add_person", "who_is_here",
+                                                                            "stop_notes"]
+    assert bridge.max_resumes >= 12  # an hour of notes outlives six ten-minute connections

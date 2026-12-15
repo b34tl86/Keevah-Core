@@ -21,6 +21,7 @@ from telephony.consult import ConsultContext, make_consult_bridge
 from telephony.gemini_audio_bridge import (
     Connector,
     GeminiLiveBridge,
+    build_meeting_tools,
     build_system_instruction,
     build_tools,
     checked_return_call,
@@ -35,6 +36,7 @@ from telephony.summary import Generator, gemini_generator, summarize_call
 from telephony.warm_transfer import AsteriskTransferer
 
 log = logging.getLogger("telephony")
+NOTES_MAX_RESUMES = 12  # Keeva's notes run up to 60 minutes; Gemini moves a session on about every ten
 
 
 def pick_sales_department(departments: dict[str, str]) -> str | None:
@@ -121,6 +123,19 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
         # tool; never the persona, the AI notice or the knowledge base.
         return make_consult_bridge(connector_for(consult.settings), cfg.gemini_live_model, consult)
 
+    def notes_bridge_factory(config: dict) -> GeminiLiveBridge:
+        # Keeva as a meeting's note-taker (#57): the organisation's voice and live model, the meeting instruction (no
+        # persona, AI notice or knowledge base) and its three tools. Replies are marked, for the audio gate
+        # (telephony/meeting_notes.py), and an hour of notes outlives the six moves a call is allowed.
+        return GeminiLiveBridge(
+            connector_for(config), config.get("live_model") or cfg.gemini_live_model,
+            build_system_instruction("", config.get("tenant_name") or "", config.get("department_extensions") or {},
+                                     receptionist_name=config.get("receptionist_name"),
+                                     staff=config.get("staff_directory") or [], meeting=True),
+            build_meeting_tools(), voice=config.get("ai_voice") or "Aoede", mark_reply_ends=True,
+            max_resumes=NOTES_MAX_RESUMES,
+        )
+
     def ami_client() -> AmiClient:
         return AmiClient(cfg.asterisk_ami_host, cfg.asterisk_ami_port, cfg.asterisk_ami_username,
                          cfg.asterisk_ami_secret)
@@ -147,7 +162,7 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
         dead_letter_dir=Path(cfg.log_dir) / "failed_ingest", notice_dir=Path(cfg.ai_notice_dir),
         waiting_dir=Path(cfg.waiting_audio_dir),
         consult_bridge_factory=consult_bridge_factory,
-        rooms=rooms, meetings_dir=Path(cfg.log_dir) / "meetings",
+        rooms=rooms, meetings_dir=Path(cfg.log_dir) / "meetings", notes_bridge_factory=notes_bridge_factory,
     )
 
 
