@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.26.0] - 2026-12-15
+
+The Reception page shows who is calling, lets you send a call on or block a number, lists callers who hung up and has a big screen.
+
 ### Added
 - **Who is calling, on the Reception page.** Under the caller's name each live call says what Keevah already knows: the saved contact's name, how many times they called this week, and how many of their messages nobody has returned. (#64)
 - **Send a call on, and block a number, from the Reception page.** **Send to…** offers the organisation's departments and the people on its staff list; **Block number** adds a spam caller to the block list for later calls. The call log records a call sent this way as "Sent on by" the person who did it. (#64)
