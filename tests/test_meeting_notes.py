@@ -12,7 +12,13 @@ import pytest
 from telephony import meeting_notes
 from telephony import meetings as meetings_module
 from telephony.audiosocket import KIND_AUDIO
-from telephony.gemini_audio_bridge import REPLY_DONE, ToolCall, build_meeting_tools, build_system_instruction
+from telephony.gemini_audio_bridge import (
+    INTERRUPTED,
+    REPLY_DONE,
+    ToolCall,
+    build_meeting_tools,
+    build_system_instruction,
+)
 from telephony.meetings import MeetingRegistry, notes_seconds
 from telephony.rooms import RoomError
 from tests.meeting_fakes import FakeRooms
@@ -160,11 +166,11 @@ class NotesRig:
 
 @pytest.fixture(autouse=True)
 def quick_turns(monkeypatch):
-    """The gate's turn timings, shortened (the same rules, in tenths of a second)."""
-    monkeypatch.setattr(meeting_notes, "TRAIL_MIN_SECONDS", 0.15, raising=False)
-    monkeypatch.setattr(meeting_notes, "TRAIL_STILL_SECONDS", 0.1, raising=False)
-    monkeypatch.setattr(meeting_notes, "TRAIL_MAX_SECONDS", 0.5, raising=False)
-    monkeypatch.setattr(meeting_notes, "NAMED_SECONDS", 0.6, raising=False)
+    """The gate's turn timings: the real quiet that ends a closing turn (0.4 s, so words a test adds straight after a
+    reply are well inside it even under load), the rest shortened."""
+    monkeypatch.setattr(meeting_notes, "TRAIL_QUIET_SECONDS", 0.4, raising=False)
+    monkeypatch.setattr(meeting_notes, "TRAIL_MAX_SECONDS", 1.5, raising=False)
+    monkeypatch.setattr(meeting_notes, "NAMED_SECONDS", 1.0, raising=False)
 
 
 def turn_closed(session) -> bool:
@@ -278,7 +284,7 @@ async def test_her_name_transcribed_after_her_reply_ended_opens_nothing_later(ri
     bridge.room_says("so the figures for")  # chatter; Gemini answers it, and the answer is dropped
     bridge.she_says()
     bridge.reply_done()
-    await settled(bridge, session)
+    await until(lambda: getattr(session, "_closing_at", None) is not None)  # her dropped reply just ended
     bridge.room_says("Are you still there, Keeva?")  # ...whose end is transcribed only now
     assert not session.speaks_now()
     await until(lambda: turn_closed(session))
@@ -296,7 +302,7 @@ async def test_a_tool_call_from_chatter_after_a_late_name_is_refused(rig):
     bridge.room_says("so the figures for")
     bridge.she_says()
     bridge.reply_done()
-    await settled(bridge, session)
+    await until(lambda: getattr(session, "_closing_at", None) is not None)  # her dropped reply just ended
     bridge.room_says("Are you still there, Keeva?")
     await until(lambda: turn_closed(session))
     bridge.room_says("We should add Ahmed Saleh.")
@@ -304,6 +310,56 @@ async def test_a_tool_call_from_chatter_after_a_late_name_is_refused(rig):
     await until(lambda: bridge.tool_results, timeout=3)
     assert bridge.tool_results[0][1]["ok"] is False
     assert not [r for r in rig.rooms.rung if r["dial"] == "1002"]
+
+
+async def test_a_barge_in_that_names_her_is_answered(rig):
+    """INTERRUPTED: the room spoke over her reply, so what is transcribed next is a new turn, heard whole."""
+    meeting, session, bridge, writer, _ = await started(rig)
+    bridge.room_says("so the figures for")
+    bridge.she_says()  # Gemini answering the chatter (dropped)...
+    bridge.audio_out.put_nowait(INTERRUPTED)  # ...cut off by someone speaking
+    await until(lambda: bridge.audio_out.empty() and not session._in_reply)
+    bridge.room_says("Keeva, add Ahmed Saleh.")
+    assert session.speaks_now()
+    bridge.tool("add_person", name="Ahmed Saleh")
+    await until(lambda: bridge.tool_results, timeout=3)
+    assert bridge.tool_results[0][1]["ok"] is True and rig.rooms.rung[-1]["dial"] == "1002"
+    mark = len(writer.data)
+    bridge.she_says()
+    await until(lambda: heard_from(writer, mark))
+
+
+async def test_a_named_request_soon_after_a_dropped_reply_is_answered(rig):
+    meeting, session, bridge, writer, _ = await started(rig)
+    bridge.room_says("so the figures for")
+    bridge.she_says()
+    bridge.reply_done()  # her dropped reply ends; the room pauses, then someone asks her
+    await until(lambda: getattr(session, "_closing_at", None) is not None)
+    await asyncio.sleep(meeting_notes.TRAIL_QUIET_SECONDS + 0.2)
+    bridge.room_says("Keeva, who is here?")
+    assert session.speaks_now()
+    bridge.reply_done()  # the dropped reply's turn_complete, after its playback time: it closes nothing
+    await until(lambda: bridge.audio_out.empty())
+    await asyncio.sleep(0.05)
+    assert session.speaks_now()
+    mark = len(writer.data)
+    bridge.she_says()
+    await until(lambda: heard_from(writer, mark))
+
+
+async def test_a_named_request_right_after_an_empty_turn_is_answered(rig):
+    meeting, session, bridge, writer, _ = await started(rig)
+    bridge.room_says("Okay, that's settled.")
+    bridge.reply_done()  # Gemini kept quiet: an empty turn
+    await until(lambda: bridge.audio_out.empty())
+    bridge.room_says("Keeva, who is here?")
+    assert session.speaks_now()
+    bridge.tool("who_is_here")
+    await until(lambda: bridge.tool_results)
+    assert bridge.tool_results[0][1]["ok"] is True
+    mark = len(writer.data)
+    bridge.she_says()
+    await until(lambda: heard_from(writer, mark))
 
 
 async def test_a_turn_that_named_her_but_got_no_reply_doesnt_stay_open_through_chatter(rig):
