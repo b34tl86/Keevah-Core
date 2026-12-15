@@ -1104,6 +1104,17 @@ export interface LiveCallOptions {
   destinations: LiveCallDestination[];
 }
 
+/** GET /api/call-logs/hung-up: a caller who hung up early in the last hour and hasn't been rung back. */
+export interface HungUpCall {
+  id: number;
+  tenant_id: number;
+  caller_id: string;
+  caller_name: string | null;
+  caller_company: string | null;
+  started_at: string;
+  duration_seconds: number;
+}
+
 export interface LiveCallDestination {
   name: string;
   extension: string;

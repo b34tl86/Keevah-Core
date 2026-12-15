@@ -8,11 +8,11 @@ export const SHORTCUTS = [
   { key: "?", does: "Show this list", action: null },
 ] as const;
 
-/** True while the person is typing, or a dialog or menu is open: a shortcut must never fire then. */
+/** True while the person is typing, or a dialog, menu or the big screen is open: a shortcut must never fire then. */
 export function typingOrBusy(target: EventTarget | null, doc: Document = document): boolean {
   const el = target instanceof HTMLElement ? target : null;
   if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return true;
-  return doc.querySelector("[role=dialog], [role=alertdialog], [role=menu]") !== null;
+  return doc.querySelector("[role=dialog], [role=alertdialog], [role=menu], [aria-label='Big screen']") !== null;
 }
 
 /** The action a key press asks for, or null when it asks for nothing (a modifier is held, or it isn't one of ours). */

@@ -178,6 +178,19 @@ class MessageOut(BaseModel):
     started_at: datetime
 
 
+class HungUpOut(BaseModel):
+    """A caller who hung up before anyone dealt with them (reception view, #64): who they were and when."""
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    tenant_id: int
+    caller_id: str
+    caller_name: str | None
+    caller_company: str | None
+    started_at: datetime
+    duration_seconds: int
+
+
 class MessagePage(BaseModel):
     items: list[MessageOut]
     total: int

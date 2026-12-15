@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 - **Who is calling, on the Reception page.** Under the caller's name each live call says what Keevah already knows: the saved contact's name, how many times they called this week, and how many of their messages nobody has returned. (#64)
 - **Send a call on, and block a number, from the Reception page.** **Send to…** offers the organisation's departments and the people on its staff list; **Block number** adds a spam caller to the block list for later calls. The call log records a call sent this way as "Sent on by" the person who did it. (#64)
+- **Callers who hung up recently, on the Reception page.** A list of callers who hung up early in the last hour, with **Call back** and **Mark as handled**. Likely spam and test calls are left out. (#64)
+- **A big screen for the front desk.** **Big screen** on the Reception page fills the window with the live calls and the wait times in large type. It shows no caller names or numbers unless someone switches them on. (#64)
 - **Keyboard shortcuts on the Reception page.** T takes the call at the top, F sends it to the fallback, ? lists them. They do nothing while you are typing or a dialog is open. (#64)
 
 ## [1.25.0] - 2026-12-14

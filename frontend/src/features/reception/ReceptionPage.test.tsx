@@ -1,4 +1,5 @@
 import { act, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { server } from "@/test/msw";
@@ -20,7 +21,7 @@ const call = (n: string, extra: Partial<LiveCall> = {}): LiveCall => ({
   ...extra,
 });
 
-function show(calls: LiveCall[], known: Record<string, unknown> = {}) {
+function show(calls: LiveCall[], known: Record<string, unknown> = {}, hungUp: unknown[] = []) {
   ctx.value = { enabled: true, status: "live", calls };
   server.use(
     http.get("/api/live-calls/options", () =>
@@ -34,6 +35,7 @@ function show(calls: LiveCall[], known: Record<string, unknown> = {}) {
       }),
     ),
     http.get("/api/live-calls/context", () => HttpResponse.json(known)),
+    http.get("/api/call-logs/hung-up", () => HttpResponse.json(hungUp)),
     http.get("/api/messages", () => HttpResponse.json({ items: [], total: 0 })),
   );
   return renderPage(<ReceptionPage />, { me: makeMe("receptionist") });
@@ -91,6 +93,34 @@ describe("The reception view", () => {
     show([call("Chatty Charlie", { caller_id: "+971501234567" })]);
     expect(await screen.findByRole("button", { name: /Send to…/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Block number/ })).toBeInTheDocument();
+  });
+
+  it("lists callers who hung up recently, to ring back or mark as handled", async () => {
+    show([], {}, [
+      { id: 5, tenant_id: 7, caller_id: "+971501234567", caller_name: "Sam", caller_company: null, started_at: ago(180), duration_seconds: 9 },
+    ]);
+    expect(await screen.findByText("Hung up recently")).toBeInTheDocument();
+    expect(screen.getByText(/Hung up 3 min ago after 9 s/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Call back/ })).toHaveAttribute("href", "tel:+971501234567");
+    expect(screen.getByRole("button", { name: /Mark as handled/ })).toBeInTheDocument();
+  });
+
+  it("shows nothing about hung-up callers when there are none", async () => {
+    show([]);
+    await screen.findByText("No calls on the line.");
+    expect(screen.queryByText("Hung up recently")).not.toBeInTheDocument();
+  });
+
+  it("opens a big screen with no names until they are switched on", async () => {
+    show([call("Chatty Charlie", { intent: "sales" })]);
+    await userEvent.click(await screen.findByRole("button", { name: /Big screen/ }));
+    const screenView = await screen.findByRole("region", { name: "Big screen" });
+    expect(within(screenView).getByText("1 on the line")).toBeInTheDocument();
+    expect(within(screenView).queryByText("Chatty Charlie")).not.toBeInTheDocument();
+    await userEvent.click(within(screenView).getByLabelText("Show caller names"));
+    expect(within(screenView).getByText("Chatty Charlie")).toBeInTheDocument();
+    await userEvent.click(within(screenView).getByRole("button", { name: /Close big screen/ }));
+    expect(screen.queryByRole("region", { name: "Big screen" })).not.toBeInTheDocument();
   });
 
   it("shows the empty state", async () => {

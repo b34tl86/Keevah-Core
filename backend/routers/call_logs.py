@@ -1,5 +1,5 @@
 import dataclasses
-from datetime import date
+from datetime import date, timedelta
 from typing import Annotated
 
 from pydantic import BaseModel, Field, StringConstraints, model_validator
@@ -18,6 +18,7 @@ from backend.schemas.call_log import (
     CallLogDetail,
     CallLogOut,
     CallLogPage,
+    HungUpOut,
     MessageOut,
     MessagePage,
 )
@@ -125,11 +126,30 @@ def list_messages(
     return MessagePage(items=[MessageOut.model_validate(i) for i in items], total=total)
 
 
+HUNG_UP_WINDOW_MINUTES = 60
+HUNG_UP_SHOWN = 20
+
+
+@router.get("/hung-up", response_model=list[HungUpOut])
+def list_hung_up(
+    db: Session = Depends(get_db),
+    scope: OrgScope = Depends(org_scope(Cap.CALLS_VIEW, allow_platform=True)),
+):
+    """Callers who hung up early in the last hour and haven't been rung back or marked as handled, newest first.
+    Likely spam and test calls are left out: nobody needs to ring those back."""
+    since = utcnow() - timedelta(minutes=HUNG_UP_WINDOW_MINUTES)
+    query = scoped_query(scope, CallLogFilters()).where(
+        CallLog.disposition == Disposition.abandoned, CallLog.returned_at.is_(None), CallLog.is_test.is_(False),
+        CallLog.spam_reason.is_(None), CallLog.started_at >= since)
+    return db.scalars(query.order_by(CallLog.started_at.desc(), CallLog.id.desc()).limit(HUNG_UP_SHOWN)).all()
+
+
 def _set_returned(db: Session, request: Request, scope: OrgScope, call_id: int, returned: bool) -> Response:
     # Another organisation's or department's call looks exactly like a missing one.
     call = get_call_log(db, scope, call_id, CALL_NOT_FOUND)
-    if call.disposition != Disposition.voicemail:
-        raise HTTPException(status.HTTP_409_CONFLICT, "This call didn't leave a message")
+    # A message is returned by ringing the caller back; a caller who hung up early is handled the same way.
+    if call.disposition not in (Disposition.voicemail, Disposition.abandoned):
+        raise HTTPException(status.HTTP_409_CONFLICT, "This call didn't leave a message or hang up early")
     call.returned_at = utcnow() if returned else None
     audit_service.record_in(
         db, scope, "call_logs.message_returned" if returned else "call_logs.message_unreturned",

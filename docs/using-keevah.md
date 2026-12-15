@@ -246,7 +246,13 @@ buttons at the top, and Keevah remembers the one they used last.
   week** and **1 message not returned**. Anyone who can't read the call log sees the contact's name only.
 - **Keyboard shortcuts**, while you aren't typing: **T** takes the call at the top, **F** sends it to the fallback and
   **?** lists them. A shortcut only ever acts on the top call.
+- **Hung up recently** lists callers who hung up early in the last hour and haven't been dealt with (likely spam and
+  test calls are left out). **Call back** rings them from your phone or softphone; **Mark as handled** takes them off the
+  list. It is there for people who may read the call log.
 - **Messages to return** and, when appointments are on, **Today's appointments** are underneath.
+- **Big screen** (at the top) fills the window with the live calls and how long each caller has waited, in large type,
+  for a monitor or TV at the front desk. It shows no caller names or numbers unless someone ticks **Show caller names**
+  (remembered in that browser). Close it with the button or Escape.
 
 **Alerts.** Under My account → Live call alerts, each person chooses, for this browser: a soft chime for a new call
 and a different one for a call that needs attention (on by default for receptionists, off for everyone else); a
