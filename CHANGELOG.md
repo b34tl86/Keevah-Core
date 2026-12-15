@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.26.2] - 2026-12-15
+
+The Reception buttons stop repeating the extension.
+
+### Changed
+- **Take call and Send to fallback no longer repeat the extension.** The buttons just say **Take call** and **Send to fallback**; the extension shows when you hover and while the phone is ringing. When the fallback is your own extension, **Send to fallback** is not offered, because it would only be a second **Take call**.
+
 ## [1.26.1] - 2026-12-15
 
 The Reception page has a new layout.

@@ -4,7 +4,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 /** What each key does on the reception view. T and F press the button on the call at the top of the list. */
 export const SHORTCUTS = [
   { key: "T", does: "Take the top call", action: "take" },
-  { key: "F", does: "Send the top call to the fallback", action: "fallback" },
+  { key: "F", does: "Send the top call to the fallback (not offered when it is your own extension)", action: "fallback" },
   { key: "?", does: "Show this list", action: null },
 ] as const;
 
