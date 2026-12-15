@@ -171,6 +171,7 @@ def quick_turns(monkeypatch):
     monkeypatch.setattr(meeting_notes, "TRAIL_QUIET_SECONDS", 0.4, raising=False)
     monkeypatch.setattr(meeting_notes, "TRAIL_MAX_SECONDS", 1.5, raising=False)
     monkeypatch.setattr(meeting_notes, "NAMED_SECONDS", 1.0, raising=False)
+    monkeypatch.setattr(meeting_notes, "TOOL_GRACE_SECONDS", 0.5, raising=False)
 
 
 def turn_closed(session) -> bool:
@@ -284,10 +285,10 @@ async def test_her_name_transcribed_after_her_reply_ended_opens_nothing_later(ri
     bridge.room_says("so the figures for")  # chatter; Gemini answers it, and the answer is dropped
     bridge.she_says()
     bridge.reply_done()
-    await until(lambda: getattr(session, "_closing_at", None) is not None)  # her dropped reply just ended
+    await until(lambda: bridge.audio_out.empty())  # her dropped reply has just ended
     bridge.room_says("Are you still there, Keeva?")  # ...whose end is transcribed only now
     assert not session.speaks_now()
-    await until(lambda: turn_closed(session))
+    await asyncio.sleep(getattr(meeting_notes, "TRAIL_QUIET_SECONDS", 0.4) + 0.3)  # the room goes quiet
     mark = len(writer.data)
     bridge.room_says("Back to the budget.")
     assert not session.speaks_now()
@@ -302,9 +303,10 @@ async def test_a_tool_call_from_chatter_after_a_late_name_is_refused(rig):
     bridge.room_says("so the figures for")
     bridge.she_says()
     bridge.reply_done()
-    await until(lambda: getattr(session, "_closing_at", None) is not None)  # her dropped reply just ended
+    await until(lambda: bridge.audio_out.empty())  # her dropped reply has just ended
     bridge.room_says("Are you still there, Keeva?")
-    await until(lambda: turn_closed(session))
+    assert not session.speaks_now()
+    await asyncio.sleep(getattr(meeting_notes, "TRAIL_QUIET_SECONDS", 0.4) + 0.3)  # the room goes quiet
     bridge.room_says("We should add Ahmed Saleh.")
     bridge.tool("add_person", name="Ahmed Saleh")
     await until(lambda: bridge.tool_results, timeout=3)
@@ -356,6 +358,57 @@ async def test_a_named_request_right_after_an_empty_turn_is_answered(rig):
     assert session.speaks_now()
     bridge.tool("who_is_here")
     await until(lambda: bridge.tool_results)
+    assert bridge.tool_results[0][1]["ok"] is True
+    mark = len(writer.data)
+    bridge.she_says()
+    await until(lambda: heard_from(writer, mark))
+
+
+async def test_a_turn_that_only_mentioned_her_ends_with_gemini_s_empty_turn(rig):
+    """Her name said about her, not to her: Gemini rightly keeps quiet (an empty turn), and its next reply, to
+    chatter, isn't heard."""
+    meeting, session, bridge, writer, _ = await started(rig)
+    bridge.room_says("Keeva's got that, by the way.")
+    bridge.reply_done()  # an empty turn: generation_complete...
+    bridge.reply_done()  # ...and turn_complete, neither with audio
+    await until(lambda: bridge.audio_out.empty())
+    mark = len(writer.data)
+    bridge.room_says("So, the budget.")
+    assert not session.speaks_now()
+    bridge.she_says()
+    bridge.reply_done()
+    await settled(bridge, session)
+    await asyncio.sleep(getattr(meeting_notes, "TOOL_GRACE_SECONDS", 0.5) + 0.2)  # and after the grace for a tool
+    bridge.room_says("And the forecast.")
+    assert not session.speaks_now()
+    bridge.she_says()
+    bridge.reply_done()
+    await settled(bridge, session)
+    assert not heard_from(writer, mark)
+
+
+async def test_a_request_answered_by_a_tool_call_alone_runs_it_when_the_empty_turn_comes_first(rig):
+    meeting, session, bridge, writer, _ = await started(rig)
+    bridge.room_says("Keeva, add Ahmed Saleh.")
+    bridge.reply_done()  # Gemini says nothing, its turn's REPLY_DONEs reach the session before the tool call
+    bridge.reply_done()
+    await until(lambda: bridge.audio_out.empty())
+    bridge.tool("add_person", name="Ahmed Saleh")
+    await until(lambda: bridge.tool_results, timeout=3)
+    assert bridge.tool_results[0][1]["ok"] is True and rig.rooms.rung[-1]["dial"] == "1002"
+    mark = len(writer.data)
+    bridge.she_says()  # her answer to the tool's result
+    await until(lambda: heard_from(writer, mark))
+
+
+async def test_a_request_answered_by_a_tool_call_alone_runs_it_when_the_tool_call_comes_first(rig):
+    meeting, session, bridge, writer, _ = await started(rig)
+    bridge.room_says("Keeva, add Ahmed Saleh.")
+    bridge.tool("add_person", name="Ahmed Saleh")
+    await until(lambda: [r for r in rig.rooms.rung if r["dial"] == "1002"])  # the tool is running
+    bridge.reply_done()  # then the turn's REPLY_DONEs, without audio
+    bridge.reply_done()
+    await until(lambda: bridge.tool_results, timeout=3)
     assert bridge.tool_results[0][1]["ok"] is True
     mark = len(writer.data)
     bridge.she_says()
