@@ -73,7 +73,7 @@
 **Interfaces:**
 - Produces:
   - Dialplan exten `keeva` in `[keevah-meeting]`: `Set(CONFBRIDGE...)` not needed; it runs `AudioSocket(${KEEVAH_NOTES_UUID},127.0.0.1:9092)` and hangs up.
-  - `AsteriskRooms.add_keeva(room: str, notes_uuid: str) -> str`: AMI `Originate` with `Channel=Local/keeva@keevah-meeting/n`, `Application=ConfBridge`, `Data=<room>`, `Variable=KEEVAH_NOTES_UUID=<notes_uuid>`, returns the leg's channel name; raises `RoomError` when AMI refuses.
+  - `AsteriskRooms.add_keeva(room: str, notes_uuid: str) -> str`: AMI `Originate` with `Channel=Local/keeva@keevah-meeting/n`, `Application=ConfBridge`, `Data=<room>`, `Variable=_KEEVAH_NOTES_UUID=<notes_uuid>` (underscore so the other half of the Local channel inherits it; the exten reads `${KEEVAH_NOTES_UUID}`)`, returns the leg's channel name; raises `RoomError` when AMI refuses.
   - `FakeRooms.add_keeva(room, notes_uuid)` records it, appends a member `kind="keeva"` to `members_by_room`.
   - `service.handle_audiosocket` looks up `notes_uuid` in `MeetingRegistry.notes` (a dict `notes_uuid -> NotesSession`) before the consult and direct paths.
 - Decision (verify on a real Asterisk, listed under "Manual check"): the `Application=ConfBridge` Originate runs ConfBridge on the half joined to the originator and the dialplan exten on the other half, so audio flows room <-> AudioSocket.
