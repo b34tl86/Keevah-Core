@@ -69,6 +69,13 @@ describe("The reception view", () => {
     expect(screen.getByText("On the call")).toBeInTheDocument();
   });
 
+  it("sums the line up in a status strip: calls on the line, how many need you, the longest wait", async () => {
+    show([call("Waiting Wendy", { status: "transferring", waiting_since: ago(75) }), call("Chatty Charlie")]);
+    await screen.findByText("Waiting a long time");
+    expect(screen.getByText("on the line").previousElementSibling).toHaveTextContent("2");
+    expect(screen.getByText("longest wait").previousElementSibling).toHaveTextContent(/^1:1\d$/);
+  });
+
   it("turns red at the organisation's own time", async () => {
     show([call("Waiting Wendy", { status: "transferring", waiting_since: ago(25), wait_amber_seconds: 10, wait_red_seconds: 20 })]);
     expect(await screen.findByText("Waiting a long time")).toBeInTheDocument();

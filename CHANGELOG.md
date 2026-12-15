@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.26.1] - 2026-12-15
+
+The Reception page has a new layout.
+
+### Changed
+- **A new layout for the Reception page.** One status strip at the top says how many calls are on the line, how many need you and the longest wait, beside Alerts, Shortcuts, Big screen and the Reception | Dashboard switch. Live calls are rows of a board table, longest wait first, each with a bar under the clock drawn to scale. **Take call** is the one main button, **Send to…** sits under it, and Send to fallback, Block number and Details are small actions. Messages to return, today's appointments and callers who hung up now stand in a column beside the calls, and on a phone each call is a card with full-width buttons.
+
 ## [1.26.0] - 2026-12-15
 
 The Reception page shows who is calling, lets you send a call on or block a number, lists callers who hung up and has a big screen.
