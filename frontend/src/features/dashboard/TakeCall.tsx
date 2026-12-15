@@ -136,6 +136,7 @@ export function TakeCall({ call, compact = false }: { call: LiveCall; compact?: 
     <div className="space-y-2">
       <Button
         type="button"
+        data-action="take"
         className="w-full sm:w-auto"
         disabled={take.isPending || someoneElse || call.status === "transferring"}
         onClick={() => (extension ? take.mutate() : setAsking(true))}

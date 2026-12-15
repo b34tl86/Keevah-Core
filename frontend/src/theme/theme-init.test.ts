@@ -274,3 +274,15 @@ describe("theme-init.js, the v2 cache", () => {
     expect(style()).toBeNull();
   });
 });
+
+describe("theme-init.js on a branded sign-in page", () => {
+  it.each(["/o/acme", "/O/ACME/", "/o/acme/set-password", "/o"])("never paints the cached look on %s", (path) => {
+    setActiveOrgId(7);
+    window.history.replaceState(null, "", path);
+    applyBranding({ ...brand, theme: "sand", font: "inter" }, 7);
+    unpaint();
+    run();
+    expect(style()).toBeNull();
+    expect(fontLinks()).toHaveLength(0);
+  });
+});

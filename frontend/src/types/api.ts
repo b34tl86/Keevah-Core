@@ -144,6 +144,11 @@ export interface LiveCall {
   attention_reason?: string | null;
   /** Set once the call is a meeting (status "meeting"). */
   meeting?: LiveMeeting | null;
+  /** When the caller started waiting on a transfer (ISO, UTC); absent when they are not waiting. */
+  waiting_since?: string | null;
+  /** This organisation's times, in seconds, for the wait to turn amber and red (sent while a caller waits). */
+  wait_amber_seconds?: number | null;
+  wait_red_seconds?: number | null;
 }
 
 /** backend/schemas/call_log.py StaffMatch: unavailable is a call that came without a staff list. */
@@ -191,7 +196,7 @@ export interface TransferAttempt {
   contact?: string | null;
   /** A takeover from the dashboard: who pressed it, and whether it went to the fallback or their own phone. */
   by?: string | null;
-  reason?: "fallback" | "taken" | null;
+  reason?: "fallback" | "taken" | "sent" | null;
   /** When it happened (ISO 8601, UTC). */
   at?: string | null;
 }
@@ -555,6 +560,9 @@ export interface Tenant {
   max_call_minutes: number;
   silence_prompt_seconds: number;
   silence_hangup_seconds: number;
+  /** The reception view: a waiting caller turns amber, then red, after these many seconds. */
+  wait_amber_seconds: number;
+  wait_red_seconds: number;
   ai_fallback_extension: string;
   department_extensions: Record<string, string>;
   /** By department name; a department missing here takes the defaults. */
@@ -646,6 +654,8 @@ export interface TenantCreate {
   max_call_minutes?: number;
   silence_prompt_seconds?: number;
   silence_hangup_seconds?: number;
+  wait_amber_seconds?: number;
+  wait_red_seconds?: number;
   ai_fallback_extension: string;
   department_extensions: Record<string, string>;
   notification_email?: string | null;
@@ -1148,6 +1158,8 @@ export interface LiveCallOptions {
   can_meet_outside?: boolean;
   meetings_enabled?: boolean;
   meeting_max_people?: number;
+  /** Departments and people a call may be sent on to (empty when they may not, or the organisation has it off). */
+  destinations: LiveCallDestination[];
 }
 
 /** GET /api/live-calls/meeting-choices: who can be added to a meeting. */
@@ -1156,6 +1168,31 @@ export interface MeetingChoices {
   departments: Array<{ key: string; name: string }>;
   /** Outside numbers are allowed here (the Outside number choice shows only then). */
   outside: boolean;
+}
+
+/** GET /api/call-logs/hung-up: a caller who hung up early in the last hour and hasn't been rung back. */
+export interface HungUpCall {
+  id: number;
+  tenant_id: number;
+  caller_id: string;
+  caller_name: string | null;
+  caller_company: string | null;
+  started_at: string;
+  duration_seconds: number;
+}
+
+export interface LiveCallDestination {
+  name: string;
+  extension: string;
+  kind: "department" | "person";
+}
+
+/** GET /api/live-calls/context: what is known about each live caller, by call. Counts are null when the person may
+ * not read the call log or the number is withheld. */
+export interface LiveCallContext {
+  contact_name: string | null;
+  calls_this_week: number | null;
+  open_messages: number | null;
 }
 
 /** PUT /api/tenants/{id}/members/{user_id}/account: account stewards only. */

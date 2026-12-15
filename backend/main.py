@@ -41,6 +41,7 @@ from backend.routers import (
     report_templates,
     reports,
     roles,
+    signin_page,
     system,
     tenants,
     test_calls,
@@ -229,6 +230,7 @@ def create_app() -> FastAPI:
     app.include_router(reports.router)
     app.include_router(report_schedules.router)
     app.include_router(guide.router)
+    app.include_router(signin_page.router)  # /o/<short name>/theme.css and the rest, before the dashboard's pages
 
     # Last: the React dashboard answers every path the API routers didn't.
     register_spa(app)

@@ -205,8 +205,38 @@ describe("Email server", () => {
 });
 
 describe("AI models", () => {
+  const noHelpKey = { configured: false, source: null, last4: null };
   beforeEach(() => {
-    server.use(http.get("/api/system/gemini-key", () => HttpResponse.json({ configured: true, source: "server", last4: "abcd" })));
+    server.use(
+      http.get("/api/system/gemini-key", () => HttpResponse.json({ configured: true, source: "server", last4: "abcd" })),
+      http.get("/api/system/help-key", () => HttpResponse.json(noHelpKey)),
+    );
+  });
+
+  it("gives Ask for help its own key, and removes it", async () => {
+    const saved: unknown[] = [];
+    server.use(
+      http.get("/api/system/ai-models", () =>
+        HttpResponse.json({ live_model: "gemini-3.8-live", summary_model: "gemini-3.5-flash", summary_fallback_model: null }),
+      ),
+      http.put("/api/system/help-key", async ({ request }) => {
+        saved.push(await request.json());
+        return HttpResponse.json({ configured: true, source: "dashboard", last4: "HELP" });
+      }),
+      http.delete("/api/system/help-key", () => HttpResponse.json(noHelpKey)),
+    );
+    const { user } = renderPage(<AiModelsPage />, { path: "/settings/ai-models", me: superMe });
+    expect(await screen.findByText("Not set: Ask for help uses the API key above.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove help key" })).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText("Help key"), "AIzaSyD-help-key_0123456789abcdefHELP");
+    await user.click(screen.getByRole("button", { name: "Save help key" }));
+    expect(await screen.findByText("HELP")).toBeInTheDocument();
+    expect(saved).toEqual([{ api_key: "AIzaSyD-help-key_0123456789abcdefHELP" }]);
+    expect(screen.getByLabelText("New help key")).toHaveValue("");
+
+    await user.click(screen.getByRole("button", { name: "Remove help key" }));
+    expect(await screen.findByText("Not set: Ask for help uses the API key above.")).toBeInTheDocument();
   });
 
   it("shows which key is in use, never the key, and saves a new one", async () => {

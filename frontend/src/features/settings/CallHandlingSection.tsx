@@ -10,7 +10,13 @@ import { describedBy, type SettingsValues } from "./settings-form";
 import { SettingsSection } from "./SettingsSection";
 import { useSettingsHref } from "./use-settings-href";
 
-type TimingField = "ring_seconds" | "max_call_minutes" | "silence_prompt_seconds" | "silence_hangup_seconds";
+type TimingField =
+  | "ring_seconds"
+  | "max_call_minutes"
+  | "silence_prompt_seconds"
+  | "silence_hangup_seconds"
+  | "wait_amber_seconds"
+  | "wait_red_seconds";
 
 const FIELDS: Array<{ name: TimingField; label: string; unit: string; help: string }> = [
   {
@@ -36,6 +42,18 @@ const FIELDS: Array<{ name: TimingField; label: string; unit: string; help: stri
     label: "Then hang up after",
     unit: "more seconds",
     help: "If the caller stays silent after being asked, the receptionist says goodbye.",
+  },
+  {
+    name: "wait_amber_seconds",
+    label: "Waiting caller turns amber after",
+    unit: "seconds",
+    help: "On the Reception page, a caller waiting for a person to answer turns amber after this long.",
+  },
+  {
+    name: "wait_red_seconds",
+    label: "Then red after",
+    unit: "seconds",
+    help: "And red after this long, so the receptionist sees who has waited longest. It has to be longer than the amber time.",
   },
 ];
 

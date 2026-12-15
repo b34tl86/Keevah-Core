@@ -14,7 +14,7 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/c
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { aiModelsQuery, geminiKeyQuery, systemApi, systemKeys, type AiModels } from "@/features/system/api";
+import { aiModelsQuery, geminiKeyQuery, helpKeyQuery, systemApi, systemKeys, type AiModels } from "@/features/system/api";
 import { applyFieldErrors } from "@/features/users/form-errors";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes";
 import { errorMessage, isStatus, type ApiError } from "@/lib/errors";
@@ -42,6 +42,7 @@ export function AiModelsPage() {
         description="The Google Gemini key and models every organisation's calls use. A change applies from the next call; nothing restarts."
       />
       <GeminiKeySection />
+      <HelpKeySection />
       {models.isError ? (
         <ErrorState error={models.error} title="Couldn't load the models" onRetry={() => void models.refetch()} />
       ) : models.isPending ? (
@@ -134,6 +135,106 @@ function GeminiKeySection() {
               {save.isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
               {save.isPending ? "Checking with Google…" : "Save key"}
             </Button>
+          </div>
+        )}
+      </Section>
+    </form>
+  );
+}
+
+/** Ask for help's own key, so its questions don't use up the quota calls depend on. Optional. */
+function HelpKeySection() {
+  const queryClient = useQueryClient();
+  const key = useQuery(helpKeyQuery());
+  const [formError, setFormError] = useState<string | null>(null);
+  const form = useForm<KeyValues>({ resolver: zodResolver(keySchema), defaultValues: { api_key: "" } });
+  const { errors, isDirty } = form.formState;
+
+  const save = useMutation({
+    mutationFn: (v: KeyValues) => systemApi.saveHelpKey(v.api_key),
+    meta: { handlesErrors: true },
+    onSuccess: (state) => {
+      queryClient.setQueryData(systemKeys.helpKey, state);
+      form.reset({ api_key: "" });
+      toast.success("Ask for help key saved.");
+    },
+    onError: (error) => {
+      setFormError(isStatus(error, 422) ? applyFieldErrors(form, (error as ApiError).fieldErrors, ["api_key"]) : errorMessage(error));
+    },
+  });
+  const remove = useMutation({
+    mutationFn: systemApi.removeHelpKey,
+    meta: { handlesErrors: true },
+    onSuccess: (state) => {
+      queryClient.setQueryData(systemKeys.helpKey, state);
+      toast.success("Ask for help key removed.");
+    },
+    onError: (error) => setFormError(errorMessage(error)),
+  });
+  const onSubmit = form.handleSubmit((v) => {
+    setFormError(null);
+    save.mutate(v);
+  });
+
+  const current = key.data;
+  const keyLabel = current?.configured ? "New help key" : "Help key";
+  return (
+    <form onSubmit={onSubmit} noValidate>
+      <Section
+        id="help-key"
+        title="Ask for help key (optional)"
+        description="A separate key, so help questions don't use up the limit your calls depend on."
+      >
+        {key.isError ? (
+          <ErrorState error={key.error} title="Couldn't load the key" onRetry={() => void key.refetch()} />
+        ) : (
+          <div className="space-y-4">
+            <p className="text-sm">
+              {key.isPending ? (
+                "Loading…"
+              ) : current?.configured ? (
+                <>
+                  Ask for help uses the key ending <span className="font-mono">{current.last4}</span>.
+                </>
+              ) : (
+                "Not set: Ask for help uses the API key above."
+              )}
+            </p>
+            <FormError message={formError} />
+            <Field data-invalid={!!errors.api_key}>
+              <FieldLabel htmlFor="help-api-key">{keyLabel}</FieldLabel>
+              <div className="max-w-md">
+                <PasswordInput
+                  id="help-api-key"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="font-mono"
+                  aria-invalid={!!errors.api_key}
+                  aria-describedby={errors.api_key ? "help-api-key-error" : undefined}
+                  {...form.register("api_key")}
+                />
+              </div>
+              <FieldError id="help-api-key-error">{errors.api_key?.message}</FieldError>
+            </Field>
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" disabled={!isDirty || save.isPending}>
+                {save.isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
+                {save.isPending ? "Checking with Google…" : "Save help key"}
+              </Button>
+              {current?.configured && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={remove.isPending}
+                  onClick={() => {
+                    setFormError(null);
+                    remove.mutate();
+                  }}
+                >
+                  Remove help key
+                </Button>
+              )}
+            </div>
           </div>
         )}
       </Section>

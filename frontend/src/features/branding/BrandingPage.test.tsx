@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { accentLight, forDarkText, forSidebar, forWhiteText } from "@/lib/brand-color";
 import { THEME_KEYS, THEMES } from "@/theme/themes";
 import { server } from "@/test/msw";
@@ -52,7 +52,7 @@ describe("BrandingPage", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText("Branding saved");
     expect(seen.puts).toEqual([
-      { brand_color: "#ffd200", email_footer: "12 High St", theme: "keevah", accent_color: null, sidebar_color: null, font: "fira_sans" },
+      { brand_color: "#ffd200", email_footer: "12 High St", theme: "keevah", accent_color: null, sidebar_color: null, font: "fira_sans", signin_welcome: null },
     ]);
     await waitFor(() => expect(seen.meReads).toBeGreaterThan(before));
   });
@@ -68,7 +68,7 @@ describe("BrandingPage", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText("Branding saved");
     expect(seen.puts).toEqual([
-      { brand_color: null, email_footer: "12 High St", theme: "sand", accent_color: "#1a3d7c", sidebar_color: "#112233", font: "inter" },
+      { brand_color: null, email_footer: "12 High St", theme: "sand", accent_color: "#1a3d7c", sidebar_color: "#112233", font: "inter", signin_welcome: null },
     ]);
     await waitFor(() => expect(seen.meReads).toBeGreaterThan(before));
     // Saved: the form is clean again, on the saved values.
@@ -384,5 +384,168 @@ describe("the preview", () => {
       expect(m).toHaveAttribute("src", "/d.png");
       expect(m).not.toHaveClass("bg-white");
     }
+  });
+});
+
+describe("the sign-in page section", () => {
+  const welcomeField = () => screen.findByRole("textbox", { name: "Welcome line" });
+  const clipboard = (impl: () => Promise<void>) => {
+    const writeText = vi.fn(impl);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    return writeText;
+  };
+
+  it("shows the sign-in link from signin_url, selectable and read-only", async () => {
+    mockBranding(settings({ signin_path: "/o/acme", signin_url: "https://k.example/o/acme" }));
+    render();
+    const link = await screen.findByRole("textbox", { name: "Sign-in link" });
+    expect(link).toHaveValue("https://k.example/o/acme");
+    expect(link).toHaveAttribute("readonly");
+  });
+
+  it("falls back to the browser's address plus the path when there is no signin_url", async () => {
+    mockBranding(settings({ signin_path: "/o/acme", signin_url: null }));
+    render();
+    expect(await screen.findByRole("textbox", { name: "Sign-in link" })).toHaveValue(`${window.location.origin}/o/acme`);
+  });
+
+  it("copies the link and says so", async () => {
+    mockBranding(settings({ signin_path: "/o/acme", signin_url: "https://k.example/o/acme" }));
+    const { user } = render();
+    const copy = await screen.findByRole("button", { name: "Copy link" });
+    const writeText = clipboard(() => Promise.resolve()); // after setup, which installs its own clipboard
+    await user.click(copy);
+    expect(writeText).toHaveBeenCalledWith("https://k.example/o/acme");
+    expect(await screen.findByText("Link copied.")).toBeInTheDocument();
+  });
+
+  it("says when the copy didn't work", async () => {
+    mockBranding(settings({ signin_path: "/o/acme", signin_url: "https://k.example/o/acme" }));
+    const { user } = render();
+    const copy = await screen.findByRole("button", { name: "Copy link" });
+    clipboard(() => Promise.reject(new DOMException("Denied", "NotAllowedError")));
+    await user.click(copy);
+    expect(await screen.findByText("Couldn't copy. Select it and copy it yourself.")).toBeInTheDocument();
+  });
+
+  it("explains a short name that can't be used, with no link to copy", async () => {
+    mockBranding(settings({ signin_path: null, signin_url: null }));
+    render();
+    expect(await screen.findByText("This organisation's short name can't be used in a link. A super admin can change it.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Copy link" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Sign-in link" })).not.toBeInTheDocument();
+  });
+
+  it("makes the form dirty on a welcome line and saves it trimmed", async () => {
+    const seen = mockBranding();
+    const { user } = render();
+    expect(await screen.findByRole("button", { name: "Save" })).toBeDisabled();
+    await user.type(await welcomeField(), "  Welcome to Acme  ");
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Branding saved");
+    expect(seen.puts[0]?.signin_welcome).toBe("Welcome to Acme");
+    expect(await welcomeField()).toHaveValue("Welcome to Acme");
+  });
+
+  it("refuses 121 characters and a pasted bidi control, and sends nothing", async () => {
+    const seen = mockBranding();
+    const { user } = render();
+    const error = "The welcome line is one line of plain text, up to 120 characters.";
+    fireEvent.change(await welcomeField(), { target: { value: "a".repeat(121) } });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText(error)).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("textbox", { name: "Welcome line" }), { target: { value: "Welcome \u202e" } });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText(error)).toBeInTheDocument();
+    expect(seen.puts).toEqual([]);
+  });
+
+  it("takes 120 characters", async () => {
+    const seen = mockBranding();
+    const { user } = render();
+    fireEvent.change(await welcomeField(), { target: { value: "a".repeat(120) } });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Branding saved");
+    expect(seen.puts[0]?.signin_welcome).toBe("a".repeat(120));
+  });
+
+  it("counts characters as the server does, so 120 emoji fit and 121 don't", async () => {
+    const emoji = "\u{1F600}"; // two UTF-16 units, one character
+    const seen = mockBranding();
+    const { user } = render();
+    fireEvent.change(await welcomeField(), { target: { value: emoji.repeat(121) } });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("The welcome line is one line of plain text, up to 120 characters.")).toBeInTheDocument();
+    expect(seen.puts).toEqual([]);
+    fireEvent.change(screen.getByRole("textbox", { name: "Welcome line" }), { target: { value: emoji.repeat(120) } });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Branding saved");
+    expect(seen.puts[0]?.signin_welcome).toBe(emoji.repeat(120));
+  });
+
+  it("doesn't send the welcome line with Use the theme's colours", async () => {
+    const seen = mockBranding(settings({ brand_color: "#ffd200", signin_welcome: "Hi" }));
+    const { user } = render();
+    await user.click(await screen.findByRole("button", { name: "Use the theme's colours" }));
+    await screen.findByText("Back to the theme's colours");
+    expect(seen.puts[0]).not.toHaveProperty("signin_welcome");
+  });
+
+  it("previews the sign-in page with the unsaved welcome line and the light logo", async () => {
+    mockBranding(settings({ logo_light_url: "/l.png", logo_dark_url: "/d.png" }));
+    const { user } = render();
+    await user.type(await welcomeField(), "Hello there");
+    const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {}); // restored after the test (restoreMocks)
+    expect(screen.getByRole("radio", { name: "Dashboard" })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Preview sign-in page" }));
+    expect(screen.getByRole("radio", { name: "Sign-in page" })).toBeChecked();
+    expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+    const preview = screen.getByRole("group", { name: "Light preview" });
+    expect(within(preview).getAllByText("Hello there").length).toBeGreaterThan(0);
+    expect(within(preview).queryByText("Top bar")).not.toBeInTheDocument();
+    expect(within(preview).getAllByText("Sign in").length).toBeGreaterThan(0);
+    // Desktop: the panel is a dark surface, so the dark logo; the tagline gives way to the welcome line.
+    expect(within(preview).getByAltText("Organisation logo")).toHaveAttribute("src", "/d.png");
+    expect(within(preview).queryByText("Every client's phone line, on one board.")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("radio", { name: "Phone" }));
+    const phone = screen.getByRole("group", { name: "Light preview" });
+    expect(phone).toHaveAttribute("data-screen", "phone");
+    const logos = within(phone).getAllByAltText("Organisation logo");
+    expect(logos.some((l) => l.getAttribute("src") === "/l.png")).toBe(true);
+    expect(within(phone).getByText("Hello there")).toHaveAttribute("dir", "auto");
+  });
+
+  it("shows Keevah's mark and tagline when nothing is branded", async () => {
+    mockBranding();
+    const { user } = render();
+    await user.click(await screen.findByRole("radio", { name: "Sign-in page" }));
+    const preview = screen.getByRole("group", { name: "Light preview" });
+    expect(within(preview).getByText("Every client's phone line, on one board.")).toBeInTheDocument();
+    expect(within(preview).getByText("Keevah administration")).toBeInTheDocument();
+    expect(within(preview).getByText("Access is restricted to authorised personnel. Activity is logged.")).toBeInTheDocument();
+  });
+
+  it("drops the tagline once a colour is chosen, even with no welcome line", async () => {
+    mockBranding();
+    const { user } = render();
+    await user.type(await brandField(), "#1d3557");
+    await user.click(screen.getByRole("radio", { name: "Sign-in page" }));
+    expect(within(screen.getByRole("group", { name: "Light preview" })).queryByText("Every client's phone line, on one board.")).not.toBeInTheDocument();
+  });
+
+  it("switches Page, Mode and Screen in the sign-in view, with 44 px targets on phones", async () => {
+    mockBranding();
+    const { user } = render();
+    for (const name of ["Dashboard", "Sign-in page"]) {
+      expect((await screen.findByRole("radio", { name })).closest("label")).toHaveClass("min-h-11");
+    }
+    await user.click(screen.getByRole("radio", { name: "Sign-in page" }));
+    await user.click(screen.getByRole("radio", { name: "Dark" }));
+    expect(screen.getByRole("group", { name: "Dark preview" })).toHaveClass("dark");
+    await user.click(screen.getByRole("radio", { name: "Phone" }));
+    expect(screen.getByRole("group", { name: "Dark preview" })).toHaveAttribute("data-screen", "phone");
+    await user.click(screen.getByRole("radio", { name: "Dashboard" }));
+    expect(within(screen.getByRole("group", { name: "Dark preview" })).getByText("Top bar")).toBeInTheDocument();
   });
 });

@@ -108,6 +108,7 @@ export function UrlLinks({
       id="links"
       title="URL links"
       flush
+      tabbed
       description="Up to 10 links and 200 pages each."
       info="A web page and the pages beneath it, read now and whenever you press Update."
     >

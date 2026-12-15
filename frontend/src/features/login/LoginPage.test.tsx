@@ -4,6 +4,7 @@ import { server } from "@/test/msw";
 import { makeMe, renderRoutes } from "@/test/render";
 import { sessionFlag } from "@/lib/session";
 import { signInOptionsQuery } from "./api";
+import { SigninContext } from "./signin-look";
 import { LoginPage } from "./LoginPage";
 
 // The QR library is its own lazy chunk; a stand-in keeps the test about the flow.
@@ -326,5 +327,49 @@ describe("LoginPage: required set-up", () => {
     );
     expect(screen.getByRole("heading", { level: 1, name: "Sign in" })).toBeInTheDocument();
     expect(screen.getByLabelText("Password")).toHaveValue("");
+  });
+});
+
+describe("LoginPage: on an organisation's sign-in page", () => {
+  const ACME = { short: "acme", look: null, paths: { signIn: "/o/acme", forgot: "/o/acme/forgot-password" } };
+  const branded = [
+    {
+      path: "/o/acme",
+      element: (
+        <SigninContext value={ACME}>
+          <LoginPage />
+        </SigninContext>
+      ),
+    },
+    { path: "/o/acme/forgot-password", element: <p>Acme forgot password page</p> },
+    ...routes,
+  ];
+  const signin = () => JSON.parse(localStorage.getItem("ng:brand:last") ?? "null")?.signin;
+
+  it("offers its own 'Forgot password?'", async () => {
+    server.use(http.get("/auth/options", () => HttpResponse.json({ password_reset: true })));
+    const { user, router } = renderRoutes(branded, { path: "/o/acme", me: null });
+    const link = await screen.findByRole("link", { name: "Forgot password?" });
+    expect(link).toHaveAttribute("href", "/o/acme/forgot-password");
+    await user.click(link);
+    expect(await screen.findByText("Acme forgot password page")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/o/acme/forgot-password");
+  });
+
+  it("remembers the organisation's link on sign-in, and /login forgets it", async () => {
+    server.use(
+      http.post("/auth/login", () => signedInResponse()),
+      http.get("/auth/me", () => HttpResponse.json(makeMe("admin"))),
+    );
+    const first = renderRoutes(branded, { path: "/o/acme", me: null });
+    await enterPassword(first.user);
+    expect(await screen.findByText("Overview page")).toBeInTheDocument();
+    expect(signin()).toBe("acme");
+    first.unmount();
+
+    const second = renderRoutes(routes, { path: "/login", me: null });
+    await enterPassword(second.user);
+    expect(await screen.findByText("Overview page")).toBeInTheDocument();
+    expect(signin()).toBeUndefined();
   });
 });

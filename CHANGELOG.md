@@ -9,6 +9,51 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 - **Meetings on Keevah's line.** While Keeva is on a call, staff press **Add someone** on Live calls to bring in a colleague, a department or, for people allowed, an outside UAE number. The person's own phone rings first, then each added person is asked and told who is calling before they join, and a voicemail or phone menu counts as no answer. The call becomes a meeting: staff can drop someone, leave, or end it, and it ends by itself when one person is left. It shows in Call logs as a Meeting, with a Meetings filter. Turn it on under Settings → Receptionist → Meetings, which also sets the most people in a meeting (3 to 10, 6 by default); it needs "Let staff send live calls to the fallback" on, and outside numbers need Dial out on. Two new permissions, Start meetings (Owners, Admins, Managers and Receptionists) and Add outside numbers to meetings (Owners, Admins and Managers), can be given to one person under Members → Extra access. Each step is in the audit log. Keeva joining to take notes, and starting a meeting by phone, come next. (#57)
 - **Upgrade note for meetings: copy `[keevah-meeting]` into `extensions.conf` and give the manager user `reporting`.** Meetings are off until an admin switches them on, so this can be done first. Copy the `[keevah-meeting]` context from `asterisk/extensions.conf.example`, check that `asterisk -rx "module show like confbridge"` lists `app_confbridge.so` as Running, and add `reporting` to the `[keevah]` user's `write` line in `manager.conf` (`write = call,originate,system,reporting`). Then run `dialplan reload` and `manager reload`. `scripts/install.sh` refreshes the `manager.conf` write line for a file it wrote; it never touches `extensions.conf`. Until `[keevah-meeting]` is there, a person Keevah rings into a meeting hears nothing and counts as no answer. Without `reporting`, Keevah can't see who is in the room.
+
+## [1.26.0] - 2026-12-15
+
+The Reception page shows who is calling, lets you send a call on or block a number, lists callers who hung up and has a big screen.
+
+### Added
+- **Who is calling, on the Reception page.** Under the caller's name each live call says what Keevah already knows: the saved contact's name, how many times they called this week, and how many of their messages nobody has returned. (#64)
+- **Send a call on, and block a number, from the Reception page.** **Send to…** offers the organisation's departments and the people on its staff list; **Block number** adds a spam caller to the block list for later calls. The call log records a call sent this way as "Sent on by" the person who did it. (#64)
+- **Callers who hung up recently, on the Reception page.** A list of callers who hung up early in the last hour, with **Call back** and **Mark as handled**. Likely spam and test calls are left out. (#64)
+- **A big screen for the front desk.** **Big screen** on the Reception page fills the window with the live calls and the wait times in large type. It shows no caller names or numbers unless someone switches them on. (#64)
+- **Keyboard shortcuts on the Reception page.** T takes the call at the top, F sends it to the fallback, ? lists them. They do nothing while you are typing or a dialog is open. (#64)
+
+## [1.25.0] - 2026-12-14
+
+A Reception page and alerts for incoming calls.
+
+### Added
+- **A Reception page.** Under Reception in the sidebar, a page built around live calls: each call shows how long the caller has waited, turns amber after 30 seconds and red after 60 (an organisation can change both under Settings → Call timing), and has Take call, Send to fallback and Details beside it. Calls that need attention come first, then the longest wait. Messages to return and today's appointments sit underneath. Receptionists land on it when they sign in; Owners, Admins and others switch between Reception and Dashboard with the buttons at the top, and Keevah remembers their choice. (#64)
+- **Alerts for calls, even when Keevah is in the background.** Under My account → Live call alerts, each person can switch on a soft chime for a new call and a different one for a call that needs attention, a browser notification that opens the call, the live call count in the tab title with a dot on the tab icon, and quiet hours with no sound. They work on every page. Receptionists have the chime on to start with. (#64)
+
+## [1.24.2] - 2026-12-14
+
+A tidier Members page.
+
+### Fixed
+- **The Members table fits the screen.** Long names, email addresses and access summaries wrap, so the table no longer scrolls sideways and the edit buttons stay in view.
+
+## [1.24.1] - 2026-12-11
+
+A clearer Knowledge page.
+
+### Changed
+- **A new layout for the Knowledge page.** Questions callers asked that couldn't be answered come first, documents, links and notes are tabs, and Ask Keevah stays beside them.
+
+## [1.24.0] - 2026-12-11
+
+Ask Keevah how to use Keevah, give each organisation its own sign-in page, and keep dial-out PINs to those who manage dialling out.
+
+### Changed
+- **Only "Manage dialling out" shows dial-out PINs.** People who can edit departments but not manage dialling out, such as Managers, no longer see who has a PIN or the PIN buttons on the Staff directory. Owners and Admins are unaffected.
+- **Search and pages in the role popup.** The permission list under Settings → Roles & permissions has a search box and shows ten at a time.
+
+### Added
+- **A separate Gemini key for Ask for help.** Under Settings → AI models, a super admin can give Ask for help its own key, so help questions don't use up the limit calls depend on. It is optional: without one, Ask for help uses the same key as calls. (#62)
+- **Each organisation's own sign-in page.** An organisation with branding allowed now has its own sign-in page at `/o/<short name>`, wearing its theme, colours, typeface and logo, with an optional welcome line where Keevah's tagline would be. Organisations already branded get the page at once: their existing logo, theme, colours and typeface appear at `/o/<short name>` for anyone who has the link (nothing else about the organisation is shown). Settings → Branding shows the sign-in link with Copy link, takes the welcome line (one line of plain text, up to 120 characters, audited as `branding.signin_changed`), and the preview can show the sign-in page instead of the dashboard. Signing in works as before and everyone lands in their own organisation; forgot password, set password and two-step keep the look, new invites link to the branded page, and signing out or an ended session returns to it. A name that is unknown, switched off or unbranded shows Keevah's plain page and can't be told apart, so the link never reveals which organisations exist. (#22)
 - **About Keevah, with the manuals and Ask for help.** A new About Keevah page (under Manage, or More on a phone) shows how to get started, what each page is for and what changed in each release, and opens Keevah's two manuals section by section. Ask for help answers questions about using Keevah from those manuals only, shows the sections it used, and says so when they don't cover a question; the question is sent to Google's Gemini, and Keevah keeps nothing about it. Two new permissions under Settings → Roles & permissions, About Keevah and Ask for help, are on for every role to start with and can be unticked. (#62)
 - **Choose who on the staff directory a call can be emailed to.** Settings → Staff directory has a new choice, "Who calls can be emailed to": nobody on the staff directory, staff at your own domains, or everyone on the staff directory with an email address, Gmail and Outlook included. Nothing changes until someone switches it: every organisation starts on "Staff at your own domains", which is how it worked before. Owners and Admins can change it, and they can give it to someone else as a role permission or under Settings → Members → Extra access ("Manage who calls can be emailed to"). Being able to edit the staff directory isn't enough to change it. Each change is in the audit log. "Email this call to a member" now says in one line which staff aren't listed and why, for example "3 staff aren't listed: no email address (1), an address at a domain no Owner or Admin signs in with (2)." Whatever the choice, the call goes to the address on the staff directory, never the transcript or a "View in Keevah" link, and only over an encrypted connection. (#63)
 

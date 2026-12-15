@@ -164,6 +164,8 @@ describe("buildPayload", () => {
       max_call_minutes: 30,
       silence_prompt_seconds: 15,
       silence_hangup_seconds: 30,
+      wait_amber_seconds: 30,
+      wait_red_seconds: 60,
       dial_out_enabled: false,
       allow_live_transfer: false,
       return_calls_enabled: false,

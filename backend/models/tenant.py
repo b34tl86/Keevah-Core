@@ -41,6 +41,9 @@ class Tenant(Base):
     max_call_minutes: Mapped[int] = mapped_column(Integer, default=30)
     silence_prompt_seconds: Mapped[int] = mapped_column(Integer, default=15)
     silence_hangup_seconds: Mapped[int] = mapped_column(Integer, default=30)
+    # The reception view: a caller waiting during a transfer turns amber, then red, after this many seconds.
+    wait_amber_seconds: Mapped[int] = mapped_column(Integer, default=30)
+    wait_red_seconds: Mapped[int] = mapped_column(Integer, default=60)
     # Phone wiring on Keevah's own Asterisk, set by a super admin: the trunk to the organisation's PBX (the PJSIP
     # endpoint, e.g. "acme-pbx") and the route its calls arrive on (the dialplan context, e.g. "from-acme").
     # No two organisations share either; the test call checks them before dialling.

@@ -87,6 +87,7 @@ ROWS: list[Row] = [
     # calls.export: staff's switch is off; manager_no_export has it switched off too, manager_limited has it on
     Row("GET", "/api/call-logs/export", outsider({**ADMINS, "manager": ALLOW, "manager_limited": ALLOW}, HIDDEN)),
     Row("GET", "/api/call-logs/messages", outsider(EVERYONE, HIDDEN)),
+    Row("GET", "/api/call-logs/hung-up", outsider(EVERYONE, HIDDEN)),  # as messages: the call log's read right
     Row("GET", "/api/call-logs/{call_id}", outsider({**EVERYONE, "staff_limited": HIDDEN}, HIDDEN)),  # a billing call
     # calls.mark_returned, Staff included. Past the guard: 409, the billing call is not a message; staff_limited
     # (support only) doesn't see the billing call at all.
@@ -118,6 +119,8 @@ ROWS: list[Row] = [
         params={"person_id": "person_id"}),
     Row("POST", "/api/live-calls/{call_uuid}/meeting/leave", outsider({**MEETERS, "manager_limited": HIDDEN}, HIDDEN)),
     Row("POST", "/api/live-calls/{call_uuid}/meeting/end", outsider({**MEETERS, "manager_limited": HIDDEN}, HIDDEN)),
+    Row("GET", "/api/live-calls/context", outsider(EVERYONE, HIDDEN)),
+    Row("POST", "/api/live-calls/{call_uuid}/send-on", outsider({**TAKERS, "manager_limited": HIDDEN}, HIDDEN), body={"extension": "305"}),  # as the fallback; a body, so it gets past validation
     Row("GET", "/api/events/calls", outsider(EVERYONE, HIDDEN)),
     # --- audit, usage, voices
     Row("GET", "/api/audit-events", outsider(ADMINS, HIDDEN)),
@@ -233,6 +236,9 @@ ROWS: list[Row] = [
     Row("PUT", "/api/system/ai-models", outsider(SUPER, DENY)),
     Row("GET", "/api/system/gemini-key", outsider(SUPER, DENY)),
     Row("PUT", "/api/system/gemini-key", outsider(SUPER, DENY)),
+    Row("GET", "/api/system/help-key", outsider(SUPER, DENY)),
+    Row("PUT", "/api/system/help-key", outsider(SUPER, DENY)),
+    Row("DELETE", "/api/system/help-key", outsider(SUPER, DENY)),
     Row("GET", "/api/system/ai-cost-rates", outsider(SUPER, DENY)),
     Row("PUT", "/api/system/ai-cost-rates", outsider(SUPER, DENY)),
     Row("GET", "/api/system/security-policy", outsider(SUPER, DENY)),

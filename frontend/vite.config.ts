@@ -25,6 +25,8 @@ export default defineConfig({
     proxy: {
       "/api": { target: BACKEND, changeOrigin: false },
       "/auth": { target: BACKEND, changeOrigin: false },
+      // An organisation's sign-in look and files (#22); the sign-in pages themselves stay Vite's.
+      "^/o/[^/]+/(?:theme\\.css|look\\.json|logo/|font/)": { target: BACKEND, changeOrigin: false },
     },
   },
   build: {

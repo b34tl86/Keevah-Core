@@ -58,8 +58,12 @@ export function CouldntAnswer({
   return (
     <KnowledgeSection
       id="couldnt-answer"
-      title="Couldn't answer"
+      title={
+        questions.length === 0 ? "No questions to answer" : `${questions.length} ${questions.length === 1 ? "question" : "questions"} to answer`
+      }
       flush
+      // The amber edge marks the only thing on the page that is waiting for someone.
+      className={questions.length > 0 ? "border-l-3 border-l-sidebar-primary" : undefined}
       info={`Questions callers asked in the last 30 days that ${name} couldn't find here, without anything about who asked. Answer one with a note, or dismiss it; it comes back if it is asked again.`}
     >
       <p role="status" className="sr-only">
@@ -73,7 +77,7 @@ export function CouldntAnswer({
           </p>
         ) : (
           <ul className="divide-y divide-board-rule">
-            {questions.map((q) => {
+            {questions.map((q, index) => {
               const textId = `${id}-${q.id}`;
               const error = rowError?.id === q.id ? rowError.text : null;
               return (
@@ -84,8 +88,14 @@ export function CouldntAnswer({
                   </div>
                   {canEdit && (
                   <div className="flex shrink-0 gap-2">
-                    <Button variant="outline" size="sm" data-answer="" aria-describedby={textId} onClick={() => onAnswer(q)}>
-                      Answer with a note
+                    <Button
+                      variant={index === 0 ? "default" : "outline"}
+                      size="sm"
+                      data-answer=""
+                      aria-describedby={textId}
+                      onClick={() => onAnswer(q)}
+                    >
+                      Answer
                     </Button>
                     <Button
                       variant="ghost"

@@ -266,6 +266,7 @@ TENANT_FIELD_CAPS: dict[str, Cap | tuple[Cap, ...] | None] = {
     "time_zone": Cap.SETTINGS_RECEPTION, "retention_days": Cap.SETTINGS_RECEPTION,
     "ring_seconds": Cap.SETTINGS_RECEPTION, "max_call_minutes": Cap.SETTINGS_RECEPTION,
     "silence_prompt_seconds": Cap.SETTINGS_RECEPTION, "silence_hangup_seconds": Cap.SETTINGS_RECEPTION,
+    "wait_amber_seconds": Cap.SETTINGS_RECEPTION, "wait_red_seconds": Cap.SETTINGS_RECEPTION,
     "notification_email": Cap.SETTINGS_RECEPTION, "email_trigger": Cap.SETTINGS_RECEPTION,
     "email_include_transcript": Cap.SETTINGS_RECEPTION,
     "report_attachment_domains": Cap.SETTINGS_RECEPTION,  # T19: same permission as the email summaries

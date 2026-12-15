@@ -21,6 +21,7 @@ import { keepFieldFocus, sixDigitCode, stripSpaces } from "@/lib/codes";
 import { ApiError, errorMessage, isStatus } from "@/lib/errors";
 import { signInApi } from "./api";
 import { AuthHeading, AuthLayout } from "./AuthLayout";
+import { useSignin } from "./signin-look";
 
 // The same words whether or not the address has an account, so the page can't be used to find accounts.
 const SENT = "If that address belongs to an active account, we've emailed a code. It works for 15 minutes.";
@@ -34,6 +35,7 @@ function requestErrorMessage(error: unknown): string {
 export function ForgotPasswordPage() {
   useDocumentTitle("Reset your password");
   const navigate = useNavigate();
+  const { paths } = useSignin();
   // null until a code has been asked for; kept separately so "Use a different email" can prefill it.
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [lastEmail, setLastEmail] = useState("");
@@ -45,7 +47,7 @@ export function ForgotPasswordPage() {
 
   const onChanged = () => {
     toast.success("Password changed. Sign in with your new password.");
-    navigate("/login", { replace: true });
+    navigate(paths.signIn, { replace: true });
   };
 
   return (
@@ -68,7 +70,7 @@ export function ForgotPasswordPage() {
         </CardContent>
       </Card>
       <Link
-        to="/login"
+        to={paths.signIn}
         className="mt-4 inline-flex items-center gap-1.5 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
       >
         <ArrowLeftIcon className="size-4" aria-hidden="true" />

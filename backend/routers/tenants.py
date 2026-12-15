@@ -42,8 +42,8 @@ from backend.schemas.tenant import (
 )
 from backend.services import (
     ai_models,
-    ami_events,
     ai_notice,
+    ami_events,
     asterisk_config,
     audit_service,
     memberships,
@@ -51,6 +51,7 @@ from backend.services import (
     platform_defaults,
     return_call_listener,
     setup_checklist,
+    signin_page,
     staff_pins,
     transfer_audio,
     waiting_audio,
@@ -209,7 +210,7 @@ def tenant_view(db: Session, scope: OrgScope) -> TenantOut:
     TenantOut later stays hidden from them until it is added here. Every other field is blank or its default (the
     dashboard only sends back the fields a person may change, so blanks are never written)."""
     tenant = scope.tenant
-    pins = scope.can(Cap.DIAL_OUT_MANAGE) or scope.can(Cap.SETTINGS_DEPARTMENTS)
+    pins = scope.can(Cap.DIAL_OUT_MANAGE)
     if scope.can(Cap.SETTINGS_VIEW):
         return tenant_out(db, tenant, pins=pins)
     staff = scope.can(Cap.SETTINGS_STAFF)  # else settings.sharing alone: the setting, not the list
@@ -326,7 +327,14 @@ def update_tenant(
     changes = {f: v for f, v in changes.items() if f in changed_now}  # the rest is already saved as sent
     # A staff list on its own touches no call, notice or phone wiring: no recordings, no Asterisk rewrite. Nor does
     # who on it a call can be emailed to.
-    side_effects = bool(set(changes) - {"staff_directory", "staff_share_mode"})
+    side_effects = bool(set(changes) - {"staff_directory", "staff_share_mode", "wait_amber_seconds", "wait_red_seconds"})
+    if "wait_amber_seconds" in changes or "wait_red_seconds" in changes:
+        amber = changes.get("wait_amber_seconds", tenant.wait_amber_seconds)
+        red = changes.get("wait_red_seconds", tenant.wait_red_seconds)
+        if amber is None or red is None:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "The waiting times need a number of seconds.")
+        if red <= amber:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "The red time must be longer than the amber time.")
     if clash := _wiring_clash(db, tenant.id, changes):
         raise HTTPException(status.HTTP_409_CONFLICT, clash)
     if changes.get("department_options") is not None:
@@ -463,6 +471,7 @@ def update_tenant(
         db.rollback()  # e.g. two organisations given the same trunk at the same moment
         raise HTTPException(status.HTTP_409_CONFLICT,
                             _wiring_clash(db, tenant.id, changes) or "Subdomain already in use") from None
+    signin_page.forget()  # after the commit: a renamed, switched-off or unallowed organisation's page changes at once
     db.refresh(tenant)
     if side_effects:
         _record_notice(db, tenant, background)
@@ -612,6 +621,7 @@ def deactivate_tenant(
         tenant.is_active = False
         _audit(db, "tenant.deactivated", user, tenant, request)
     db.commit()
+    signin_page.forget()
     asterisk_config.sync(db)  # a switched-off organisation's trunk and route come out
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -649,6 +659,7 @@ def remove_tenant(
     _confirmed(body, tenant)
     try:
         org_erasure.remove(db, tenant, user, request=request)
+        signin_page.forget()
     except org_erasure.StillActive:  # switched back on since it was read
         raise HTTPException(status.HTTP_409_CONFLICT, STILL_ON) from None
     return Response(status_code=status.HTTP_204_NO_CONTENT)

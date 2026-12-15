@@ -54,7 +54,7 @@ from backend.services.knowledge.index import TIMEOUTS
 log = logging.getLogger(__name__)
 
 TEMPERATURE = 0.1  # close to the manual's own words
-MAX_OUTPUT_TOKENS = 800  # a few short paragraphs, with room for the least thinking the model does
+MAX_OUTPUT_TOKENS = 4096  # thinking counts against this too: gemini-3.5-flash at LOW used 765 of 800
 MODEL_TIMEOUT_MS = 20_000  # the client's own timeout
 MODEL_TIMEOUT_SECONDS = 20  # and the whole call's
 SLOTS = 4  # questions with Gemini at once, across the server
@@ -343,7 +343,7 @@ def _points_back(text: str, covered: bool, sections: Sequence[guide_corpus.Secti
 async def _answer(db: Session, caps: frozenset[Cap], question: str, history: Sequence[Turn | dict],
                   client) -> AskAnswer:
     if client is None:
-        key = gemini_key.current(db)
+        key = gemini_key.for_help(db)
         if not key:
             raise NoKey
         client = _client(key)

@@ -92,14 +92,16 @@ def test_no_pins_for_the_staff_only_person(clerk, db, tenant):
     assert put.status_code == 200 and put.json()["staff_with_pin"] == []
 
 
-def test_managers_and_owners_still_see_pins(app, db, tenant):
+def test_only_those_who_manage_dialling_out_see_pins(app, db, tenant):
     tenant.staff_directory = [JOHN]
     db.commit()
     staff_pins.set_pin(db, tenant, "John Smith", "2580")
     db.commit()
-    for role in ("manager", "owner", "admin"):
+    for role in ("owner", "admin"):
         c = client_for(app, db, tenant, f"{role}@test.com", role)
         assert c.get(url(tenant)).json()["staff_with_pin"] == ["John Smith"]
+    manager = client_for(app, db, tenant, "manager@test.com", "manager")  # edits departments, not dialling out
+    assert manager.get(url(tenant)).json()["staff_with_pin"] == []
 
 
 def test_staff_uploads_for_the_extra_but_not_departments(clerk, plain, tenant):

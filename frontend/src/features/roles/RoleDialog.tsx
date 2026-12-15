@@ -4,6 +4,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type FormEvent } from "react";
 import { toast } from "sonner";
+import { Pagination } from "@/components/common/Pagination";
 import { FormError } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -27,6 +28,8 @@ import type { Capability } from "@/lib/capabilities";
 import { errorMessage } from "@/lib/errors";
 import type { RoleDef, RoleInput } from "@/types/api";
 import { BUILT_IN_READ_ONLY, NOT_YOURS, useGivable } from "./givable";
+
+const PER_PAGE = 10;
 
 export function RoleDialog({
   open,
@@ -77,6 +80,25 @@ function RoleForm({
   const [leftOut, setLeftOut] = useState(false);
   const [nameError, setNameError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+
+  // Every word typed must be in the permission's name, explanation or group. What's ticked is kept in `caps`, so
+  // searching or changing page never loses it.
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = (groups.data ?? []).flatMap((group) =>
+    group.permissions
+      .filter((p) => {
+        const text = `${group.label} ${p.label} ${p.explanation}`.toLowerCase();
+        return words.every((word) => text.includes(word));
+      })
+      .map((permission) => ({ group: group.label, permission })),
+  );
+  const onPage = matches.slice((page - 1) * PER_PAGE, page * PER_PAGE);
+  const shownGroups = [...new Set(onPage.map((m) => m.group))].map((label) => ({
+    label,
+    permissions: onPage.filter((m) => m.group === label).map((m) => m.permission),
+  }));
 
   const startFrom = (value: string) => {
     setTemplate(value);
@@ -195,7 +217,30 @@ function RoleForm({
         )}
 
         {groups.isError && <FormError message="Couldn't load the list of permissions." />}
-        {groups.data?.map((group) => (
+        {groups.data && (
+          <Field>
+            <FieldLabel htmlFor={`${id}-search`}>Search permissions</FieldLabel>
+            <Input
+              id={`${id}-search`}
+              type="search"
+              value={search}
+              autoComplete="off"
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") e.preventDefault(); // don't save the role
+              }}
+            />
+          </Field>
+        )}
+        {groups.data && matches.length === 0 && (
+          <p className="text-sm text-muted-foreground" role="status">
+            No permissions match.
+          </p>
+        )}
+        {shownGroups.map((group) => (
           <FieldSet key={group.label} className="gap-3">
             <FieldLegend variant="label">{group.label}</FieldLegend>
             {group.permissions.map((p) => {
@@ -226,6 +271,9 @@ function RoleForm({
             })}
           </FieldSet>
         ))}
+        {matches.length > PER_PAGE && (
+          <Pagination page={page} pageSize={PER_PAGE} total={matches.length} onPageChange={setPage} />
+        )}
       </FieldGroup>
 
       <DialogFooter>

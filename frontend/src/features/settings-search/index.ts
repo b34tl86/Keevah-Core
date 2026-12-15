@@ -254,6 +254,20 @@ export const SETTINGS: readonly Setting[] = [
     words: ["silence", "hang up", "disconnect", "end call"],
   },
   {
+    ...TIMING,
+    label: "Waiting caller turns amber after",
+    section: "Call timing",
+    id: "call-wait_amber_seconds",
+    words: ["reception", "waiting", "amber"],
+  },
+  {
+    ...TIMING,
+    label: "Then red after",
+    section: "Call timing",
+    id: "call-wait_red_seconds",
+    words: ["reception", "waiting", "red"],
+  },
+  {
     ...DIAL_OUT,
     label: "Staff can dial outside numbers through Keevah",
     section: "Dialling out",
@@ -434,9 +448,9 @@ export const SETTINGS: readonly Setting[] = [
   { ...KNOWLEDGE, label: "Notes", id: "notes", words: ["faq", "answers"] },
   {
     ...KNOWLEDGE,
-    label: "Couldn't answer",
+    label: "Questions to answer",
     id: "couldnt-answer",
-    words: ["unanswered questions", "gaps", "missing answers"],
+    words: ["couldn't answer", "unanswered questions", "gaps", "missing answers"],
   },
 
   // ---- Organisation → Appointments
@@ -492,6 +506,12 @@ export const SETTINGS: readonly Setting[] = [
   },
   { ...BRANDING, label: "Email footer", id: "brand-footer", words: ["footer line", "signature", "address in emails"] },
   { ...BRANDING, label: "Logos", id: "brand-logos", words: ["upload logo", "dark logo", "picture", "image"] },
+  {
+    ...BRANDING,
+    label: "Sign-in page",
+    id: "brand-signin",
+    words: ["login page", "sign in page", "sign-in link", "login link", "welcome line", "welcome message"],
+  },
   { ...BRANDING, label: "Preview", id: "brand-preview", words: ["how it looks"] },
 
   // ---- Organisation → Contacts, Users, Usage

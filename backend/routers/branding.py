@@ -13,9 +13,10 @@ from backend.dependencies import get_current_user, get_db, org_scope
 from backend.middleware.rate_limit import limiter
 from backend.models import Tenant, User
 from backend.permissions import Cap
-from backend.schemas.common import Blankable
 from backend.schemas.branding import BIDI_CONTROLS, BrandingIn, BrandingSettingsOut
-from backend.services import audit_service, brand_fonts, brand_logos, branding
+from backend.schemas.common import Blankable
+from backend.services import audit_service, brand_fonts, brand_logos, branding, signin_page
+from backend.services.public_links import public_url
 from backend.services.scope import OrgScope, me_scope, resolve_scope
 from backend.services.themes import FONT_KEYS, THEME_KEYS
 
@@ -31,6 +32,7 @@ FONT_HEADERS = {"Cache-Control": "private, max-age=31536000, immutable", "X-Cont
                 "Cross-Origin-Resource-Policy": "same-origin"}
 BRAND_FIELDS = ("brand_color", "email_footer")  # part 1's rule: a missing one clears it
 THEME_FIELDS = ("theme", "accent_color", "sidebar_color", "font")  # changed only when sent
+SIGNIN_FIELDS = ("signin_welcome",)  # changed only when sent
 
 router = APIRouter(prefix="/api", tags=["branding"])
 
@@ -39,6 +41,8 @@ def _settings(db: Session, tenant: Tenant) -> BrandingSettingsOut:
     logos = brand_logos.urls(db, tenant.id)
     fonts = brand_fonts.files(db, tenant.id)
     c = branding.colours(tenant)
+    short = signin_page.short_name(tenant.subdomain or "")
+    path = None if short is None else f"/o/{short}"
     font = tenant.font if tenant.font in FONT_KEYS else "fira_sans"
     if font == "uploaded" and not fonts:  # no files (a restore, a hand edit): Fira Sans, as /auth/me says (public())
         font = "fira_sans"
@@ -49,7 +53,8 @@ def _settings(db: Session, tenant: Tenant) -> BrandingSettingsOut:
         theme=tenant.theme if tenant.theme in THEME_KEYS else "keevah",
         accent_color=branding.safe_hex(tenant.accent_color), sidebar_color=branding.safe_hex(tenant.sidebar_color),
         accent_light=c.accent_light, accent_dark=c.accent_dark,
-        font=font, fonts=fonts, fonts_total_bytes=sum(f.bytes for f in fonts))
+        font=font, fonts=fonts, fonts_total_bytes=sum(f.bytes for f in fonts), signin_welcome=tenant.signin_welcome,
+        signin_path=path, signin_url=None if path is None else public_url(path))
 
 
 def _allowed(scope: OrgScope) -> Tenant:
@@ -70,10 +75,11 @@ def put_branding(body: BrandingIn, request: Request, db: Session = Depends(get_d
     if body.font == "uploaded" and tenant.font != "uploaded" and not brand_fonts.has_any(db, tenant.id):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, NO_FONT_YET)
     new = {f: getattr(body, f) for f in BRAND_FIELDS}  # a missing one clears it
-    new.update({f: getattr(body, f) for f in THEME_FIELDS if f in body.model_fields_set})  # only those sent
+    new.update({f: getattr(body, f) for f in THEME_FIELDS + SIGNIN_FIELDS if f in body.model_fields_set})  # only those sent
     brand = {f: [getattr(tenant, f), v] for f, v in new.items() if f in BRAND_FIELDS and getattr(tenant, f) != v}
     theme = {f: [getattr(tenant, f), v] for f, v in new.items() if f in THEME_FIELDS and getattr(tenant, f) != v}
-    for field, (_old, value) in (brand | theme).items():
+    signin = {f: [getattr(tenant, f), v] for f, v in new.items() if f in SIGNIN_FIELDS and getattr(tenant, f) != v}
+    for field, (_old, value) in (brand | theme | signin).items():
         setattr(tenant, field, value)
     if brand:
         audit_service.record_in(db, scope, "tenant.branding_updated", request=request, target_type="tenant",
@@ -81,8 +87,12 @@ def put_branding(body: BrandingIn, request: Request, db: Session = Depends(get_d
     if theme:
         audit_service.record_in(db, scope, "branding.theme_changed", request=request, target_type="tenant",
                                 target_id=tenant.id, details={"changes": theme})
-    if brand or theme:
+    if signin:
+        audit_service.record_in(db, scope, "branding.signin_changed", request=request, target_type="tenant",
+                                target_id=tenant.id, details={"changes": signin})
+    if brand or theme or signin:
         db.commit()
+        signin_page.forget()  # after the commit, so a lookup in between can't cache the old row
     return _settings(db, tenant)
 
 
@@ -100,6 +110,7 @@ async def upload_logo(variant: Variant, file: UploadFile, request: Request, db: 
     audit_service.record_in(db, scope, "tenant.branding_updated", request=request, target_type="tenant",
                             target_id=tenant.id, details={"changes": {f"logo_{variant}": "changed"}})
     db.commit()
+    signin_page.forget()  # after the commit, so a lookup in between can't cache the old row
     return _settings(db, tenant)
 
 
@@ -112,6 +123,7 @@ def delete_logo(variant: Variant, request: Request, db: Session = Depends(get_db
         audit_service.record_in(db, scope, "tenant.branding_updated", request=request, target_type="tenant",
                                 target_id=tenant.id, details={"changes": {f"logo_{variant}": "removed"}})
         db.commit()
+        signin_page.forget()  # after the commit, so a lookup in between can't cache the old row
     return _settings(db, tenant)
 
 
@@ -179,6 +191,7 @@ async def upload_font(slot: FontSlot, file: UploadFile, request: Request,
                                                               "filename": filename, "licence_confirmed": True,
                                                               "replaced": replaced})
         db.commit()
+        signin_page.forget()  # after the commit, so a lookup in between can't cache the old row
     except brand_fonts.FontProblem as exc:
         db.rollback()
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
@@ -205,6 +218,7 @@ def delete_font(slot: FontSlot, request: Request, db: Session = Depends(get_db),
         audit_service.record_in(db, scope, "branding.font_removed", request=request, target_type="tenant",
                                 target_id=tenant.id, details=details)
         db.commit()
+        signin_page.forget()  # after the commit, so a lookup in between can't cache the old row
     return _settings(db, tenant)
 
 

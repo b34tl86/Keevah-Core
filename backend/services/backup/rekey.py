@@ -30,6 +30,8 @@ class Secret:
 
 SECRETS: tuple[Secret, ...] = (
     Secret("Gemini API key", "/settings/ai-models", "system_settings", "value", "gemini_api_key", ("key_enc",)),
+    Secret("Ask for help Gemini key", "/settings/ai-models", "system_settings", "value", "guide_gemini_api_key",
+           ("key_enc",)),
     Secret("Email server password", "/settings/email", "system_settings", "value", "email_settings",
            ("smtp_password_enc",)),
     Secret("Backup location password", "/settings/backups", "system_settings", "value", "backup_settings",

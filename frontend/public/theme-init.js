@@ -106,7 +106,7 @@
   }
   try {
     // Any case: the router matches paths case-insensitively, so /LOGIN is the sign-in page too.
-    if (/^\/(login|forgot-password|welcome|set-password)(\/|$)/i.test(location.pathname)) return;
+    if (/^\/(login|forgot-password|welcome|set-password|o)(\/|$)/i.test(location.pathname)) return;
     var b = JSON.parse(localStorage.getItem("ng:brand:last") || "null");
     if (!b || typeof b.tenantId !== "number" || b.tenantId !== activeOrg()) return;
     var css = "";

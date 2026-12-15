@@ -66,6 +66,16 @@ async def run_external_check(
     return {"checks": [c.as_dict() for c in checks]}
 
 
+async def _checked(key: str) -> gemini_key.Verdict:
+    """Google's verdict on a key about to be saved; one it refuses is a 422."""
+    verdict = await gemini_key.check(key)
+    if verdict == "refused":
+        raise HTTPException(422, [{"loc": ["body", "api_key"], "type": "value_error",
+                                   "msg": "Google refused this key. Check it was copied whole, from "
+                                          "aistudio.google.com/apikey."}])
+    return verdict
+
+
 @router.get("/gemini-key", response_model=gemini_key.GeminiKeyState)
 def read_gemini_key(db: Session = Depends(get_db), _user: User = Depends(platform_operator)):
     """Whether there is a key, where it comes from, and its last four characters; never the key itself."""
@@ -80,11 +90,7 @@ async def update_gemini_key(
 ):
     """Checked with Google first: a key Google refuses isn't saved. When Google can't be reached it is saved as
     entered (the System page's Check Gemini tries it later). Applies from the next call."""
-    verdict = await gemini_key.check(body.api_key)
-    if verdict == "refused":
-        raise HTTPException(422, [{"loc": ["body", "api_key"], "type": "value_error",
-                                   "msg": "Google refused this key. Check it was copied whole, from "
-                                          "aistudio.google.com/apikey."}])
+    verdict = await _checked(body.api_key)
     gemini_key.save(db, body.api_key, user)
     audit_service.record(db, "settings.gemini_key_updated", tenant_id=None, actor_role="super_admin", actor=user,
                          request=request,
@@ -93,6 +99,37 @@ async def update_gemini_key(
     # The AI notices couldn't be recorded without a key (or were, with the old one): record them now.
     background.add_task(ai_notice.ensure_all, [notice for _, notice in ai_notice.active_notices(db)])
     return gemini_key.state(db)
+
+
+@router.get("/help-key", response_model=gemini_key.GeminiKeyState)
+def read_help_key(db: Session = Depends(get_db), _user: User = Depends(platform_operator)):
+    """Ask for help's own key, if it has one; never the key itself."""
+    return gemini_key.help_state(db)
+
+
+@router.put("/help-key", response_model=gemini_key.GeminiKeyState)
+@limiter.limit(EXTERNAL_CHECK_LIMIT)
+async def update_help_key(
+    body: gemini_key.GeminiKeyUpdate, request: Request,
+    db: Session = Depends(get_db), user: User = Depends(platform_operator),
+):
+    verdict = await _checked(body.api_key)
+    gemini_key.save(db, body.api_key, user, gemini_key.HELP_KEY)
+    audit_service.record(db, "settings.help_key_updated", tenant_id=None, actor_role="super_admin", actor=user,
+                         request=request,
+                         details={"last4": body.api_key[-4:], "checked_with_google": verdict == "ok"})
+    db.commit()
+    return gemini_key.help_state(db)
+
+
+@router.delete("/help-key", response_model=gemini_key.GeminiKeyState)
+def delete_help_key(request: Request, db: Session = Depends(get_db), user: User = Depends(platform_operator)):
+    """Ask for help goes back to the calls' key."""
+    if gemini_key.remove_help(db):
+        audit_service.record(db, "settings.help_key_removed", tenant_id=None, actor_role="super_admin", actor=user,
+                             request=request)
+        db.commit()
+    return gemini_key.help_state(db)
 
 
 @router.get("/ai-models", response_model=ai_models.AiModels)

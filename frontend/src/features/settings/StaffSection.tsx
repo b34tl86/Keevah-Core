@@ -151,8 +151,8 @@ export function StaffSection({
   onImported?: () => void;
 }) {
   const me = useUser();
-  // Who can see and manage dial-out PINs, as the API tells staff_with_pin (settings.departments or dial_out.manage).
-  const showPins = can(me, "settings.departments") || can(me, "dial_out.manage");
+  // Who can see and manage dial-out PINs, as the API tells staff_with_pin.
+  const showPins = can(me, "dial_out.manage");
   const { control } = form;
   // A PIN belongs to a name on the saved list, so only a saved person can have one set.
   const savedNames = useMemo(() => new Set((tenant.staff_directory ?? []).map((p) => p.name)), [tenant.staff_directory]);
@@ -174,7 +174,7 @@ export function StaffSection({
     pinSet: (() => { const p = pinState(row, savedNames, withPin); return p.kind === "saved" && p.hasPin; })(),
     warned: warningsByRow.has(index),
   }));
-  // PINs are settings.departments only: without it the PIN filter is not offered.
+  // PINs are dial_out.manage only: without it the PIN filter is not offered.
   const filters = useMemo(() => {
     const all = staffFilters(departmentChoices(watchedDepartments ?? []));
     // Without the PIN filter the list controls just have three filters, not four: they go by the keys present.

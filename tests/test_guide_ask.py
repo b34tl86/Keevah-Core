@@ -98,7 +98,7 @@ def test_prompt_carries_only_the_ranked_sections_and_the_fixed_instruction(owner
     (call,) = gemini.calls
     config, contents = call["config"], call["contents"]
     assert config.system_instruction == guide_ask.INSTRUCTION
-    assert config.temperature == 0.1 and config.max_output_tokens == 800
+    assert config.temperature == 0.1 and config.max_output_tokens == 4096
     assert call["model"] == ai_models.defaults().summary_model == settings.gemini_summary_model
     assert config.thinking_config == guide_ask.thinking(call["model"])  # as little thinking as the model allows
     # Every excerpt, in rank order, and no other section: the "## " lines are the excerpts' heading lines.
@@ -493,7 +493,7 @@ def test_the_previous_question_is_read_only_to_its_first_500_characters(owner_cl
 
 
 def test_history_over_six_turns_or_4000_chars_is_422(owner_client, gemini):
-    turn = {"role": "assistant", "text": "x" * 4000}  # an answer of 800 tokens, sent back as it came
+    turn = {"role": "assistant", "text": "x" * 4000}  # a long answer, sent back as it came
     assert ask(owner_client, history=[turn] * 6).status_code == 200
     assert ask(owner_client, history=[turn] * 7).status_code == 422
     assert ask(owner_client, history=[{"role": "user", "text": "x" * 4001}]).status_code == 422

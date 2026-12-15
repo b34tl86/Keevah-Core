@@ -29,7 +29,7 @@ from backend.middleware.rate_limit import CODE_LIMIT, limiter
 from backend.models import Membership, Tenant, VerificationCode
 from backend.schemas.member import InvitePreviewOut
 from backend.schemas.user import InviteAccept, InviteToken
-from backend.services import audit_service, memberships, security_mail, verification_codes
+from backend.services import audit_service, memberships, security_mail, signin_page, verification_codes
 from backend.services.auth_service import hash_password
 from backend.services.email_service import resolve_smtp_config
 from backend.services.public_links import public_url
@@ -66,6 +66,15 @@ def send(db: Session, background: BackgroundTasks, membership: Membership) -> No
     background.add_task(deliver, db.get_bind(), token)
 
 
+def _page_for(tenant: Tenant | None) -> str:
+    """The set-password page the link opens: the organisation's own branded one while it is active with branding
+    allowed (it falls back to plain if nothing is set), else Keevah's."""
+    short = signin_page.short_name(tenant.subdomain or "") if tenant is not None else None
+    if tenant is not None and tenant.is_active and tenant.branding_allowed and short is not None:
+        return f"/o/{short}{SET_PASSWORD_PAGE}"
+    return SET_PASSWORD_PAGE
+
+
 def deliver(db_engine: Engine, token: str) -> None:
     """Background: email the link, naming the organisation it joins. Someone who already has an account is told
     they've been added. If it can't be sent, the link is dropped (nobody has it), that membership shows "failed" and
@@ -76,7 +85,7 @@ def deliver(db_engine: Engine, token: str) -> None:
         except CodeError:
             return  # cancelled or replaced before it went out
         tenant = db.get(Tenant, int(row.target)) if (row.target or "").isdecimal() else None
-        config, base = resolve_smtp_config(db), public_url(SET_PASSWORD_PAGE)
+        config, base = resolve_smtp_config(db), public_url(_page_for(tenant))
         if config is not None and base is not None and security_mail.send_invite(
                 config, user.email, f"{base}#token={token}", tenant.name if tenant else None,
                 joining=not user.needs_password):

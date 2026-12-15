@@ -32,11 +32,11 @@ export function Pagination({
         <span className="hidden text-muted-foreground tabular-nums sm:inline">
           Page {page} of {pages}
         </span>
-        <Button variant="outline" size="sm" className={phoneButton} disabled={page <= 1 || busy} onClick={() => onPageChange(page - 1)}>
+        <Button type="button" variant="outline" size="sm" className={phoneButton} disabled={page <= 1 || busy} onClick={() => onPageChange(page - 1)}>
           <ChevronLeftIcon data-icon="inline-start" aria-hidden="true" />
           Previous
         </Button>
-        <Button variant="outline" size="sm" className={phoneButton} disabled={last >= total || busy} onClick={() => onPageChange(page + 1)}>
+        <Button type="button" variant="outline" size="sm" className={phoneButton} disabled={last >= total || busy} onClick={() => onPageChange(page + 1)}>
           Next
           <ChevronRightIcon data-icon="inline-end" aria-hidden="true" />
         </Button>

@@ -224,6 +224,43 @@ While it's off, the buttons don't appear.
   Owners, Admins, Managers and Receptionists have both. Staff don't.
 - **Send to fallback** shows only when your organisation has a fallback extension.
 
+### The Reception page
+
+**Reception** (in the sidebar, under Reception) is the page to work from when you answer for the organisation. A
+receptionist lands on it when they sign in; anyone else can switch between **Reception** and **Dashboard** with the
+buttons at the top, and Keevah remembers the one they used last.
+
+- **Live calls** come first, across the full width. Each call shows a large clock: how long the caller has been
+  **Waiting** for a person to answer a transfer, or, for a call Keeva is still handling, how long it has been **On the
+  call**. A waiting caller turns amber after 30 seconds and red after 60 ("Waiting a long time"). An organisation can
+  change both times under Settings → Call timing.
+- The list is in the order to look at it: calls that **Need attention** first, then the longest wait, then the rest in
+  the order they rang.
+- Each call has **Take call**, **Send to fallback**, **Send to…**, **Block number** and **Details**.
+  **Send to…** lists the organisation's departments and the people on its staff list: pick one, and their extension
+  rings while the caller holds; the caller is put through once someone answers, otherwise Keeva takes a message. It
+  only offers where Send to fallback is on (Settings → Departments) and only to people who may take over calls.
+  **Block number** puts the caller on the block list (Settings → Blocked numbers) so later calls from it are stopped; the
+  call in progress carries on. Staff extensions and saved contacts are never blocked.
+- Under the caller's name the card says what Keevah already knows: **Saved as** a contact's name, **Called 3 times this
+  week** and **1 message not returned**. Anyone who can't read the call log sees the contact's name only.
+- **Keyboard shortcuts**, while you aren't typing: **T** takes the call at the top, **F** sends it to the fallback and
+  **?** lists them. A shortcut only ever acts on the top call.
+- **Hung up recently** lists callers who hung up early in the last hour and haven't been dealt with (likely spam and
+  test calls are left out). **Call back** rings them from your phone or softphone; **Mark as handled** takes them off the
+  list. It is there for people who may read the call log.
+- **Messages to return** and, when appointments are on, **Today's appointments** are underneath.
+- **Big screen** (at the top) fills the window with the live calls and how long each caller has waited, in large type,
+  for a monitor or TV at the front desk. It shows no caller names or numbers unless someone ticks **Show caller names**
+  (remembered in that browser). Close it with the button or Escape.
+
+**Alerts.** Under My account → Live call alerts, each person chooses, for this browser: a soft chime for a new call
+and a different one for a call that needs attention (on by default for receptionists, off for everyone else); a
+browser notification while Keevah is in the background, which opens the call when clicked (it asks your browser's
+permission); the number of live calls in the tab, such as "(2) Live calls · Keevah", with a dot on the tab's icon; and
+quiet hours with no sound. The chime is also silent while you are on a call you took. These work on every page, not
+only Reception.
+
 ### Seeing calls in progress
 
 - **On a computer:** **Overview** has a **Live calls** card. Each call shows the caller, why they're calling and how long
@@ -527,6 +564,10 @@ says so when the invite was cancelled, or sent again (only the newest link works
 2. Type your **Work email** and **Password**, and press **Sign in**.
 3. If two-step sign-in is on for you, Keevah asks for the **6-digit code** from your authenticator app: type it and
    press **Sign in**. Without your phone, press **Use a recovery code instead**.
+
+Your organisation may give you its own sign-in link, which ends `/o/` and your organisation's short name. It works the
+same way, with your organisation's look. After you use it, signing out, or a session that has ended, brings you back to
+it.
 
 Keevah then opens the Overview, your organisation's dashboard (super admins get the Group dashboard). If Keevah sent
 you to sign in from another page, for example because your session had ended, the sign-in page says "Sign in to

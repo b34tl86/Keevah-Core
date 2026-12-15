@@ -86,6 +86,7 @@ export const systemKeys = {
   emailSettings: ["system", "email-settings"] as const,
   aiModels: ["system", "ai-models"] as const,
   geminiKey: ["system", "gemini-key"] as const,
+  helpKey: ["system", "help-key"] as const,
   backups: ["system", "backups"] as const,
   incidents: ["system", "incidents"] as const,
 };
@@ -119,6 +120,13 @@ export const geminiKeyQuery = () =>
     queryFn: ({ signal }) => api.get<GeminiKeyState>("/api/system/gemini-key", undefined, signal),
   });
 
+/** Ask for help's own key; not configured means it uses the calls' key. */
+export const helpKeyQuery = () =>
+  queryOptions({
+    queryKey: systemKeys.helpKey,
+    queryFn: ({ signal }) => api.get<GeminiKeyState>("/api/system/help-key", undefined, signal),
+  });
+
 export const aiModelsQuery = () =>
   queryOptions({
     queryKey: systemKeys.aiModels,
@@ -150,6 +158,8 @@ export const systemApi = {
   saveAiModels: (body: AiModels) => api.put<AiModels>("/api/system/ai-models", body),
   /** Checked with Google first: 422 (on api_key) when Google refuses it. Saved as entered when Google can't be reached. */
   saveGeminiKey: (apiKey: string) => api.put<GeminiKeyState>("/api/system/gemini-key", { api_key: apiKey }),
+  saveHelpKey: (apiKey: string) => api.put<GeminiKeyState>("/api/system/help-key", { api_key: apiKey }),
+  removeHelpKey: () => api.delete<GeminiKeyState>("/api/system/help-key"),
   /** 202: the backup starts once the request is answered; GET /backups shows its progress and how it went. 409
    * while one runs, when 10 are kept already (asking to keep it) or there isn't room; 429 within 10 minutes of the
    * last; 400 on a field. Without a body: everything, to the backup location. */

@@ -24,6 +24,12 @@ export interface BrandingSettings {
   font: string;
   fonts: FontFile[];
   fonts_total_bytes: number;
+  /** The welcome line on the organisation's own sign-in page. */
+  signin_welcome: string | null;
+  /** "/o/<short name>", or null when the short name can't be used in a link. */
+  signin_path: string | null;
+  /** The full address (from PUBLIC_BASE_URL), or null when that isn't set. */
+  signin_url: string | null;
 }
 
 /** An uploaded font file: slot "400", "500", "600", "700" or "variable"; weight "400", or "300 700" for the variable font. */
@@ -43,6 +49,8 @@ export interface BrandingInput {
   accent_color?: string | null;
   sidebar_color?: string | null;
   font?: string;
+  /** Changed only when sent; blank or null clears it. */
+  signin_welcome?: string | null;
 }
 
 export const brandingKeys = {

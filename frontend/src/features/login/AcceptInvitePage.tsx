@@ -22,6 +22,7 @@ import { APP_NAME } from "@/lib/app";
 import { ApiError, errorMessage, isStatus } from "@/lib/errors";
 import { signInApi, type InvitePreview } from "./api";
 import { AuthHeading, AuthLayout } from "./AuthLayout";
+import { useSignin } from "./signin-look";
 
 const TITLE = "Accept your invite";
 const LINK_DEAD = "This link has expired or was already used.";
@@ -46,6 +47,7 @@ export function AcceptInvitePage() {
   useDocumentTitle(TITLE);
   const location = useLocation();
   const navigate = useNavigate();
+  const { paths } = useSignin();
   const [token] = useState(() => tokenFrom(location.hash));
   const [unusable, setUnusable] = useState<string | null>(token ? null : INCOMPLETE);
   const [joined, setJoined] = useState<InvitePreview | null>(null);
@@ -102,7 +104,7 @@ export function AcceptInvitePage() {
               Ask whoever invited you to send a new invite. If you&apos;ve already joined, sign in.
             </p>
             <Button asChild size="lg" className="w-full">
-              <Link to="/login">Go to sign in</Link>
+              <Link to={paths.signIn}>Go to sign in</Link>
             </Button>
           </CardContent>
         </Card>
@@ -131,7 +133,7 @@ export function AcceptInvitePage() {
             </CardContent>
           </Card>
           <Link
-            to="/login"
+            to={paths.signIn}
             className="mt-4 inline-flex items-center gap-1.5 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
           >
             <ArrowLeftIcon className="size-4" aria-hidden="true" />
@@ -193,6 +195,7 @@ function AcceptForm({
 }) {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const { paths } = useSignin();
   const queryClient = useQueryClient();
   const [formError, setFormError] = useState<string | null>(null);
   const form = useForm<Values>({
@@ -217,7 +220,7 @@ function AcceptForm({
             ? "Password set. Sign in with your email and new password."
             : `You've joined ${invite.organisation}. Sign in to use it.`,
         );
-        void navigate("/login", { replace: true });
+        void navigate(paths.signIn, { replace: true });
         return;
       }
       // Signed in here: ask again which organisations they can use (only the invited account changed).

@@ -428,11 +428,13 @@ def test_the_options_say_what_this_person_may_do(app, db, tenant, receptionist, 
     assert receptionist_client.get("/api/live-calls/options").json() == {
         "allow_live_transfer": True, "can_send_to_fallback": True, "fallback_extension": "100", "can_take": True,
         "extension": "204", "can_meet": False, "can_meet_outside": False, "meetings_enabled": False,
-        "meeting_max_people": 6}
+        "meeting_max_people": 6,
+        "destinations": [{"name": "billing", "extension": "1001", "kind": "department"},
+                         {"name": "support", "extension": "1002", "kind": "department"}]}
     assert staff_client.get("/api/live-calls/options").json() == {
         "allow_live_transfer": True, "can_send_to_fallback": False, "fallback_extension": None, "can_take": False,
         "extension": None, "can_meet": False, "can_meet_outside": False, "meetings_enabled": False,
-        "meeting_max_people": 6}
+        "meeting_max_people": 6, "destinations": []}
     tenant.allow_live_transfer = False
     db.commit()
     off = receptionist_client.get("/api/live-calls/options").json()

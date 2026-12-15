@@ -94,6 +94,7 @@ function mockApi() {
         has_smtp_password: true,
       }),
     ),
+    http.get("/api/system/help-key", () => HttpResponse.json({ configured: false, source: null, last4: null })),
     http.get("/api/system/gemini-key", () => HttpResponse.json({ configured: true, source: "dashboard", last4: "abcd" })),
     http.get("/api/system/ai-models", () =>
       HttpResponse.json({ live_model: "gemini-3.8-live", summary_model: "gemini-3.5-flash", summary_fallback_model: null }),

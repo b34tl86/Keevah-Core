@@ -7,7 +7,9 @@ authentication and roles, and the SPA's route guards only decide what to show.
 from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+
+from backend.services.signin_page import link_tag, short_name
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 # Module-level so tests can point it at a stub build (see tests/conftest.py).
@@ -42,6 +44,23 @@ def _file_in(root: Path, relative: str) -> Path | None:
 
 def _not_found() -> JSONResponse:
     return JSONResponse({"detail": "Not Found"}, status_code=404)
+
+
+def _signin_short(path: str) -> str | None:
+    """The short name of an organisation's sign-in page path (/o/<short> and the pages under it, any case), else
+    None."""
+    parts = path.split("/", 2)
+    return short_name(parts[1]) if len(parts) > 1 and parts[0].lower() == "o" else None
+
+
+def _with_signin_link(index: Path, short: str) -> HTMLResponse:
+    """index.html with the organisation's stylesheet linked before </head>, so the page paints in its look at once.
+    The short name was checked (lower-case letters, digits and hyphens), and a file without </head> is unchanged."""
+    html = index.read_text(encoding="utf-8")
+    head = html.find("</head>")
+    if head >= 0:
+        html = html[:head] + link_tag(short) + html[head:]
+    return HTMLResponse(html, headers={"Cache-Control": NO_CACHE})
 
 
 def register_spa(app: FastAPI) -> None:
@@ -86,6 +105,9 @@ def _build_router() -> APIRouter:
         index = root / "index.html"
         if not index.is_file():
             raise HTTPException(status_code=503, detail=NOT_BUILT)
+        short = _signin_short(path)
+        if short is not None:
+            return _with_signin_link(index, short)
         return FileResponse(index, media_type="text/html", headers={"Cache-Control": NO_CACHE})
 
     return router

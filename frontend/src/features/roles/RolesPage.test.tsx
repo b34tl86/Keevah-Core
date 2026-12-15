@@ -89,6 +89,31 @@ describe("RolesPage", () => {
     );
   });
 
+  it("searches the permissions and pages through them, keeping what's ticked", async () => {
+    const { patched, created } = mockApi();
+    const { user } = render();
+    await user.click(await screen.findByRole("button", { name: "Edit Front desk" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit Front desk" });
+    await within(dialog).findByRole("checkbox", { name: "View call logs and messages" });
+    expect(within(dialog).getAllByRole("checkbox")).toHaveLength(10);
+
+    await user.click(within(dialog).getByRole("button", { name: "Next" }));
+    expect(within(dialog).queryByRole("checkbox", { name: "View call logs and messages" })).toBeNull();
+    expect(patched).toEqual([]); // changing page saves nothing
+
+    const search = within(dialog).getByLabelText("Search permissions");
+    await user.type(search, "transcripts{Enter}");
+    await user.click(within(dialog).getByRole("checkbox", { name: "Read transcripts" }));
+    await user.clear(search);
+    await user.type(search, "zzzz");
+    expect(within(dialog).getByText("No permissions match.")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("checkbox")).toBeNull();
+
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(patched).toEqual([{ caps: ["calls.transcripts", "calls.view", "dashboard.view"] }]));
+    expect(created).toEqual([]);
+  });
+
   it("asks for a name", async () => {
     const { created } = mockApi();
     const { user } = render();
@@ -105,14 +130,17 @@ describe("RolesPage", () => {
     const { user } = render(lead);
     await user.click(await screen.findByRole("button", { name: "New role" }));
     const dialog = await screen.findByRole("dialog", { name: "New role" });
-    const usage = await within(dialog).findByRole("checkbox", { name: "View usage" });
+    await user.type(await within(dialog).findByLabelText("Search permissions"), "view usage");
+    const usage = within(dialog).getByRole("checkbox", { name: "View usage" });
     expect(usage).toBeDisabled();
     expect(usage).toHaveAccessibleDescription(expect.stringContaining(NOT_YOURS));
+    await user.clear(within(dialog).getByLabelText("Search permissions"));
     expect(within(dialog).getByRole("checkbox", { name: "View call logs and messages" })).toBeEnabled();
+    await user.type(within(dialog).getByLabelText("Search permissions"), "view usage");
     // A template's permissions they don't hold are left out, and that's said.
     await user.selectOptions(within(dialog).getByLabelText("Start from"), "Admin");
     expect(within(dialog).getByText(/aren't yours to give, so they're left out/)).toBeInTheDocument();
-    expect(usage).not.toBeChecked();
+    expect(within(dialog).getByRole("checkbox", { name: "View usage" })).not.toBeChecked();
   });
 
   it("edits one of the organisation's own roles", async () => {

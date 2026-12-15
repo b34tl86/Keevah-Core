@@ -317,7 +317,8 @@ function Members({ tenantId }: { tenantId: number }) {
                 const isMe = member.user_id === me.id;
                 return (
                   <TableRow key={member.user_id}>
-                    <TableCell className="pl-(--card-spacing)">
+                    {/* The long columns wrap, so the table fits its card instead of scrolling sideways. */}
+                    <TableCell className="pl-(--card-spacing) whitespace-normal">
                       <div className="font-medium break-words">
                         {member.full_name}
                         {isMe && <span className="ml-1.5 font-normal text-muted-foreground">(you)</span>}
@@ -326,17 +327,21 @@ function Members({ tenantId }: { tenantId: number }) {
                       {/* Phones: the access summary goes under the name. */}
                       <div className="mt-1 text-xs text-muted-foreground md:hidden">{accessSummary(member)}</div>
                     </TableCell>
-                    <TableCell className="hidden break-all text-muted-foreground md:table-cell">{member.email}</TableCell>
+                    <TableCell className="hidden whitespace-normal [overflow-wrap:anywhere] text-muted-foreground md:table-cell">
+                      {member.email}
+                    </TableCell>
                     <TableCell>
                       <RoleBadge role={member.role} label={member.role_name} />
                     </TableCell>
-                    <TableCell className="hidden text-muted-foreground md:table-cell">{accessSummary(member)}</TableCell>
+                    <TableCell className="hidden min-w-40 whitespace-normal text-muted-foreground md:table-cell">
+                      {accessSummary(member)}
+                    </TableCell>
                     <TableCell>
                       <StateWord tone={STATUS_TONE[status]} className="font-medium">
                         {status}
                       </StateWord>
                     </TableCell>
-                    <TableCell className="hidden text-muted-foreground tabular-nums lg:table-cell">
+                    <TableCell className="hidden min-w-28 whitespace-normal text-muted-foreground tabular-nums lg:table-cell">
                       {member.last_login_at ? formatDateTime(member.last_login_at) : "Never"}
                     </TableCell>
                     <TableCell className="pr-(--card-spacing) text-right">

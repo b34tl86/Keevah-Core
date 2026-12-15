@@ -32,13 +32,17 @@ import { themeOf } from "@/theme/themes";
 import type { Branding } from "@/types/api";
 import { adjustmentNote } from "./adjustment-note";
 import { brandingApi, brandingKeys, brandingQuery, type BrandingSettings, type LogoVariant } from "./api";
-import { emailColour, previewStyle, type PreviewMode } from "./preview-tokens";
+import { emailColour, previewStyle, type PreviewMode, type PreviewScreen } from "./preview-tokens";
+import { SigninLink } from "./SigninLink";
+import { SigninPreview } from "./SigninPreview";
 import { ThemePicker } from "./ThemePicker";
 import { TypefaceSection } from "./TypefaceSection";
 import { fontStack } from "./typefaces";
 
 const PATH = "/settings/branding";
 const FOOTER_MAX = 200;
+const WELCOME_MAX = 120;
+const WELCOME_ERROR = "The welcome line is one line of plain text, up to 120 characters.";
 const NOT_ALLOWED = "A super admin needs to allow branding for this organisation.";
 const OPTIONAL = "Leave blank to use the theme's own.";
 
@@ -67,6 +71,14 @@ const schema = z.object({
     .max(FOOTER_MAX, `Keep the footer to ${FOOTER_MAX} characters or fewer.`)
     // eslint-disable-next-line no-control-regex
     .refine((v) => !/[\u0000-\u001f\u007f]/.test(v), "Use plain text on one line."),
+  welcome: z
+    .string()
+    .trim()
+    // Characters (code points), as the server and the sign-in page (cleanLook) count them, not UTF-16 units.
+    .refine((v) => [...v].length <= WELCOME_MAX, WELCOME_ERROR)
+    // Control characters, line and paragraph separators, and bidi controls: as the server refuses them.
+    // eslint-disable-next-line no-control-regex
+    .refine((v) => !/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(v), WELCOME_ERROR),
 });
 type Values = z.infer<typeof schema>;
 
@@ -77,6 +89,7 @@ const toValues = (b: BrandingSettings): Values => ({
   sidebar: b.sidebar_color ?? "",
   font: b.font,
   footer: b.email_footer ?? "",
+  welcome: b.signin_welcome ?? "",
 });
 
 export function BrandingPage() {
@@ -153,7 +166,7 @@ function BrandingForm({ tenantId, saved }: { tenantId: number; saved: BrandingSe
   // Only when a stored value changes (an upload replaces `saved` too); edits in progress stay.
   useEffect(
     () => form.reset(toValues(saved), { keepDirtyValues: true }),
-    [form, saved.brand_color, saved.email_footer, saved.theme, saved.accent_color, saved.sidebar_color, saved.font], // eslint-disable-line react-hooks/exhaustive-deps
+    [form, saved.brand_color, saved.email_footer, saved.theme, saved.accent_color, saved.sidebar_color, saved.font, saved.signin_welcome], // eslint-disable-line react-hooks/exhaustive-deps
   );
   // The last font file went: the uploaded font can't be chosen any more.
   const hasFonts = saved.fonts.length > 0;
@@ -161,10 +174,12 @@ function BrandingForm({ tenantId, saved }: { tenantId: number; saved: BrandingSe
     if (!hasFonts && form.getValues("font") === "uploaded") form.setValue("font", saved.font, { shouldDirty: true });
   }, [hasFonts]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const [theme, color, accent, sidebar, font, footer] = useWatch({
+  const [theme, color, accent, sidebar, font, footer, welcome] = useWatch({
     control: form.control,
-    name: ["theme", "color", "accent", "sidebar", "font", "footer"],
+    name: ["theme", "color", "accent", "sidebar", "font", "footer", "welcome"],
   });
+  // Which page the preview shows; "Preview sign-in page" switches it.
+  const [view, setView] = useState<PreviewView>("dashboard");
   const brand = tryNormalise(color.trim());
   const ownAccent = tryNormalise(accent.trim());
   const ownSidebar = tryNormalise(sidebar.trim());
@@ -186,6 +201,7 @@ function BrandingForm({ tenantId, saved }: { tenantId: number; saved: BrandingSe
         accent_color: tryNormalise(v.accent.trim()),
         sidebar_color: tryNormalise(v.sidebar.trim()),
         font: v.font,
+        signin_welcome: v.welcome.trim() || null,
       }),
     meta: { handlesErrors: true },
     onSuccess: (updated) => {
@@ -231,6 +247,10 @@ function BrandingForm({ tenantId, saved }: { tenantId: number; saved: BrandingSe
   };
   const look = lookFrom(draft);
   const footerId = "brand-footer-input";
+  const welcomeId = "brand-welcome-input";
+  const welcomeText = welcome.trim();
+  // Anything set: the look, a logo, a welcome line or a typeface (the unsaved ones count, as the preview shows them).
+  const branded = look !== null || !!(saved.logo_light_url || saved.logo_dark_url) || !!welcomeText || font !== "fira_sans";
 
   return (
     <div className="space-y-6">
@@ -320,6 +340,43 @@ function BrandingForm({ tenantId, saved }: { tenantId: number; saved: BrandingSe
               </Field>
             </Section>
 
+            <Section
+              id="brand-signin"
+              title="Sign-in page"
+              info="Your own sign-in page, with your logo, theme, typeface and welcome line. Signing in works as on Keevah's own page, and everyone lands in their own organisation."
+            >
+              <FieldGroup>
+                <SigninLink path={saved.signin_path} url={saved.signin_url} />
+                <Field data-invalid={!!form.formState.errors.welcome} className="[&>*:not([data-slot=field-description])]:max-w-xl">
+                  <FieldLabel htmlFor={welcomeId}>Welcome line</FieldLabel>
+                  <Input
+                    id={welcomeId}
+                    autoComplete="off"
+                    aria-invalid={!!form.formState.errors.welcome}
+                    aria-describedby={`${welcomeId}-description${form.formState.errors.welcome ? ` ${welcomeId}-error` : ""}`}
+                    {...form.register("welcome")}
+                  />
+                  <FieldDescription id={`${welcomeId}-description`}>
+                    Optional. One line of plain text, up to 120 characters, such as “Welcome to Acme&apos;s reception dashboard”.
+                  </FieldDescription>
+                  <FieldError id={`${welcomeId}-error`}>{form.formState.errors.welcome?.message}</FieldError>
+                </Field>
+                <div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="min-h-11 sm:min-h-0"
+                    onClick={() => {
+                      setView("signin");
+                      document.getElementById("brand-preview")?.scrollIntoView({ block: "nearest" });
+                    }}
+                  >
+                    Preview sign-in page
+                  </Button>
+                </div>
+              </FieldGroup>
+            </Section>
+
             {/* Floats at the bottom of the window while there's something to save, as the Settings save bar does. */}
             <div
               className={cn(
@@ -366,6 +423,10 @@ function BrandingForm({ tenantId, saved }: { tenantId: number; saved: BrandingSe
             logoLight={saved.logo_light_url}
             logoDark={saved.logo_dark_url}
             footer={footer.trim()}
+            welcome={welcomeText}
+            branded={branded}
+            view={view}
+            onView={setView}
           />
         </div>
       </div>
@@ -515,7 +576,12 @@ function LogoSlot({
   );
 }
 
-type Screen = "desktop" | "phone";
+type Screen = PreviewScreen;
+type PreviewView = "dashboard" | "signin";
+const VIEWS: { value: PreviewView; label: string }[] = [
+  { value: "dashboard", label: "Dashboard" },
+  { value: "signin", label: "Sign-in page" },
+];
 const MODES: { value: PreviewMode; label: string }[] = [
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
@@ -525,17 +591,44 @@ const SCREENS: { value: Screen; label: string }[] = [
   { value: "phone", label: "Phone" },
 ];
 
-function PreviewSection(props: Omit<PreviewProps, "mode" | "screen">) {
+function PreviewSection({
+  view,
+  onView,
+  welcome,
+  branded,
+  ...props
+}: Omit<PreviewProps, "mode" | "screen"> & {
+  view: PreviewView;
+  onView: (view: PreviewView) => void;
+  welcome: string;
+  branded: boolean;
+}) {
   const [mode, setMode] = useState<PreviewMode>("light");
   const [screen, setScreen] = useState<Screen>("desktop");
   return (
     <Section id="brand-preview" title="Preview" description="How it will look once saved. Nothing changes until you press Save.">
       <div className="space-y-4">
         <div className="flex flex-wrap gap-x-4 gap-y-3 *:flex-1 sm:*:flex-none">
+          <Segmented name="brand-preview-page" legend="Page" choices={VIEWS} value={view} onChange={onView} />
           <Segmented name="brand-preview-mode" legend="Mode" choices={MODES} value={mode} onChange={setMode} />
           <Segmented name="brand-preview-screen" legend="Screen" choices={SCREENS} value={screen} onChange={setScreen} />
         </div>
-        <Preview {...props} mode={mode} screen={screen} />
+        {view === "signin" ? (
+          <SigninPreview
+            mode={mode}
+            screen={screen}
+            theme={props.theme}
+            look={props.look}
+            fontFamily={props.fontFamily}
+            uploadedFont={props.uploadedFont}
+            logoLight={props.logoLight}
+            logoDark={props.logoDark}
+            welcome={welcome}
+            branded={branded}
+          />
+        ) : (
+          <Preview {...props} mode={mode} screen={screen} />
+        )}
       </div>
     </Section>
   );

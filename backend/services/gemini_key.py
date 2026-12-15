@@ -20,6 +20,7 @@ from backend.services.crypto import decrypt_secret, encrypt_value
 
 log = logging.getLogger(__name__)
 KEY = "gemini_api_key"
+HELP_KEY = "guide_gemini_api_key"  # Ask for help's own, optional: never sent to the telephony service
 MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 ENV_PLACEHOLDER = "your-gemini-api-key-here"  # .env.example's
 
@@ -43,14 +44,14 @@ def _env_key() -> str:
     return "" if key == ENV_PLACEHOLDER else key
 
 
-def _stored(db: Session) -> str:
-    row = db.get(SystemSetting, KEY)
+def _stored(db: Session, name: str = KEY) -> str:
+    row = db.get(SystemSetting, name)
     if row is None or not row.value.get("key_enc"):
         return ""
     try:
         return decrypt_secret(row.value["key_enc"])
     except InvalidToken:
-        log.warning("The stored Gemini API key can't be decrypted (DB_ENCRYPT_KEY changed?); using .env's")
+        log.warning("The stored %s can't be decrypted (DB_ENCRYPT_KEY changed?); using the next key", name)
         return ""
 
 
@@ -75,12 +76,32 @@ def state(db: Session) -> GeminiKeyState:
     return GeminiKeyState(configured=bool(key), source=source, last4=key[-4:] if key else None)
 
 
-def save(db: Session, key: str, actor: User) -> None:
+def for_help(db: Session) -> str:
+    """Ask for help's key: its own when one is saved, else the calls'. A saved one that fails or reaches its limit is
+    not swapped for the calls' key: keeping help off their quota is the point of it."""
+    return _stored(db, HELP_KEY) or current(db)
+
+
+def help_state(db: Session) -> GeminiKeyState:
+    key = _stored(db, HELP_KEY)
+    return GeminiKeyState(configured=bool(key), source="dashboard" if key else None, last4=key[-4:] if key else None)
+
+
+def remove_help(db: Session) -> bool:
+    """Whether there was one to remove; the caller audits and commits."""
+    row = db.get(SystemSetting, HELP_KEY)
+    if row is None:
+        return False
+    db.delete(row)
+    return True
+
+
+def save(db: Session, key: str, actor: User, name: str = KEY) -> None:
     """Stores the key encrypted; the caller audits and commits."""
     value = {"key_enc": encrypt_value(key.strip())}
-    row = db.get(SystemSetting, KEY)
+    row = db.get(SystemSetting, name)
     if row is None:
-        db.add(SystemSetting(key=KEY, value=value, updated_by=actor.id))
+        db.add(SystemSetting(key=name, value=value, updated_by=actor.id))
     else:
         row.value = value
         row.updated_by = actor.id

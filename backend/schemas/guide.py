@@ -7,7 +7,7 @@ from backend.schemas.common import STRICT_INPUT
 
 MAX_QUESTION = 500
 MAX_TURNS = 6
-MAX_TURN_TEXT = 4000  # an answer sent back as it came (800 tokens); the model is given each turn's first 1,500
+MAX_TURN_TEXT = 4000  # an answer sent back; the model is given each turn's first 1,500
 
 
 class Turn(BaseModel):

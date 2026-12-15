@@ -88,3 +88,14 @@ describe("RequireCap with Appointments switched off", () => {
     expect((await screen.findAllByText(/Your role doesn't include access to this area/)).length).toBeGreaterThan(0);
   });
 });
+
+describe("an expired session after a branded sign-in", () => {
+  afterEach(() => localStorage.clear());
+  it("goes back to /o/<short> with next", async () => {
+    localStorage.setItem("ng:brand:last", JSON.stringify({ v: 2, tenantId: null, look: null, signin: "acme" }));
+    const { router } = renderRoutes([{ path: "/o/:short", element: <p>Branded page</p> }, ...routes], { path: "/call-logs?q=1", me: null });
+    expect(await screen.findByText("Branded page")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/o/acme");
+    expect(new URLSearchParams(router.state.location.search).get("next")).toBe("/call-logs?q=1");
+  });
+});
