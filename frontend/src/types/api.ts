@@ -177,7 +177,7 @@ export interface TransferAttempt {
   contact?: string | null;
   /** A takeover from the dashboard: who pressed it, and whether it went to the fallback or their own phone. */
   by?: string | null;
-  reason?: "fallback" | "taken" | null;
+  reason?: "fallback" | "taken" | "sent" | null;
   /** When it happened (ISO 8601, UTC). */
   at?: string | null;
 }
@@ -1100,6 +1100,33 @@ export interface LiveCallOptions {
   can_take: boolean;
   /** Their own extension there; null when they haven't one. */
   extension: string | null;
+  /** Departments and people a call may be sent on to (empty when they may not, or the organisation has it off). */
+  destinations: LiveCallDestination[];
+}
+
+/** GET /api/call-logs/hung-up: a caller who hung up early in the last hour and hasn't been rung back. */
+export interface HungUpCall {
+  id: number;
+  tenant_id: number;
+  caller_id: string;
+  caller_name: string | null;
+  caller_company: string | null;
+  started_at: string;
+  duration_seconds: number;
+}
+
+export interface LiveCallDestination {
+  name: string;
+  extension: string;
+  kind: "department" | "person";
+}
+
+/** GET /api/live-calls/context: what is known about each live caller, by call. Counts are null when the person may
+ * not read the call log or the number is withheld. */
+export interface LiveCallContext {
+  contact_name: string | null;
+  calls_this_week: number | null;
+  open_messages: number | null;
 }
 
 /** PUT /api/tenants/{id}/members/{user_id}/account: account stewards only. */

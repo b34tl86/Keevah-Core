@@ -54,7 +54,8 @@ class CallLog(Base):
     action_items: Mapped[list[str] | None] = mapped_column(EncryptedJSON)
     callback_number: Mapped[str | None] = mapped_column(String(64))
     voicemail_message: Mapped[str | None] = mapped_column(EncryptedText)
-    # When staff rang the caller back about a voicemail; null while the message is still waiting.
+    # When staff rang the caller back about a voicemail, or dealt with a caller who hung up early (reception view);
+    # null while it is still waiting.
     returned_at: Mapped[datetime | None]
     # A call placed from the settings page to try the set-up; never counted in usage, messages or the board.
     is_test: Mapped[bool] = mapped_column(default=False)

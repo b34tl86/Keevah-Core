@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { BellIcon } from "lucide-react";
+import { BellIcon, KeyboardIcon, MonitorIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, Navigate, useSearchParams } from "react-router";
 import { useUser } from "@/auth/auth";
@@ -13,7 +13,11 @@ import { useNow } from "@/hooks/use-now";
 import { can } from "@/lib/capabilities";
 import { clockIn, dayLineIn, parseUtc, pluralize } from "@/lib/format";
 import { useAlertPrefs } from "./alert-prefs";
+import { liveContextQuery } from "./api";
+import { BigScreen } from "./BigScreen";
+import { HungUp } from "./HungUp";
 import { ReceptionCall } from "./ReceptionCall";
+import { ShortcutHelp, useReceptionShortcuts, useShortcutHelp } from "./shortcuts";
 import { ViewSwitch } from "./ViewSwitch";
 import { setHomeView } from "./home-view";
 import { receptionOrder, waitLevel, waitSeconds } from "./wait";
@@ -40,6 +44,10 @@ function Reception() {
   const ordered = useMemo(() => receptionOrder(live.calls, now), [live.calls, now]);
   const selected = ordered.find((c) => c.call_uuid === open) ?? null;
   const [prefs] = useAlertPrefs(user);
+  const context = useQuery({ ...liveContextQuery(tenantId), enabled: tenantId !== undefined && live.calls.length > 0 });
+  const help = useShortcutHelp();
+  const [bigScreen, setBigScreen] = useState(false);
+  useReceptionShortcuts(help.show);
   const urgent = ordered.filter((c) => c.needs_attention).length;
   const red = ordered.filter((c) => waitLevel(c, waitSeconds(c, now)) === "red").length;
 
@@ -64,6 +72,22 @@ function Reception() {
               <BellIcon className="size-4" aria-hidden="true" />
               Alerts: {alertsOn || "off"}
             </Link>
+            <button
+              type="button"
+              onClick={help.show}
+              className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
+            >
+              <KeyboardIcon className="size-4" aria-hidden="true" />
+              Shortcuts
+            </button>
+            <button
+              type="button"
+              onClick={() => setBigScreen(true)}
+              className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
+            >
+              <MonitorIcon className="size-4" aria-hidden="true" />
+              Big screen
+            </button>
             <ViewSwitch current="reception" />
           </div>
         }
@@ -88,7 +112,7 @@ function Reception() {
           <ul className="space-y-2.5">
             {ordered.map((call) => (
               <li key={call.call_uuid}>
-                <ReceptionCall call={call} onOpen={() => setOpen(call.call_uuid)} />
+                <ReceptionCall call={call} context={context.data?.[call.call_uuid]} onOpen={() => setOpen(call.call_uuid)} />
               </li>
             ))}
           </ul>
@@ -100,6 +124,8 @@ function Reception() {
         )}
       </section>
 
+      {can(user, "calls.view") && <HungUp tenantId={tenantId} />}
+
       <div className="grid gap-8 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
         <MessagesToReturn scope={{ tenant_id: tenantId }} zone={zone} canMark={can(user, "calls.mark_returned")} />
         {user.active?.appointments_enabled && can(user, "appointments.view") && tenantId !== undefined && (
@@ -107,6 +133,8 @@ function Reception() {
         )}
       </div>
 
+      {bigScreen && <BigScreen calls={live.calls} onClose={() => setBigScreen(false)} />}
+      <ShortcutHelp open={help.open} onOpenChange={help.setOpen} />
       <LiveCallDialog call={selected} open={selected !== null} onOpenChange={(o) => !o && setOpen(null)} />
     </div>
   );

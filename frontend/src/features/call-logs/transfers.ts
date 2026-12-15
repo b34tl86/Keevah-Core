@@ -50,8 +50,11 @@ function describeDialOut({ dialled, contact, person }: TransferAttempt): string 
  */
 function describeTakeover({ by, reason, outcome, at }: TransferAttempt): string {
   const who = by || "A colleague";
-  const fallback = reason !== "taken";
   const when = at ? ` at ${formatTime(at)}` : "";
+  if (reason === "sent") {
+    return outcome === "put_through" ? `Sent on by ${who}${when}` : `${who} tried to send it on · no answer`;
+  }
+  const fallback = reason !== "taken";
   if (outcome === "put_through") return fallback ? `Sent to the fallback by ${who}${when}` : `Taken by ${who}${when}`;
   return fallback ? `${who} tried to send it to the fallback · no answer` : `${who} tried to take it · no answer`;
 }

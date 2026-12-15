@@ -21,6 +21,7 @@ const OPTIONS: LiveCallOptions = {
   fallback_extension: "100",
   can_take: false,
   extension: null,
+  destinations: [],
 };
 
 function mockApi(options: Partial<LiveCallOptions> = {}, answer: object | number = { result: "put_through", extension: "100" }) {
