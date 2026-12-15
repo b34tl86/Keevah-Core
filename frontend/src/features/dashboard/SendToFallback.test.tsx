@@ -46,7 +46,7 @@ describe("Send to fallback", () => {
     const sent = mockApi();
     const { user } = renderDialog();
 
-    await user.click(await screen.findByRole("button", { name: "Send to fallback (ext 100)" }));
+    await user.click(await screen.findByRole("button", { name: "Send to fallback" }));
     const confirm = await screen.findByRole("alertdialog", { name: "Send this call to the fallback extension?" });
     expect(confirm).toHaveTextContent("connected once someone answers");
     await user.click(within(confirm).getByRole("button", { name: "Send to 100" }));
@@ -60,7 +60,7 @@ describe("Send to fallback", () => {
   it("can be called off at the question", async () => {
     const sent = mockApi();
     const { user } = renderDialog();
-    await user.click(await screen.findByRole("button", { name: "Send to fallback (ext 100)" }));
+    await user.click(await screen.findByRole("button", { name: "Send to fallback" }));
     await user.click(await screen.findByRole("button", { name: "Keep with Keeva" }));
     expect(sent).toEqual([]);
   });
@@ -68,7 +68,7 @@ describe("Send to fallback", () => {
   it("says when nobody answered, and that Keeva has the caller again", async () => {
     mockApi({}, { result: "no_answer", extension: "100" });
     const { user } = renderDialog();
-    await user.click(await screen.findByRole("button", { name: "Send to fallback (ext 100)" }));
+    await user.click(await screen.findByRole("button", { name: "Send to fallback" }));
     await user.click(await screen.findByRole("button", { name: "Send to 100" }));
     expect(await screen.findByText(/Nobody answered extension 100\. Keeva is back with the caller/)).toBeInTheDocument();
   });
@@ -76,7 +76,7 @@ describe("Send to fallback", () => {
   it("shows the reason when it can't be done", async () => {
     mockApi({}, 409);
     const { user } = renderDialog();
-    await user.click(await screen.findByRole("button", { name: "Send to fallback (ext 100)" }));
+    await user.click(await screen.findByRole("button", { name: "Send to fallback" }));
     await user.click(await screen.findByRole("button", { name: "Send to 100" }));
     expect(await screen.findByText(/already putting this call through/)).toBeInTheDocument();
   });
@@ -104,10 +104,18 @@ describe("Send to fallback", () => {
     expect(screen.queryByRole("button", { name: /Send to fallback/ })).not.toBeInTheDocument();
   });
 
+  it("isn't offered when the fallback is your own extension, as it would only be a second Take call", async () => {
+    mockApi({ extension: "100", can_take: true });
+    renderDialog();
+    await screen.findByRole("button", { name: "Take call" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByRole("button", { name: /Send to fallback/ })).not.toBeInTheDocument();
+  });
+
   it("says who is already putting the call through", async () => {
     mockApi();
     renderDialog({ ...CALL, taken_by: "Alex Kim" });
-    expect(await screen.findByRole("button", { name: "Send to fallback (ext 100)" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Send to fallback" })).toBeDisabled();
     expect(screen.getByText("Alex Kim is putting this call through.")).toBeInTheDocument();
     expect(screen.getByText("Being put through by").nextElementSibling).toHaveTextContent("Alex Kim");
   });

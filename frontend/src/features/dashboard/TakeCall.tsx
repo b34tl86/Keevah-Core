@@ -137,6 +137,7 @@ export function TakeCall({ call, compact = false }: { call: LiveCall; compact?: 
       <Button
         type="button"
         data-action="take"
+        title={extension ? `Rings your phone, ext ${extension}` : undefined}
         className="w-full sm:w-auto"
         disabled={take.isPending || someoneElse || call.status === "transferring"}
         onClick={() => (extension ? take.mutate() : setAsking(true))}
@@ -146,7 +147,7 @@ export function TakeCall({ call, compact = false }: { call: LiveCall; compact?: 
         ) : (
           <PhoneIncomingIcon data-icon="inline-start" aria-hidden="true" />
         )}
-        {take.isPending ? `Ringing your phone (ext ${extension})…` : extension ? `Take call (ext ${extension})` : "Take call"}
+        {take.isPending ? `Ringing your phone (ext ${extension})…` : "Take call"}
       </Button>
       <p role="status" aria-live="polite" className="text-xs text-muted-foreground">
         {take.isPending ? "Keeva has told the caller she's putting them through. Answer your phone to take the call." : null}

@@ -52,7 +52,8 @@ export function SendToFallback({ call }: { call: LiveCall }) {
   });
 
   const extension = options.data?.fallback_extension;
-  if (!options.data?.can_send_to_fallback || !extension) return null;
+  // The fallback is your own phone: it would only be a second "Take call", so it isn't offered.
+  if (!options.data?.can_send_to_fallback || !extension || extension === options.data.extension) return null;
   const someoneElse = call.taken_by && !send.isPending;
 
   return (
@@ -61,6 +62,7 @@ export function SendToFallback({ call }: { call: LiveCall }) {
         type="button"
         variant="outline"
         data-action="fallback"
+        title={`Rings extension ${extension}`}
         className="w-full sm:w-auto"
         disabled={send.isPending || Boolean(someoneElse) || call.status === "transferring"}
         onClick={() => setConfirming(true)}
@@ -70,7 +72,7 @@ export function SendToFallback({ call }: { call: LiveCall }) {
         ) : (
           <PhoneForwardedIcon data-icon="inline-start" aria-hidden="true" />
         )}
-        {send.isPending ? `Ringing extension ${extension}…` : `Send to fallback (ext ${extension})`}
+        {send.isPending ? `Ringing extension ${extension}…` : "Send to fallback"}
       </Button>
       <p role="status" aria-live="polite" className="text-xs text-muted-foreground">
         {send.isPending
