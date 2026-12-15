@@ -21,7 +21,7 @@ log = logging.getLogger(__name__)
 
 MEETING_CONTEXT = "keevah-meeting"
 ROOM_VARIABLE = "KEEVAH_MEETING_ROOM"
-NOTES_VARIABLE = "KEEVAH_NOTES_UUID"
+NOTES_VARIABLE = "_KEEVAH_NOTES_UUID"  # the underscore makes it inheritable: the other half of the Local channel reads ${KEEVAH_NOTES_UUID}
 ROOM_PREFIX = "keevah-"
 _NO_ROOM = ("no active conferences", "no conference by that name")
 
@@ -148,7 +148,7 @@ class AsteriskRooms:
         return channel_id
 
     async def members(self, room: str) -> list[RoomMember] | None:
-        """Who is in the room: []for a room nobody is in (or that is gone), None when Asterisk couldn't say."""
+        """Who is in the room: [] for a room nobody is in (or that is gone), None when Asterisk couldn't say."""
         if not room or not _SAFE_TOKEN.match(room):
             return None
         try:

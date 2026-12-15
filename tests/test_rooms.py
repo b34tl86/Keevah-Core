@@ -290,7 +290,7 @@ async def test_add_keeva_originates_a_local_leg_into_the_room():
     (originate,) = sent(server, "Originate")
     assert originate["Channel"] == "Local/keeva@keevah-meeting/n"
     assert (originate["Application"], originate["Data"]) == ("ConfBridge", ROOM)
-    assert originate["Variable"] == f"KEEVAH_NOTES_UUID={NOTES}"
+    assert originate["Variable"] == f"_KEEVAH_NOTES_UUID={NOTES}"
     assert leg == originate["ChannelId"] and leg
     await server.stop()
 

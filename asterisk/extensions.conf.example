@@ -138,6 +138,7 @@ exten => join,1,GotoIf($["${KEEVAH_MEETING_ROOM}" = ""]?done)
 ; keeva   Keeva's own leg (AMI Originate of Local/keeva@keevah-meeting/n with ConfBridge as its application and
 ;         KEEVAH_NOTES_UUID set). One half of the Local channel is in the room; this half carries the room's
 ;         audio to Keeva's notes session over AudioSocket and back. When either side ends, so does the leg.
+;         The variable is sent as _KEEVAH_NOTES_UUID (with the underscore) so this half of the Local channel can read it.
 exten => keeva,1,NoOp(Keeva taking notes)
  same => n,AudioSocket(${KEEVAH_NOTES_UUID},127.0.0.1:9092)
  same => n,Hangup()
