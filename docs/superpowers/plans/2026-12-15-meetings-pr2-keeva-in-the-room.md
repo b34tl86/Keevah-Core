@@ -38,11 +38,11 @@
 ### Task 1: The "keeva" person, "phone" requests and the notes record (shared types)
 
 **Files:**
-- Modify: `telephony/meetings.py` (`Target.kind` :77, `Person.kind` :89, `Meeting.record()` :155, `Meeting.live()` :149), `backend/schemas/call_log.py` (`MeetingPerson.kind` :80, `MeetingRecord` :96), `backend/schemas/internal.py` (`LivePerson.kind` :113, `StaffPerson` :18), `frontend/src/types/api.ts`
+- Modify: `telephony/meetings.py` (`Target.kind` :77, `Person.kind` :89, `Meeting.record()` :155, `Meeting.live()` :149), `backend/schemas/call_log.py` (`MeetingPerson.kind` :80, `MeetingRecord` :96), `backend/schemas/internal.py` (`LivePerson.kind` :113), `frontend/src/types/api.ts`
 - Test: `tests/test_meeting_record.py`, `tests/test_meetings.py`
 
 **Interfaces:**
-- Produces: `PersonKind` includes `"keeva"`; `Meeting.via: Literal["dashboard","phone"]` (new field, default `"dashboard"`) used by `record()`; `MeetingRecord` gains `notes: bool = False`, `notes_started_at: datetime | None`, `notes_ended_reason: Literal["asked","limit","meeting_ended","failed"] | None`, `email: Literal["sent","no_address","no_tls","not_allowed","failed"] | None`; `StaffPerson.email: str | None = None`.
+- Produces: `PersonKind` includes `"keeva"`; `Meeting.via: Literal["dashboard","phone"]` (new field, default `"dashboard"`) used by `record()`; `Meeting` gains `via`, `asked_by_extension: str | None` (the staff extension for a phone request) and `notes_requested: bool = False` (set when notes are asked for, before anyone enters, so the notice plays); `MeetingRecord` gains `asked_by_extension: str | None`, `notes: bool = False`, `notes_started_at: datetime | None`, `notes_ended_reason: Literal["asked","limit","meeting_ended","failed"] | None`, `email: Literal["sent","no_address","no_tls","not_allowed","failed"] | None`. Telephony never receives an email address; Task 9 resolves it in the backend from `tenant.staff_directory` by `asked_by_extension`.
 - Rule change: `_tick`'s "at most one person left" counts only people whose `kind != "keeva"`; `Meeting.max_people` counting excludes Keeva (the dialplan backstop stays 11).
 
 - [ ] **Step 1: Failing tests** in `tests/test_meetings.py`: `test_a_meeting_with_only_keeva_left_ends` (people: one human `left`, Keeva `in` → `_tick` closes as `last_left`); `test_keeva_does_not_count_toward_the_people_limit`. In `tests/test_meeting_record.py`: `test_record_carries_via_and_notes_fields`.
@@ -85,11 +85,11 @@
 ### Task 4: The notice for each joiner
 
 **Files:**
-- Modify: `backend/services/ai_notice.py` (record the meeting notice: `meeting_notice_text()`, `meeting_notice_key(voice, model)`), `backend/schemas/internal.py` + `internal.py` (`TelephonyConfig.meeting_notice_key`), `telephony/notice.py` (no change expected; `load(key, notice_dir)`), `telephony/service.py` (a `/meeting-notice` FastAGI step and an AudioSocket that plays the PCM then closes), `asterisk/extensions.conf.example` (`[keevah-meeting]` `s` exten: after `consult-result` accepts and before `join`, `AGI(.../meeting-notice,${KEEVAH_MEETING_ID})` then `TryExec(AudioSocket(${KEEVAH_NOTICE_UUID},127.0.0.1:9092))`)
+- Modify: `backend/services/ai_notice.py` (record the meeting notice: `meeting_notice_text()`, `meeting_notice_key(voice, model)`), `backend/schemas/internal.py` + `internal.py` (`TelephonyConfig.meeting_notice_key`), `telephony/notice.py` (no change expected; `load(key, notice_dir)`), `telephony/service.py` (a `/meeting-notice` FastAGI step and an AudioSocket that plays the PCM then closes), `asterisk/extensions.conf.example` (`[keevah-meeting]` `s` exten: after `consult-result` accepts and before `join`, `AGI(.../meeting-notice,${KEEVAH_MEETING_ROOM})` then `TryExec(AudioSocket(${KEEVAH_NOTICE_UUID},127.0.0.1:9092))`; the same two lines also go at the top of the `join` exten, so a caller moved in by Redirect hears it too. Confirm `KEEVAH_MEETING_ROOM` is set on legs started by `rooms.ring_in` and add it to the Originate `Variable` list if not)
 - Test: `tests/test_ai_notice.py`, `tests/test_meeting_service.py`
 
 **Interfaces:**
-- Produces: `FastAGI /meeting-notice` sets `KEEVAH_NOTICE_UUID` only when the meeting has notes on; the AudioSocket for that uuid writes `notice.load(key, dir)` as audio frames (as `_play_blocked_message` does) and closes. A caller moved into the room by `admit_caller` hears it too (Task 8 covers the phone starter, who hears it before the room opens).
+- Produces: `FastAGI /meeting-notice` derives the call_uuid from the room name and sets `KEEVAH_NOTICE_UUID` only when `Meeting.notes_requested` is true; the AudioSocket for that uuid writes `notice.load(key, dir)` as audio frames (as `_play_blocked_message` does) and closes. A caller moved into the room hears it through the `join` exten; for notes asked for at the start, `notes_requested` is set before `admit_caller` so the starter hears it.
 - Notes switched on mid-meeting: no AudioSocket; Keeva says the fixed line herself when she joins (Task 5).
 
 - [ ] **Step 1: Failing tests:** `test_the_meeting_notice_is_recorded_with_the_exact_text`; `test_a_leg_joining_a_meeting_with_notes_hears_the_notice`; `test_a_leg_joining_a_meeting_without_notes_hears_nothing`.
@@ -176,7 +176,7 @@
 
 **Interfaces:**
 - Produces:
-  - Recipient: for `via="dashboard"`, the member's account email (`asked_by_user_id` → `User.email`); for `via="phone"`, the staff directory entry's `email` for `asked_by`, accepted only when `_StaffGate.problem(person)` is empty.
+  - Recipient: for `via="dashboard"`, the member's account email (`asked_by_user_id` → `User.email`); for `via="phone"`, the `email` of the staff directory entry whose `extension` equals `asked_by_extension`, accepted only when `_StaffGate.problem(person)` is empty.
   - Sent only when `is_encrypted(config)`; otherwise `MeetingRecord.email = "no_tls"`. No address: `"no_address"`. Gate refused: `"not_allowed"`. SMTP error: `"failed"` plus the existing `call_logs.email_failed` audit.
   - Body: summary, action items, each person with join and leave times and how long they stayed, the total length, a link to the Call logs row. Audit `meetings.notes_sent` on success.
 
