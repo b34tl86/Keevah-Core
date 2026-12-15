@@ -246,7 +246,8 @@ class MeetingRegistry:
                         number=(ctx.caller_id or "").strip() or None, channel=ctx.channel)
         meeting = Meeting(call_uuid=ctx.call_uuid, tenant_id=ctx.tenant_id, room=room_name(ctx.call_uuid),
                           trunk=ctx.trunk, asked_by=_short(asked_by), asked_by_user_id=user_id, started_at=_utcnow(),
-                          max_people=_max_people(ctx.config), brief=dict(brief), settings=dict(settings),
+                          max_people=_max_people(ctx.config), brief=dict(brief),
+                          settings={**settings, **({"meeting_notice_key": key} if (key := ctx.config.get("meeting_notice_key")) else {})},
                           people=[caller], ring_seconds=self.timing.for_call(ctx.config).ring_timeout)
         self.meetings[ctx.call_uuid] = meeting
         self._save(meeting)

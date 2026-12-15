@@ -74,6 +74,8 @@ class TelephonyConfig(BaseModel):
     meetings_enabled: bool = False
     meetings_max_people: int = 6
     meetings_notes_minutes: int = 60
+    # The recording of the fixed notice each leg joining a meeting with notes hears; None while meetings are off.
+    meeting_notice_key: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None = None
     # Notice frustrated callers (issue #42), and what Keeva does then: "offer" a person or "transfer" at once.
     frustration_detection: bool = True
     frustration_action: Literal["offer", "transfer"] = "offer"

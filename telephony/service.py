@@ -37,7 +37,7 @@ from telephony.consult import ACCEPTED, DECLINED, ConsultContext, ConsultResult,
 from telephony.control import serve_control
 from telephony.fastagi import HANGUP, TEST_TOKEN_KEY, serve_fastagi
 from telephony.meetings import MeetingRegistry, Target
-from telephony.rooms import Rooms
+from telephony.rooms import Rooms, room_call_uuid
 from telephony.staff_calls import UNAVAILABLE, match_call
 
 log = logging.getLogger(__name__)
@@ -87,6 +87,7 @@ class TelephonyService:
         self.consult_bridge_factory = consult_bridge_factory
         self.consults: dict[str, ConsultContext] = {}  # consult_id -> its warm transfer's question to a colleague
         self._consult_audio: dict[str, tuple[ConsultContext, float]] = {}  # leg AudioSocket UUID -> (consult, when)
+        self._notice_audio: dict[str, tuple[bytes, float]] = {}  # a meeting notice's AudioSocket UUID -> (audio, when)
         self._direct_audio: dict[str, float] = {}  # a takeover leg's AudioSocket UUID -> when; closed at once
         self.sessions: dict[str, CallSession] = {}  # call_uuid -> the call in progress, for commands from the dashboard
         # Calls that became meetings (#57): their legs use this service's consults, and a record the backend didn't
@@ -202,6 +203,8 @@ class TelephonyService:
             del self._consult_audio[audio_uuid]
         for audio_uuid in [u for u, t in self._direct_audio.items() if t < cutoff]:
             del self._direct_audio[audio_uuid]
+        for audio_uuid in [u for u, (_, t) in self._notice_audio.items() if t < cutoff]:
+            del self._notice_audio[audio_uuid]
         for consult_id in [i for i, c in self.consults.items() if c.created_at < now - CONSULT_TTL_SECONDS]:
             self.close_consult(consult_id)
 
@@ -263,6 +266,46 @@ class TelephonyService:
                 log.warning("Call %s: Asterisk was slow to mark the caller to hang up after the transfer",
                             consult.call_uuid)
         return {"KEEVAH_CONSULT_RESULT": answer}
+
+    async def meeting_notice(self, env: dict[str, str]) -> dict[str, str]:
+        """AGI /meeting-notice, for a leg about to join a meeting's room: KEEVAH_NOTICE_UUID, the AudioSocket that plays
+        the fixed notice, only when notes were asked for before it joined and the recording is there. Otherwise nothing
+        is set and the leg joins in silence (notes switched on later are announced by Keeva herself)."""
+        meeting = None
+        if self.meetings is not None and (call_uuid := room_call_uuid(env.get("agi_arg_1", ""))):
+            meeting = self.meetings.meetings.get(call_uuid)
+        key = meeting.settings.get("meeting_notice_key") if meeting is not None else None
+        if meeting is None or not meeting.notes_requested or not key or self.notice_dir is None:
+            return {}
+        recording = await asyncio.to_thread(notice.load, key, self.notice_dir)
+        if recording is None:
+            log.warning("Call %s: the meeting notice recording isn't available; the leg joins without it",
+                        meeting.call_uuid)
+            return {}
+        self._prune()
+        audio_uuid = str(uuid.uuid4())
+        self._notice_audio[audio_uuid] = (recording, time.monotonic())
+        return {"KEEVAH_NOTICE_UUID": audio_uuid}
+
+    async def _play_meeting_notice(self, audio: bytes, writer: asyncio.StreamWriter,
+                                   reader: asyncio.StreamReader) -> None:
+        """The meeting notice to the leg that is about to join, then the socket closes and the dialplan carries on."""
+        gone = asyncio.create_task(_until_hang_up(reader))
+        loop = asyncio.get_running_loop()
+        tick = self.timing.frame_interval
+        next_tick = loop.time()
+        try:
+            for start in range(0, len(audio), FRAME_BYTES):
+                if gone.done():
+                    break
+                next_tick += tick
+                await asyncio.sleep(max(0.0, next_tick - loop.time()))
+                writer.write(encode_frame(KIND_AUDIO, audio[start:start + FRAME_BYTES].ljust(FRAME_BYTES, b"\x00")))
+                await writer.drain()
+        except ConnectionError:
+            pass
+        finally:
+            gone.cancel()
 
     async def _run_consult(self, consult: ConsultContext, reader: asyncio.StreamReader,
                            writer: asyncio.StreamWriter) -> None:
@@ -381,6 +424,10 @@ class TelephonyService:
                 notes = self.meetings.notes.pop(call_uuid, None) if self.meetings is not None else None
                 if notes is not None:
                     await notes.run(reader, writer)  # Keeva's own leg in a meeting's room
+                    return
+                said = self._notice_audio.pop(call_uuid, None)
+                if said is not None:
+                    await self._play_meeting_notice(said[0], writer, reader)
                     return
                 if self._direct_audio.pop(call_uuid, None) is not None:
                     return  # a takeover's leg: nothing to say, so its audio ends and the dialplan bridges the caller
@@ -547,7 +594,8 @@ class TelephonyService:
                     audiosocket_host: str, audiosocket_port: int, *, control_port: int | None = None,
                     control_secret: str = "") -> list[asyncio.Server]:
         agi = await serve_fastagi(fastagi_host, fastagi_port, self.register, call_ended=self.call_ended,
-                                  consult=self.consult_started, consult_result=self.consult_result)
+                                  consult=self.consult_started, consult_result=self.consult_result,
+                                  meeting_notice=self.meeting_notice)
         audio = await asyncio.start_server(self.handle_audiosocket, audiosocket_host, audiosocket_port)
         self._agi_server = agi
         servers = [agi, audio]

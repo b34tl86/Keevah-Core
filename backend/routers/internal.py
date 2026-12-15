@@ -154,6 +154,8 @@ def telephony_config(tenant_id: int, request: Request, caller: str | None = Quer
         if tenant.dial_out_enabled else [],
         meetings_enabled=bool(tenant.meetings_enabled), meetings_max_people=tenant.meetings_max_people or 6,
         meetings_notes_minutes=tenant.meetings_notes_minutes or 60,
+        meeting_notice_key=ai_notice.meeting_notice_key(tenant.ai_voice or ai_notice.DEFAULT_VOICE, models.live_model)
+        if tenant.meetings_enabled else None,
         frustration_detection=tenant.frustration_detection is not False,
         frustration_action="transfer" if tenant.frustration_action == "transfer" else "offer",
         ring_seconds=tenant.ring_seconds, max_call_minutes=tenant.max_call_minutes,

@@ -115,9 +115,10 @@ exten => _X!,1,NoOp(Fallback transfer of ${CALLERID(num)} to ${EXTEN})
 ;   s     The person the telephony service rang (AMI Originate; KEEVAH_CONSULT_ID and KEEVAH_MEETING_ROOM
 ;         are set on their leg). Like [keevah-consult]: /consult and AudioSocket() let the AI ask them,
 ;         /consult-result says "accept" only for a yes while the meeting is still open, and anything else
-;         hangs their leg up. Nobody joins a room without a yes.
+;         hangs their leg up. Nobody joins a room without a yes. A yes goes on to join.
 ;   join  A leg already on the call (the caller, or the staff member's own phone) is AMI-Redirected here
-;         with KEEVAH_MEETING_ROOM set, and joins the room.
+;         with KEEVAH_MEETING_ROOM set, and joins the room. When notes are on, it first hears the notice
+;         that Keeva, an AI assistant, is taking notes (AGI /meeting-notice, then its AudioSocket).
 ; The room holds 11 people at most (Keevah's limit is lower: Settings > Receptionist). It plays music on
 ; hold while it has one person and says nothing when people come and go. When the room is empty,
 ; ConfBridge ends and so does the leg.
@@ -130,6 +131,8 @@ exten => s,1,NoOp(Meeting: asking before joining ${KEEVAH_MEETING_ROOM})
  same => n,GotoIf($["${KEEVAH_CONSULT_RESULT}" = "accept"]?join,1)
  same => n,Hangup()
 exten => join,1,GotoIf($["${KEEVAH_MEETING_ROOM}" = ""]?done)
+ same => n,AGI(agi://127.0.0.1:4573/meeting-notice,${KEEVAH_MEETING_ROOM})
+ same => n,TryExec(AudioSocket(${KEEVAH_NOTICE_UUID},127.0.0.1:9092))
  same => n,Set(CONFBRIDGE(bridge,max_members)=11)
  same => n,Set(CONFBRIDGE(user,music_on_hold_when_empty)=yes)
  same => n,Set(CONFBRIDGE(user,announce_user_count)=no)

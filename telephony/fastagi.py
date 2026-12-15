@@ -15,6 +15,8 @@ ENDED_PATH = "/ended"
 # A warm transfer's colleague leg ([keevah-consult]): its AudioSocket UUID, then whether to Bridge the caller in.
 CONSULT_PATH = "/consult"
 CONSULT_RESULT_PATH = "/consult-result"
+# A leg joining a meeting's room: the notice it hears first, when notes are on (#57).
+MEETING_NOTICE_PATH = "/meeting-notice"
 _SAFE_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _SAFE_VALUE = re.compile(r"^[A-Za-z0-9_.:@+\-]{0,200}$")
 # A test call's one-off token: Keevah's Originate puts it in KEEVAH_TEST on the channel it rings.
@@ -70,7 +72,7 @@ async def _test_token(reader: asyncio.StreamReader, writer: asyncio.StreamWriter
 
 async def _handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, register: Registrar,
                   call_ended: Registrar | None = None, consult: Registrar | None = None,
-                  consult_result: Registrar | None = None) -> None:
+                  consult_result: Registrar | None = None, meeting_notice: Registrar | None = None) -> None:
     try:
         env = await _read_env(reader)
         path = urlparse(env.get("agi_request", "")).path
@@ -91,6 +93,13 @@ async def _handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, re
             except Exception:
                 log.exception("FastAGI %s failed; hanging up the colleague's leg", path)
                 variables = {HANGUP: "1"}
+        elif path == MEETING_NOTICE_PATH:
+            # Never a call of its own, and never a reason to keep a leg out of the room: any failure plays nothing.
+            try:
+                variables = await meeting_notice(env) if meeting_notice else {}
+            except Exception:
+                log.exception("FastAGI /meeting-notice failed; the leg joins without the notice")
+                variables = {}
         else:
             env.pop(TEST_TOKEN_KEY, None)  # only ever from the channel variable
             if token := await _test_token(reader, writer):
@@ -128,8 +137,10 @@ async def _handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, re
 
 async def serve_fastagi(host: str, port: int, register: Registrar,
                         call_ended: Registrar | None = None, consult: Registrar | None = None,
-                        consult_result: Registrar | None = None) -> asyncio.Server:
+                        consult_result: Registrar | None = None,
+                        meeting_notice: Registrar | None = None) -> asyncio.Server:
     """`register` answers agi://.../session (a new call); `call_ended` answers agi://.../ended; `consult` and
     `consult_result` answer a warm transfer's agi://.../consult and agi://.../consult-result."""
-    return await asyncio.start_server(lambda r, w: _handle(r, w, register, call_ended, consult, consult_result),
+    return await asyncio.start_server(lambda r, w: _handle(r, w, register, call_ended, consult, consult_result,
+                                                         meeting_notice),
                                       host, port)

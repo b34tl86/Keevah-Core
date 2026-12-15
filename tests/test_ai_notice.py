@@ -737,3 +737,30 @@ def test_lookalike_apostrophes_in_a_saved_wording_take_the_rule(apostrophe):
 def test_an_organisation_already_ending_in_apostrophe_s_is_not_given_another():
     saved = "{organisation}'s AI assistant. This call is recorded."
     assert ai_notice.fill(saved, "Lloyd's", None).startswith("Lloyd's AI assistant")
+
+
+# ------------------------------------------------------------------ the meeting notice (#57)
+
+
+def test_the_meeting_notice_is_recorded_with_the_exact_text(db, tenant, synth):
+    assert ai_notice.meeting_notice_text() == "Keeva, an AI assistant, is taking notes on this call."
+    key = ai_notice.meeting_notice_key("Aoede", "m")
+    assert key == ai_notice.key("Keeva, an AI assistant, is taking notes on this call.", "Aoede", "m")
+    # Kept and recorded for an organisation with meetings on; one without them has no use for it.
+    assert key not in [n.key for n in ai_notice.wanted(db)]
+    tenant.meetings_enabled = True
+    db.commit()
+    wanted = [n for n in ai_notice.wanted(db) if n.text == ai_notice.meeting_notice_text()]
+    assert [(n.voice, n.model) for n in wanted] == [(tenant.ai_voice or "Aoede", live_model())]
+    asyncio.run(ai_notice.ensure_all(wanted))
+    assert synth == [(ai_notice.meeting_notice_text(), wanted[0].voice, wanted[0].model)]
+    assert ai_notice.audio_ready(wanted[0].key)
+
+
+def test_the_telephony_config_carries_the_meeting_notice_key(client, db, tenant):
+    body = client.get(f"/internal/config/{tenant.id}", headers=SECRET).json()
+    assert body["meeting_notice_key"] is None  # meetings are off
+    tenant.meetings_enabled = True
+    db.commit()
+    body = client.get(f"/internal/config/{tenant.id}", headers=SECRET).json()
+    assert body["meeting_notice_key"] == ai_notice.meeting_notice_key(tenant.ai_voice or "Aoede", live_model())

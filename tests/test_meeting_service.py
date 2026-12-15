@@ -247,3 +247,85 @@ async def test_an_audiosocket_for_a_notes_uuid_goes_to_its_session(tmp_path):
     writer = FakeWriter()
     await asyncio.wait_for(service.handle_audiosocket(reader, writer), 3)
     assert ran == [(reader, writer)] and notes_uuid not in service.meetings.notes
+
+
+# ------------------------------------------------------------------ the notice each joiner hears (#57)
+
+
+async def _notice_exchange(service, room, *, write=b"") -> dict:
+    from telephony.fastagi import serve_fastagi
+
+    async def nothing(env):
+        return {}
+
+    server = await serve_fastagi("127.0.0.1", 0, nothing, meeting_notice=service.meeting_notice)
+    port = server.sockets[0].getsockname()[1]
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(f"agi_request: agi://127.0.0.1:4573/meeting-notice\nagi_arg_1: {room}\n\n".encode())
+    await writer.drain()
+    variables = {}
+    while line := await asyncio.wait_for(reader.readline(), 3):
+        text = line.decode().strip()
+        if text.startswith("SET VARIABLE"):
+            _, _, name, value = text.split(" ", 3)
+            variables[name] = value.strip('"')
+        writer.write(b"200 result=1\n")
+        await writer.drain()
+    writer.close()
+    server.close()
+    await server.wait_closed()
+    return variables
+
+
+def _recorded(tmp_path) -> str:
+    from backend.services import ai_notice
+
+    key = ai_notice.meeting_notice_key("Aoede", "m")
+    (tmp_path / "notices").mkdir(exist_ok=True)
+    (tmp_path / "notices" / f"{key}.pcm").write_bytes(b"\x10\x00" * 4800)
+    return key
+
+
+def _service_with_meeting(tmp_path, *, notes: bool, key: str | None):
+    from telephony.meetings import Meeting
+
+    service, _, _ = make_service(tmp_path)
+    service.notice_dir = tmp_path / "notices"
+    meeting = Meeting(call_uuid=UUID, tenant_id=7, room=f"keevah-{UUID}", trunk="acme-pbx", asked_by="Sam Lee",
+                      asked_by_user_id=5, started_at=datetime(2026, 12, 15, 10, 0), max_people=6, brief={},
+                      settings={"meeting_notice_key": key} if key else {}, notes_requested=notes)
+    service.meetings.meetings[UUID] = meeting
+    return service
+
+
+async def test_a_leg_joining_a_meeting_with_notes_hears_the_notice(tmp_path):
+    service = _service_with_meeting(tmp_path, notes=True, key=_recorded(tmp_path))
+    variables = await _notice_exchange(service, f"keevah-{UUID}")
+    audio_uuid = variables["KEEVAH_NOTICE_UUID"]
+    reader = asyncio.StreamReader()
+    reader.feed_data(encode_frame(KIND_UUID, uuid.UUID(audio_uuid).bytes))
+    writer = FakeWriter()
+    await asyncio.wait_for(service.handle_audiosocket(reader, writer), 5)
+    assert any(writer.data) and writer.closed
+    # Once: the uuid is single use.
+    again = asyncio.StreamReader()
+    again.feed_data(encode_frame(KIND_UUID, uuid.UUID(audio_uuid).bytes))
+    quiet = FakeWriter()
+    await asyncio.wait_for(service.handle_audiosocket(again, quiet), 5)
+    assert not any(quiet.data)
+
+
+async def test_a_leg_joining_a_meeting_without_notes_hears_nothing(tmp_path):
+    service = _service_with_meeting(tmp_path, notes=False, key=_recorded(tmp_path))
+    assert await _notice_exchange(service, f"keevah-{UUID}") == {}
+    assert service._notice_audio == {}
+
+
+async def test_a_missing_recording_or_room_hears_nothing_and_the_join_goes_on(tmp_path):
+    from backend.services import ai_notice
+
+    missing = ai_notice.meeting_notice_key("Aoede", "never-recorded")
+    service = _service_with_meeting(tmp_path, notes=True, key=missing)
+    assert await _notice_exchange(service, f"keevah-{UUID}") == {}
+    assert await _notice_exchange(service, "keevah-00000000-0000-0000-0000-000000000000") == {}
+    assert await _notice_exchange(service, "somebody-elses-room") == {}
