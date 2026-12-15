@@ -111,7 +111,7 @@ class LivePerson(BaseModel):
 
     id: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{8}$")]
     label: Annotated[str, StringConstraints(max_length=80)]
-    kind: Literal["caller", "staff", "department", "outside"]
+    kind: Literal["caller", "staff", "department", "outside", "keeva"]
     state: Literal["ringing", "in", "left", "no_answer", "declined", "failed"]
     joined_at: JsonDatetime | None = None
     user_id: int | None = None

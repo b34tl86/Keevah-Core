@@ -107,7 +107,7 @@ export interface Metrics {
 export interface LivePerson {
   id: string;
   label: string;
-  kind: "caller" | "staff" | "department" | "outside";
+  kind: "caller" | "staff" | "department" | "outside" | "keeva";
   state: "ringing" | "in" | "left" | "no_answer" | "declined" | "failed";
   joined_at?: string | null;
   user_id?: number | null;
@@ -293,17 +293,22 @@ export interface CallLog {
 export interface MeetingRecord {
   asked_by: string;
   asked_by_user_id: number | null;
-  via: "dashboard";
+  via: "dashboard" | "phone";
+  asked_by_extension: string | null;
   started_at: string;
   ended_at: string;
   end_reason: "last_left" | "ended" | "lost";
   ended_by: string | null;
+  notes: boolean;
+  notes_started_at: string | null;
+  notes_ended_reason: "asked" | "limit" | "meeting_ended" | "failed" | null;
+  email: "sent" | "no_address" | "no_tls" | "not_allowed" | "failed" | null;
   people: MeetingPerson[];
 }
 
 export interface MeetingPerson {
   label: string;
-  kind: "caller" | "staff" | "department" | "outside";
+  kind: "caller" | "staff" | "department" | "outside" | "keeva";
   number: string | null;
   added_by: string | null;
   outcome: "joined" | "no_answer" | "declined" | "failed";

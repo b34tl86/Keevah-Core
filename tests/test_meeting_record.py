@@ -63,9 +63,9 @@ def test_meeting_kind_needs_a_record(client, tenant):
 @pytest.mark.parametrize("change", [
     {"people": [{"label": "", "kind": "caller", "outcome": "joined"}]},
     {"people": [{"label": "X", "kind": "caller", "outcome": "joined", "number": "abc"}]},
-    {"people": [{"label": "X", "kind": "keeva", "outcome": "joined"}]},
+    {"people": [{"label": "X", "kind": "robot", "outcome": "joined"}]},
     {"people": [{"label": "X", "kind": "caller", "outcome": "joined"}] * 31},
-    {"via": "phone"},
+    {"via": "carrier-pigeon"},
 ])
 def test_a_bad_meeting_record_is_refused(client, tenant, change):
     _ingest(client, tenant, expect=422, kind="meeting", meeting=_meeting(**change))
@@ -110,3 +110,17 @@ def test_ingest_audits_a_meeting_that_ended_by_itself(client, db, tenant):
     assert len(_audits(db)) == 1
     _ingest(client, tenant, kind="meeting", meeting=_meeting("lost"))
     assert len(_audits(db)) == 2
+
+
+def test_record_carries_via_and_notes_fields(client, admin_client, db, tenant):
+    meeting = _meeting(via="phone", asked_by_extension="1001", notes=True, notes_started_at="2026-12-08T10:01:00",
+                       notes_ended_reason="asked", email="sent")
+    meeting["people"].append({"label": "Keeva", "kind": "keeva", "outcome": "joined",
+                              "joined_at": "2026-12-08T10:01:00", "left_at": "2026-12-08T10:08:00"})
+    _ingest(client, tenant, kind="meeting", meeting=meeting)
+    row = db.scalars(select(CallLog)).one()
+    detail = admin_client.get(f"/api/call-logs/{row.id}").json()["meeting"]
+    assert detail["via"] == "phone" and detail["asked_by_extension"] == "1001" and detail["notes"] is True
+    assert detail["notes_ended_reason"] == "asked" and detail["email"] == "sent"
+    assert detail["people"][2]["kind"] == "keeva"
+    _ingest(client, tenant, expect=422, kind="meeting", meeting=_meeting(email="maybe"))

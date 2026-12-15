@@ -722,3 +722,29 @@ def test_a_state_file_round_trips():
     assert "gemini_api_key" not in again.settings and again.brief == BRIEF and again.ring_seconds == 40
     older = Meeting.from_dict({k: v for k, v in data.items() if k != "ring_seconds"})  # a file from before it
     assert older.ring_seconds is None
+
+
+# ------------------------------------------------------------------ Keeva in the room (PR 2)
+
+
+async def test_a_meeting_with_only_keeva_left_ends(rig):
+    """Keeva is not a person to talk to: with one human left, the meeting is over."""
+    meeting = await rig.open()
+    rig.registry.call_finished(UUID, call_payload())
+    caller, host = meeting.people
+    keeva = Person(id="abcd1234", label="Keeva", kind="keeva", dial=None, number=None, channel="keeva-chan",
+                   state="in")
+    meeting.people.append(keeva)
+    rig.rooms.members_by_room[ROOM] = [member(channel="PJSIP/1001-0000001", uniqueid=caller.channel),
+                                       member(channel="Local/keeva", uniqueid=keeva.channel)]
+    await until(lambda: rig.backend.ingested)
+    assert meeting.end_reason == "last_left" and host.state == "left"
+
+
+async def test_keeva_does_not_count_toward_the_people_limit(rig):
+    meeting = await rig.open(max_people=3)  # the caller and the presser are in
+    meeting.people.append(Person(id="abcd1234", label="Keeva", kind="keeva", dial=None, number=None,
+                                 channel="keeva-chan", state="in"))
+    assert await rig.registry.add(UUID, GUEST, by="Sam Lee", user_id=5) == "added"  # the third person
+    assert meeting.count("in", "ringing") == 3  # Keeva is not counted
+    assert await rig.registry.add(UUID, Target("staff", "1003", "Mona"), by="Sam Lee", user_id=5) == "full"

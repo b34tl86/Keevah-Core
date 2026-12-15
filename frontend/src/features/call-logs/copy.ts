@@ -29,6 +29,7 @@ const PERSON_KINDS: Record<MeetingPerson["kind"], string> = {
   staff: "Colleague",
   department: "Department",
   outside: "Outside number",
+  keeva: "Keeva",
 };
 export const meetingPersonKind = (person: MeetingPerson) => PERSON_KINDS[person.kind] ?? humanize(person.kind);
 

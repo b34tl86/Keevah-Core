@@ -78,7 +78,7 @@ class MeetingPerson(BaseModel):
     model_config = STRICT_INPUT
 
     label: PersonLabel
-    kind: Literal["caller", "staff", "department", "outside"]
+    kind: Literal["caller", "staff", "department", "outside", "keeva"]
     number: Annotated[str, StringConstraints(pattern=r"^[+0-9]{1,20}$")] | None = None
     added_by: ShortName | None = None
     outcome: Literal["joined", "no_answer", "declined", "failed"]
@@ -93,11 +93,16 @@ class MeetingRecord(BaseModel):
 
     asked_by: ShortName
     asked_by_user_id: int | None = None
-    via: Literal["dashboard"]
+    via: Literal["dashboard", "phone"] = "dashboard"
+    asked_by_extension: Extension | None = None
     started_at: JsonDatetime
     ended_at: JsonDatetime
     end_reason: Literal["last_left", "ended", "lost"]
     ended_by: ShortName | None = None
+    notes: bool = False
+    notes_started_at: JsonDatetime | None = None
+    notes_ended_reason: Literal["asked", "limit", "meeting_ended", "failed"] | None = None
+    email: Literal["sent", "no_address", "no_tls", "not_allowed", "failed"] | None = None
     people: Annotated[list[MeetingPerson], Field(max_length=30)]
 
 

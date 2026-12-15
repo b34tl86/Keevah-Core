@@ -86,7 +86,7 @@ class Person:
     or the caller's channel name. user_id: the dashboard user this person is (the presser), so Leave finds them."""
     id: str
     label: str
-    kind: Literal["caller", "staff", "department", "outside"]
+    kind: Literal["caller", "staff", "department", "outside", "keeva"]
     dial: str | None
     number: str | None  # the E.164 for an outside number, else the extension dialled; the caller's caller ID
     channel: str
@@ -132,6 +132,9 @@ class Meeting:
     ended_by: str | None = None
     call_payload: dict | None = field(default=None, repr=False)
     ring_seconds: int | None = None  # the organisation's ring time (None, from an older state file: the service's)
+    via: Literal["dashboard", "phone"] = "dashboard"
+    asked_by_extension: str | None = None  # the staff extension that asked, for a phone request (never an email)
+    notes_requested: bool = False  # notes were asked for, before anyone entered: the notice plays
     # This process only:
     lock: asyncio.Lock = field(init=False, repr=False, default_factory=asyncio.Lock)  # the people limit
     # Person id -> the task ringing and asking them: Drop stops one, End and discard all of them.
@@ -141,7 +144,8 @@ class Meeting:
     posted_at: float = field(init=False, repr=False, default=0.0)
 
     def count(self, *states: str) -> int:
-        return sum(p.state in states for p in self.people)
+        """People (Keeva isn't one) in any of `states`."""
+        return sum(p.state in states and p.kind != "keeva" for p in self.people)
 
     def caller(self) -> Person:
         return next(p for p in self.people if p.kind == "caller")
@@ -154,7 +158,8 @@ class Meeting:
 
     def record(self) -> dict:
         """The call log's meeting (backend MeetingRecord)."""
-        return {"asked_by": self.asked_by, "asked_by_user_id": self.asked_by_user_id, "via": "dashboard",
+        return {"asked_by": self.asked_by, "asked_by_user_id": self.asked_by_user_id, "via": self.via,
+                "asked_by_extension": self.asked_by_extension,
                 "started_at": _iso(self.started_at), "ended_at": _iso(self.ended_at or _utcnow()),
                 "end_reason": self.end_reason, "ended_by": self.ended_by,
                 "people": [p.record() for p in self.people]}
@@ -167,7 +172,8 @@ class Meeting:
                 "settings": {k: v for k, v in self.settings.items() if k not in _SECRET_SETTINGS},
                 "people": [p.to_dict() for p in self.people], "opened": self.opened,
                 "ended_at": _iso(self.ended_at), "end_reason": self.end_reason, "ended_by": self.ended_by,
-                "call_payload": self.call_payload, "ring_seconds": self.ring_seconds}
+                "call_payload": self.call_payload, "ring_seconds": self.ring_seconds, "via": self.via,
+                "asked_by_extension": self.asked_by_extension, "notes_requested": self.notes_requested}
 
     @classmethod
     def from_dict(cls, data: dict) -> Meeting:
