@@ -121,6 +121,7 @@ export const FIELD_SECTIONS: Record<string, SectionId> = {
   return_calls_window_hours: "return-calls",
   meetings_enabled: "meetings",
   meetings_max_people: "meetings",
+  meetings_notes_minutes: "meetings",
   notification_email: "notifications",
   email_trigger: "notifications",
   email_include_transcript: "notifications",
@@ -673,6 +674,7 @@ export function makeSchema(isSuper: boolean) {
     return_calls_window_hours: z.enum(["24", "48", "72"]),
     meetings_enabled: z.boolean(),
     meetings_max_people: z.enum(["3", "4", "5", "6", "7", "8", "9", "10"]),
+    meetings_notes_minutes: z.enum(["10", "15", "20", "30", "45", "60"]),
     allow_live_transfer: z.boolean(),
     outside_line_prefix: z.string(), // checked below, only while dial-out is on (the field is hidden otherwise)
     hours_enabled: z.boolean(),
@@ -783,6 +785,7 @@ export function valuesFrom(tenant: Tenant): SettingsValues {
     return_calls_window_hours: String(tenant.return_calls_window_hours ?? 48) as "24" | "48" | "72",
     meetings_enabled: tenant.meetings_enabled ?? false,
     meetings_max_people: String(tenant.meetings_max_people ?? 6) as SettingsValues["meetings_max_people"],
+    meetings_notes_minutes: String(tenant.meetings_notes_minutes ?? 60) as SettingsValues["meetings_notes_minutes"],
     allow_live_transfer: tenant.allow_live_transfer ?? false,
     outside_line_prefix: tenant.outside_line_prefix ?? "",
     hours_enabled: tenant.opening_hours != null,
@@ -893,6 +896,7 @@ export function buildPayload(values: SettingsValues, me: Me, saved: Tenant): Ten
     return_calls_window_hours: Number(values.return_calls_window_hours) as 24 | 48 | 72,
     meetings_enabled: values.meetings_enabled,
     meetings_max_people: Number(values.meetings_max_people),
+    meetings_notes_minutes: Number(values.meetings_notes_minutes),
     allow_live_transfer: values.allow_live_transfer,
     opening_hours: values.hours_enabled
       ? Object.fromEntries(DAYS.map(([day]) => [day, values.hours[day].open ? [[values.hours[day].from, values.hours[day].to]] : []]))
@@ -989,6 +993,7 @@ const FIELD_CAPS: Record<string, Capability> = {
   return_calls_window_hours: "settings.reception",
   meetings_enabled: "settings.reception",
   meetings_max_people: "settings.reception",
+  meetings_notes_minutes: "settings.reception",
   waiting_audio: "settings.reception",
 };
 
@@ -1032,6 +1037,7 @@ const DIRECT_FIELDS = [
   "return_calls_window_hours",
   "meetings_enabled",
   "meetings_max_people",
+  "meetings_notes_minutes",
   "allow_live_transfer",
   "outside_line_prefix",
   "staff_extension_length",
@@ -1081,6 +1087,7 @@ const FIELD_LABELS: Record<string, string> = {
   return_calls_window_hours: "Return calls look-back",
   meetings_enabled: "Meetings",
   meetings_max_people: "People per meeting",
+  meetings_notes_minutes: "Longest time Keeva takes notes",
   ai_fallback_extension: "Fallback extension",
   allow_live_transfer: "Let staff send live calls to the fallback",
   notification_email: "Send call summaries to",

@@ -361,6 +361,7 @@ describe("SettingsPage: saving", () => {
       return_calls_window_hours: 48,
       meetings_enabled: false,
       meetings_max_people: 6,
+      meetings_notes_minutes: 60,
       ai_fallback_extension: "100",
       notification_email: null,
       email_trigger: "all",

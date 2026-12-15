@@ -6,6 +6,7 @@ import { describedBy, type SettingsValues } from "./settings-form";
 import { SettingsSection } from "./SettingsSection";
 
 const PEOPLE = [3, 4, 5, 6, 7, 8, 9, 10];
+const NOTES_MINUTES = [10, 15, 20, 30, 45, 60];
 
 /** Staff bring colleagues, departments and outside numbers into a live call (#57). */
 export function MeetingsSection({ form }: { form: UseFormReturn<SettingsValues> }) {
@@ -42,6 +43,17 @@ export function MeetingsSection({ form }: { form: UseFormReturn<SettingsValues> 
             {PEOPLE.map((n) => (
               <option key={n} value={String(n)}>
                 {n}
+              </option>
+            ))}
+          </NativeSelect>
+        </Field>
+
+        <Field className="sm:[&>*:not([data-slot=field-description])]:max-w-xs">
+          <FieldLabel htmlFor="meetings-notes-minutes">Longest time Keeva takes notes</FieldLabel>
+          <NativeSelect id="meetings-notes-minutes" {...form.register("meetings_notes_minutes")}>
+            {NOTES_MINUTES.map((n) => (
+              <option key={n} value={String(n)}>
+                {n} minutes
               </option>
             ))}
           </NativeSelect>

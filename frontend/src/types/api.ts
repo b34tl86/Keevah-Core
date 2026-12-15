@@ -594,6 +594,8 @@ export interface Tenant {
   /** Staff can bring others into a live call (#57), and the most people one holds (3 to 10). */
   meetings_enabled?: boolean;
   meetings_max_people?: number;
+  /** The longest Keeva takes notes in a meeting, in minutes (10 to 60). */
+  meetings_notes_minutes?: number;
   /** Keeva notices frustrated or stuck callers and flags their calls (on by default). */
   frustration_detection?: boolean;
   /** What she does then: offer a person, or put them through straight away. */
@@ -700,6 +702,8 @@ export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password" | "owner">>
   /** Staff can bring others into a live call (#57), and the most people one holds (3 to 10). */
   meetings_enabled?: boolean;
   meetings_max_people?: number;
+  /** The longest Keeva takes notes in a meeting, in minutes (10 to 60). */
+  meetings_notes_minutes?: number;
   frustration_detection?: boolean;
   frustration_action?: FrustrationAction;
   /** "^[0-9]{0,4}$"; "" for none. */

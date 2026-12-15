@@ -121,3 +121,13 @@ def test_calls_use_the_models_the_backend_sends():
               "department_extensions": {}, "live_model": "gemini-3.9-live"}
     assert build_service().bridge_factory(config).model == "gemini-3.9-live"
     assert build_service().bridge_factory({**config, "live_model": None}).model == settings.gemini_live_model
+
+
+def test_meetings_notes_minutes_save_and_bounds(admin_client, tenant):
+    assert admin_client.get(f"/api/tenants/{tenant.id}").json()["meetings_notes_minutes"] == 60
+    resp = admin_client.put(f"/api/tenants/{tenant.id}", json={"meetings_notes_minutes": 30}, headers=H)
+    assert resp.status_code == 200 and resp.json()["meetings_notes_minutes"] == 30
+    for bad in (9, 61):
+        assert admin_client.put(f"/api/tenants/{tenant.id}", json={"meetings_notes_minutes": bad},
+                                headers=H).status_code == 422
+    assert admin_client.get(f"/api/tenants/{tenant.id}").json()["meetings_notes_minutes"] == 30

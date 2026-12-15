@@ -84,6 +84,7 @@ class Tenant(Base):
     # Meetings (#57): staff may bring colleagues into a live call. Off until the organisation turns it on.
     meetings_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     meetings_max_people: Mapped[int] = mapped_column(Integer, default=6, server_default="6")
+    meetings_notes_minutes: Mapped[int] = mapped_column(Integer, default=60, server_default="60")
     # Notice frustrated callers (issue #42): on by default. What Keeva does then: "offer" a person, or "transfer"
     # (put them through straight away: the right department if she knows it, else the fallback).
     frustration_detection: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")

@@ -73,6 +73,7 @@ class TelephonyConfig(BaseModel):
     # Meetings (#57): the switch and the most people in one meeting.
     meetings_enabled: bool = False
     meetings_max_people: int = 6
+    meetings_notes_minutes: int = 60
     # Notice frustrated callers (issue #42), and what Keeva does then: "offer" a person or "transfer" at once.
     frustration_detection: bool = True
     frustration_action: Literal["offer", "transfer"] = "offer"

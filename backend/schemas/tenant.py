@@ -285,6 +285,7 @@ class TenantCreate(BaseModel):
 
 ReturnCallWindow = Literal[24, 48, 72]  # hours a missed outbound call can be returned within (#58)
 MeetingPeople = Annotated[int, Field(ge=3, le=10)]  # most people in one meeting (#57)
+MeetingNotesMinutes = Annotated[int, Field(ge=10, le=60)]  # longest Keeva takes notes in a meeting, in minutes (#57)
 
 
 class TenantUpdate(BaseModel):
@@ -332,6 +333,7 @@ class TenantUpdate(BaseModel):
     return_calls_window_hours: ReturnCallWindow | None = None
     meetings_enabled: bool | None = None
     meetings_max_people: MeetingPeople | None = None
+    meetings_notes_minutes: MeetingNotesMinutes | None = None
     frustration_detection: bool | None = None
     frustration_action: FrustrationAction | None = None
     outside_line_prefix: OutsideLinePrefix | None = None
@@ -435,6 +437,7 @@ class TenantOut(BaseModel):
     return_calls_window_hours: int = 48
     meetings_enabled: bool = False
     meetings_max_people: int = 6
+    meetings_notes_minutes: int = 60
     # Notice frustrated callers (issue #42), and what Keeva does then.
     frustration_detection: bool = True
     frustration_action: str = "offer"

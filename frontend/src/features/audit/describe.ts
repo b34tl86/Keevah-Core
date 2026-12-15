@@ -255,6 +255,7 @@ const FIELD_LABELS: Record<string, string> = {
   return_calls_window_hours: "Return calls look-back",
   meetings_enabled: "Meetings",
   meetings_max_people: "People per meeting",
+  meetings_notes_minutes: "Longest time Keeva takes notes",
   frustration_detection: "Notice frustrated callers",
   frustration_action: "When a caller is frustrated",
   recognise_callers: "Recognise returning callers",

@@ -42,6 +42,18 @@ describe("MeetingsSection", () => {
     expect(buildPayload(latest, makeMe("admin"), tenant)).toMatchObject({ meetings_enabled: true, meetings_max_people: 8 });
   });
 
+  it("shows and saves the longest time Keeva takes notes", async () => {
+    const tenant = makeTenant();
+    const { user } = renderPage(<Harness tenant={tenant} />);
+    const select = screen.getByRole("combobox", { name: "Longest time Keeva takes notes" });
+    expect(select).toHaveValue("60");
+    expect(Array.from((select as HTMLSelectElement).options).map((o) => o.value)).toEqual(["10", "15", "20", "30", "45", "60"]);
+    await user.selectOptions(select, "20");
+    await waitFor(() => expect(JSON.parse(screen.getByTestId("values").textContent!)).toMatchObject({ meetings_notes_minutes: "20" }));
+    const latest = JSON.parse(screen.getByTestId("values").textContent!) as SettingsValues;
+    expect(buildPayload(latest, makeMe("admin"), tenant)).toMatchObject({ meetings_notes_minutes: 20 });
+  });
+
   it("is not changeable without settings.reception", () => {
     const tenant = makeTenant({ meetings_enabled: true, meetings_max_people: 4 });
     const withoutReception = withCaps(makeMe("manager"), { remove: ["settings.reception"] });

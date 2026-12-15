@@ -315,3 +315,11 @@ def test_a_calls_question_is_embedded_as_a_question(client, db, tenant, monkeypa
     body = client.get(f"/internal/knowledge/{tenant.id}/search", params={"q": " X-200 stainless steel "},
                       headers=SECRET).json()
     assert asked == ["X-200 stainless steel"] and len(body["passages"]) == 1
+
+
+def test_internal_config_carries_notes_minutes(client, db, tenant):
+    body = client.get(f"/internal/config/{tenant.id}", headers=SECRET).json()
+    assert body["meetings_notes_minutes"] == 60
+    tenant.meetings_notes_minutes = 20
+    db.commit()
+    assert client.get(f"/internal/config/{tenant.id}", headers=SECRET).json()["meetings_notes_minutes"] == 20
