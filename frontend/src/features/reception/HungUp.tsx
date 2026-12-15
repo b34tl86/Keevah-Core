@@ -41,15 +41,15 @@ export function HungUp({ tenantId }: { tenantId: number | undefined }) {
   if (!items.length) return null;
 
   return (
-    <section aria-labelledby="reception-hung-up" className="space-y-3">
+    <section aria-labelledby="reception-hung-up" className="space-y-2">
       <SectionHead id="reception-hung-up" title="Hung up recently" note={`${items.length} in the last hour`} />
-      <ul className="divide-y divide-board-rule overflow-hidden rounded-md border bg-card">
+      <ul className="divide-y divide-board-rule overflow-hidden rounded-lg border bg-card">
         {items.map((call) => {
           const tel = dialable(call.caller_id);
           const name = call.caller_name || formatPhone(call.caller_id);
           return (
             <li key={call.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 basis-full">
                 <p className="truncate font-medium">{name}</p>
                 <p className="text-sm text-muted-foreground">
                   {[call.caller_name ? formatPhone(call.caller_id) : null, call.caller_company].filter(Boolean).join(" · ")}
