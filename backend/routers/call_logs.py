@@ -198,6 +198,8 @@ def resend_summary_email(
     tenant = db.get(Tenant, call.tenant_id)
     sent, why = email_service.deliver_call_summary(db, tenant, call)
     if not sent:
+        if why == email_service.NO_TLS:
+            raise HTTPException(status.HTTP_409_CONFLICT, why)  # as the share route answers it
         raise HTTPException(status.HTTP_409_CONFLICT if why in (email_service.NO_RECIPIENT, email_service.NO_SERVER)
                             else status.HTTP_502_BAD_GATEWAY, f"The summary wasn't sent. {why}")
     audit_service.record(db, "call_logs.email_resent", tenant_id=call.tenant_id, actor=scope.user,

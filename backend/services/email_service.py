@@ -443,6 +443,8 @@ def deliver_call_summary(db: Session, tenant: Tenant, call_log: CallLog) -> tupl
     if not config:
         _record_failure(db, tenant, call_log.id, NO_SERVER, to=to)
         return False, NO_SERVER
+    if call_log.kind == "meeting" and (call_log.meeting or {}).get("notes") and not is_encrypted(config):
+        return False, NO_TLS  # the room's notes only ever go over an encrypted connection
     brand = email_brand(db, tenant)
     subject, plain_text, html_content = format_call_email(tenant, call_log, brand=brand)
     ok, msg = _send_call_email(config, to, subject, plain_text, html_content, brand)
