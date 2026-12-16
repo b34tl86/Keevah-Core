@@ -160,6 +160,20 @@ async def test_a_reply_after_an_interruption_without_its_turn_complete_ends_at_i
     await bridge.close()
 
 
+async def test_a_double_barge_in_swallows_both_late_turn_completes():
+    """Two interruptions before either interrupted turn's turn_complete arrives: both late turn_completes are
+    swallowed, and the next reply's own still ends it."""
+    session = FakeSession([[
+        content_msg(interrupted=True), content_msg(interrupted=True),
+        content_msg(turn_complete=True), content_msg(turn_complete=True),  # the two interrupted turns' own
+        audio_msg(b"\x06\x00"), content_msg(turn_complete=True),
+    ]])
+    bridge = await make_bridge(session, mark_turns=True)
+    assert [await bridge.recv_audio() for _ in range(4)] == [INTERRUPTED, INTERRUPTED, b"\x06\x00", TURN_DONE]
+    assert len(bridge.turn_ends) == 3
+    await bridge.close()
+
+
 async def test_without_mark_turns_nothing_changes():
     session = FakeSession([[content_msg(interrupted=True), audio_msg(b"\x06\x00"), content_msg(turn_complete=True),
                             tool_msg("c1", "transfer_call", {}), audio_msg(b"\x07\x00")]])
