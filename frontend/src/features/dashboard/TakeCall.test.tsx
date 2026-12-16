@@ -50,7 +50,7 @@ describe("Take call", () => {
   it("rings the person's own extension and says when the caller is through", async () => {
     const { taken } = mockApi();
     const { user } = renderDialog();
-    await user.click(await screen.findByRole("button", { name: "Take call (ext 204)" }));
+    await user.click(await screen.findByRole("button", { name: "Take call" }));
     await waitFor(() => expect(taken).toHaveLength(1));
     expect(taken[0]!.pathname).toBe(`/api/live-calls/${CALL.call_uuid}/take`);
     expect(taken[0]!.searchParams.get("tenant_id")).toBe("7");
@@ -75,21 +75,21 @@ describe("Take call", () => {
   it("asks for an extension when the server says there is none", async () => {
     mockApi({}, [[409, { detail: { code: "no_extension", message: "Add your extension first." } }]]);
     const { user } = renderDialog();
-    await user.click(await screen.findByRole("button", { name: "Take call (ext 204)" }));
+    await user.click(await screen.findByRole("button", { name: "Take call" }));
     expect(await screen.findByLabelText("Your extension")).toBeInTheDocument();
   });
 
   it("says who already took it", async () => {
     mockApi({}, [[409, { detail: "Already taken by Alex Kim." }]]);
     const { user } = renderDialog();
-    await user.click(await screen.findByRole("button", { name: "Take call (ext 204)" }));
+    await user.click(await screen.findByRole("button", { name: "Take call" }));
     expect(await screen.findByText("Already taken by Alex Kim.")).toBeInTheDocument();
   });
 
   it("says when nobody answered", async () => {
     mockApi({}, [{ result: "no_answer", extension: "204" }]);
     const { user } = renderDialog();
-    await user.click(await screen.findByRole("button", { name: "Take call (ext 204)" }));
+    await user.click(await screen.findByRole("button", { name: "Take call" }));
     expect(await screen.findByText(/wasn't answered\. Keeva is back with the caller/)).toBeInTheDocument();
   });
 
@@ -105,6 +105,6 @@ describe("Take call", () => {
   it("is disabled while someone else is putting the call through", async () => {
     mockApi();
     renderDialog({ ...CALL, taken_by: "Alex Kim" });
-    expect(await screen.findByRole("button", { name: "Take call (ext 204)" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Take call" })).toBeDisabled();
   });
 });

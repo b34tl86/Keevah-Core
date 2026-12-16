@@ -15,6 +15,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Meetings in Call logs show the notes.** The Meeting section says when Keeva took notes and why she stopped, and what happened to the email in a plain sentence, such as "Notes emailed to the person who asked" or "No email sent: the email server isn't encrypted". (#57)
 - **Upgrade note for Keeva in the room: add the `keeva` exten and the notice lines to `[keevah-meeting]`.** If you copied `[keevah-meeting]` before this release, add the `keeva` exten (`NoOp`, `AudioSocket(${KEEVAH_NOTES_UUID},127.0.0.1:9092)`, `Hangup()`) at the end, and the two notice lines (`AGI(agi://127.0.0.1:4573/meeting-notice,${KEEVAH_MEETING_ROOM})` and `TryExec(AudioSocket(${KEEVAH_NOTICE_UUID},127.0.0.1:9092))`) at the top of the `join` exten. Then run `dialplan reload`. Without them Keeva can't join a room and joiners don't hear the notice.
 
+## [1.26.2] - 2026-12-15
+
+The Reception buttons stop repeating the extension.
+
+### Changed
+- **Take call and Send to fallback no longer repeat the extension.** The buttons just say **Take call** and **Send to fallback**; the extension shows when you hover and while the phone is ringing. When the fallback is your own extension, **Send to fallback** is not offered, because it would only be a second **Take call**.
+
+## [1.26.1] - 2026-12-15
+
+The Reception page has a new layout.
+
+### Changed
+- **A new layout for the Reception page.** One status strip at the top says how many calls are on the line, how many need you and the longest wait, beside Alerts, Shortcuts, Big screen and the Reception | Dashboard switch. Live calls are rows of a board table, longest wait first, each with a bar under the clock drawn to scale. **Take call** is the one main button, **Send to…** sits under it, and Send to fallback, Block number and Details are small actions. Messages to return, today's appointments and callers who hung up now stand in a column beside the calls, and on a phone each call is a card with full-width buttons.
+
 ## [1.26.0] - 2026-12-15
 
 The Reception page shows who is calling, lets you send a call on or block a number, lists callers who hung up and has a big screen.
