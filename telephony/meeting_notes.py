@@ -19,7 +19,7 @@ from telephony.audiosocket import KIND_AUDIO, KIND_ERROR, KIND_HANGUP, encode_fr
 from telephony.gemini_audio_bridge import (
     INTERRUPTED,
     MEETING_NO_OUTSIDE,
-    REPLY_DONE,
+    TURN_DONE,
     ToolCall,
     _plain_name,
     is_transient_error,
@@ -38,11 +38,9 @@ CONNECT_TRIES = 2  # a busy Gemini gets one more try
 ASKED_REPLY_SECONDS = 10.0  # the longest a reply the session asked for (her line, a tool's answer, goodbye) is let out
 NAME_WAIT_SECONDS = 1.0  # a tool call waits this long for her name to show in the room's transcription, which can lag
 TURN_PAUSE_SECONDS = 4.0  # words after this long without any start a new turn, even if Gemini never replied
-# After her reply ends, the room's transcription can still be arriving: words before the room has been quiet for
+# After Gemini's turn ends, the room's transcription can still be arriving: words before the room has been quiet for
 # TRAIL_QUIET_SECONDS (TRAIL_MAX_SECONDS at most) belong to the turn that is over (NotesSession._follow_room).
 TRAIL_QUIET_SECONDS, TRAIL_MAX_SECONDS = 0.4, 3.0
-TOOL_GRACE_SECONDS = 1.0  # after an empty turn, a tool call from that turn may still arrive (separate queues)
-NAMED_SECONDS = 15.0  # a turn naming her that got no reply or tool call by then is over (a long request fits)
 TURN_POLL_SECONDS = 0.05  # how often the room's words are looked at between her audio and tool calls
 DRAIN_SECONDS = 5.0  # her last words go out before her leg hangs up
 NOTICE_REPLAY_DELAY = 1.0  # a joiner who missed the notice is in the room by then
@@ -74,19 +72,19 @@ class NotesSession:
 
     **The gate** (speaks_now): her audio reaches the room only while
     - the notice recording is playing (played by the session itself, never by Gemini), or
-    - the room's current turn names her: the room's words transcribed since her last reply ended (or since a pause of
-      TURN_PAUSE_SECONDS) contain her name, case-insensitive, as a whole word ("Keevah" or "Keevas" don't, nor does
-      part of her name; an empty transcript never does). A turn ends at once when the room speaks over her
-      (INTERRUPTED: what follows is the new turn, so a barge-in is answered); when a reply ends, words still arriving
-      before the room has been quiet for TRAIL_QUIET_SECONDS (transcription trails) belong to the turn that ended, and
-      the gate stays shut meanwhile (3 s at most); a turn that named her but that Gemini answered with an empty turn
-      (no audio, no tool call) only mentioned her, and is over; a turn that named her but got no reply or tool call
-      within NAMED_SECONDS is over. The rules and their bounds are in _follow_room, or
+    - the room's current turn names her: the room's words transcribed since Gemini's last turn ended (or since a pause
+      of TURN_PAUSE_SECONDS) contain her name, case-insensitive, as a whole word ("Keevah" or "Keevas" don't, nor does
+      part of her name; an empty transcript never does). The room's turns end with Gemini's: at INTERRUPTED (what
+      follows is the new turn, so a barge-in is answered) or at TURN_DONE (turn_complete, also of a turn she kept
+      quiet in, so a turn that only mentioned her is over there); after TURN_DONE, words still arriving before the
+      room has been quiet for TRAIL_QUIET_SECONDS (transcription trails) belong to the turn that ended, and the gate
+      stays shut meanwhile (3 s at most). The rules and their bounds are in _follow_room, or
     - she is giving a reply the session asked for: her opening line, the answer to a tool call someone asked for by
       name, or her goodbye at the time limit (until that reply is complete, ASKED_REPLY_SECONDS at most). For her
       opening line and goodbye, a reply already under way when they're asked for is not it (_ask_reply).
     Anything else Gemini says is dropped, not queued: nothing held back is ever played later. A name said in an earlier
-    turn doesn't open a later one. Tools run only for a turn that names her; otherwise the model is told to say nothing.
+    turn doesn't open a later one. Tools run only when the turn the call came in names her (_asked_by_name); otherwise
+    the model is told to say nothing.
 
     **The notice when she joins.** notice_played: every human in the room heard the notice as they joined (notes were
     asked for before anyone entered, this is the first start, and nobody's notice failed): she says only "<name> here,
@@ -124,7 +122,11 @@ class NotesSession:
         self._outbuf = bytearray()
         self._name = re.compile(r"(?<!\w)" + r"\s+".join(map(re.escape, self.name.split())) + r"(?!\w)",
                                 re.IGNORECASE)
-        self._turn_start = 0  # where the room's current turn begins, in _room_text()
+        # Where each of the room's turns begins in _room_text(), one per turn Gemini has ended (INTERRUPTED or
+        # TURN_DONE): turn n is the one a ToolCall with turn=n belongs to. None: the turn hasn't begun, as the words
+        # of the one before may still be arriving (_trail_from).
+        self._starts: list[int | None] = [0]
+        self._trail_from: float | None = None  # the last turn ended then (TURN_DONE); its late words are still its own
         self._room_seen = 0  # how much room text there was when last looked at, and when it last grew
         self._room_grew_at = time.monotonic()
         self._tools_running = 0
@@ -132,12 +134,7 @@ class NotesSession:
         self._asked_spoke = False
         self._asked_armed = False  # the reply that was under way when it was asked for has ended
         self._asked_done = asyncio.Event()
-        self._in_reply = False  # Gemini's audio has started and its REPLY_DONE (or INTERRUPTED) hasn't come yet
-        self._closing_at: float | None = None  # her reply ended then; the room's words since still belong to its turn
-        self._named_at: float | None = None  # when the current turn was first seen to name her
-        self._ending_at: float | None = None  # a turn that only mentioned her ends then, at _ending_mark (_empty_turn)
-        self._ending_mark = 0
-        self._last_done_audio = False  # the last REPLY_DONE ended a reply with audio: its turn_complete may follow
+        self._in_reply = False  # Gemini's audio has started in this turn (cleared when the turn ends)
         self._missed_since: float | None = None
         self._tasks: set[asyncio.Task] = set()
 
@@ -159,87 +156,68 @@ class NotesSession:
         return (self._asked_open() and self._asked_armed) or self._addressed()
 
     def _addressed(self) -> bool:
-        """The room's current turn says her name, for her audio. Shut while a turn is closing (the room's words still
-        arriving then belong to the turn just over) or ending after an empty turn (see _follow_room)."""
-        return self._ending_at is None and self._named_for_tool()
+        """The room's current turn says her name (see _follow_room). Shut while it hasn't begun: the words still
+        arriving then belong to the turn just over."""
+        return self._named_in(len(self._starts) - 1, self._follow_room())
 
-    def _named_for_tool(self) -> bool:
-        """The room's current turn says her name, for a tool call: a turn ending after an empty turn still counts, as
-        the tool call Gemini answered it with may reach the session after that turn's REPLY_DONE."""
-        text = self._follow_room()
-        return self._closing_at is None and self._name.search(text, self._turn_start) is not None
+    def _named_in(self, turn: int, text: str) -> bool:
+        """Turn `turn`'s words say her name: from its start to the next turn's (or the end, while it has none)."""
+        start = self._starts[turn]
+        if start is None:
+            return False
+        end = self._starts[turn + 1] if turn + 1 < len(self._starts) else None
+        return self._name.search(text, start, len(text) if end is None else end) is not None
 
     def _follow_room(self) -> str:
-        """The room's text, and where its current turn begins (_turn_start). How a turn ends:
-        - INTERRUPTED (the room spoke over her reply): at once. Gemini says so because new speech has started, so every
-          word transcribed after it is the new turn's: a barge-in ("Keeva, add Ahmed") is answered.
-        - REPLY_DONE after a reply with audio (_close_turn): the room's transcription can trail the reply, so the turn
-          is closing until the room has been quiet for TRAIL_QUIET_SECONDS. Words arriving before that quiet still
-          belong to the turn that ended (a name among them opens nothing), and the gate stays shut meanwhile; the first
-          words after it start the new turn, so a request after the natural pause is heard whole. Room talk that
-          never pauses ends the closing after TRAIL_MAX_SECONDS with all of it in the old turn (fails closed: a
-          request run straight on from the room's last words, with no interruption and no pause, is missed).
-        - A REPLY_DONE with no audio since the last one, straight after a reply's own REPLY_DONE, is that reply's
-          turn_complete (after its generation_complete): it changes nothing. Any other audio-less REPLY_DONE is an
-          empty turn: Gemini heard the room and kept quiet (_empty_turn). A turn that says her name and got that is
-          over, as she was only mentioned ("Keeva's got that"): her audio is shut at once, and the turn ends
-          TOOL_GRACE_SECONDS later, at the words heard by that REPLY_DONE. Meanwhile a tool call still counts as that
-          turn's (Gemini can answer "Keeva, add Ahmed" with a tool call alone, and the session may see it after the
-          REPLY_DONE: they come on separate queues), and it keeps the turn. A turn without her name is left alone.
-          Fails closed: a request answered by speech after an empty REPLY_DONE is not heard. (Not covered: a reply
-          with a single REPLY_DONE followed by an empty turn with a single one. That one is taken as the reply's second,
-          and the mention stays open until one of the other ends below, NAMED_SECONDS at most.)
-        - A turn that named her but got neither a reply nor a tool call within NAMED_SECONDS is over, so chatter that
-          never pauses can't keep it open (meanwhile Gemini's reply to such chatter would pass: the gate is a name,
-          and a name said about her, not to her, opens it for that long).
-        - Words after TURN_PAUSE_SECONDS of quiet start a new turn (Gemini may not reply to every turn).
+        """The room's text, and where its turns begin (_starts). The room's turns are Gemini's: one ends exactly when
+        Gemini's turn does, and nothing else ends one but the pause below. No timer keeps a turn open.
+        - INTERRUPTED (the room spoke over her): at once. Gemini says so because new speech has started, so every word
+          transcribed after it is the new turn's: a barge-in ("Keeva, add Ahmed") is answered. The interrupted turn's
+          own turn_complete, which Gemini sends after it, the bridge doesn't pass on (mark_turns), so it can't end
+          the barge-in's turn.
+        - TURN_DONE (turn_complete; with or without a reply, so a turn that only mentioned her, "Keeva's notes are on",
+          ends at it too): the room's transcription can trail it, so the next turn hasn't begun until the room has
+          been quiet for TRAIL_QUIET_SECONDS. Words arriving before that quiet still belong to the turn that ended (a
+          name among them opens nothing), and the gate stays shut meanwhile; the first words after it begin the next
+          turn, so a request after the natural pause is heard whole. Room talk that never pauses begins it after
+          TRAIL_MAX_SECONDS with all of that talk in the old turn (fails closed: a request run straight on from the
+          room's last words, with no interruption and no pause, is missed).
+        - Words after TURN_PAUSE_SECONDS of quiet begin a new turn, in case Gemini doesn't take a turn for every one
+          (only while she isn't speaking, running a tool or giving an asked-for reply).
         Growth is seen when this runs: on every chunk of her audio, every tool call and every TURN_POLL_SECONDS."""
         text = self._room_text()
         now = time.monotonic()
-        busy = self._tools_running or self._asked_until or self._in_reply
         grew = len(text) != self._room_seen
-        if self._closing_at is not None:
-            quiet_for = now - max(self._closing_at, self._room_grew_at)
-            if quiet_for >= TRAIL_QUIET_SECONDS:  # quiet since the reply: what came before is the old turn's
-                self._turn_start = self._room_seen if grew else len(text)
-                self._closing_at = self._named_at = None
-            elif now - self._closing_at >= TRAIL_MAX_SECONDS:
-                self._turn_start, self._closing_at, self._named_at = len(text), None, None
-        elif grew and not busy and now - self._room_grew_at >= TURN_PAUSE_SECONDS:
-            self._turn_start, self._named_at = self._room_seen, None
-        if self._ending_at is not None and not self._tools_running and now >= self._ending_at:
-            self._turn_start = max(self._turn_start, self._ending_mark)
-            self._ending_at = self._named_at = None
+        if self._starts[-1] is None:
+            quiet_for = now - max(self._trail_from, self._room_grew_at)
+            if quiet_for >= TRAIL_QUIET_SECONDS:  # quiet since the turn ended: what came before is the old turn's
+                self._starts[-1], self._trail_from = (self._room_seen if grew else len(text)), None
+            elif now - self._trail_from >= TRAIL_MAX_SECONDS:
+                self._starts[-1], self._trail_from = len(text), None
+        elif (grew and not (self._tools_running or self._asked_until or self._in_reply)
+              and now - self._room_grew_at >= TURN_PAUSE_SECONDS):
+            self._starts[-1] = self._room_seen
         if grew:
             self._room_seen, self._room_grew_at = len(text), now
-        if self._closing_at is None and not busy and self._name.search(text, self._turn_start) is not None:
-            self._named_at = self._named_at or now
-            if now - self._named_at >= NAMED_SECONDS:
-                self._turn_start, self._named_at = len(text), None
         return text
 
-    def _close_turn(self) -> None:
-        """Her reply is over: the turn closes once the room's late words are in (see _follow_room)."""
-        self._follow_room()  # words already in before the reply ended are measured from their own time
-        self._closing_at = time.monotonic()
-
-    def _new_turn(self) -> None:
-        """The room spoke over her: the turn ends now, and what is transcribed next is the new one's."""
-        self._turn_start, self._closing_at, self._named_at = len(self._follow_room()), None, None
-        self._ending_at = None
-
-    def _empty_turn(self) -> None:
-        """Gemini kept quiet: a turn that only mentioned her ends (see _follow_room)."""
-        if self._tools_running or self._asked_until or self._closing_at is not None or self._ending_at is not None:
-            return
-        text = self._follow_room()
-        if self._name.search(text, self._turn_start) is not None:
-            self._ending_at, self._ending_mark = time.monotonic() + TOOL_GRACE_SECONDS, len(text)
+    def _end_turn(self, *, trails: bool) -> None:
+        """Gemini's turn is over: so is the room's, where the bridge placed its end (bridge.turn_ends: words
+        transcribed after Gemini's event but before it got here are the next turn's). trails (TURN_DONE): the next one
+        begins once the late words are in (see _follow_room); otherwise (INTERRUPTED) it begins there."""
+        text = self._follow_room()  # words already in before the turn ended are measured from their own time
+        ends, n = self.bridge.turn_ends, len(self._starts) - 1
+        at = min(ends[n], len(text)) if n < len(ends) else len(text)
+        if self._starts[-1] is None:
+            self._starts[-1] = at  # a turn that never began: the one before ends here
+        at = max(at, self._starts[-1])
+        self._starts.append(None if trails else at)
+        self._trail_from = time.monotonic() if trails else None
 
     def _ask_reply(self, *, after_current: bool = False) -> None:
         """Her next reply is one the session asked for: it goes out (see the gate). after_current, for what the session
         asks of her by itself (her opening line, the goodbye): a reply already under way (Gemini answering chatter)
-        isn't it, so the window counts only from that reply's end (REPLY_DONE or INTERRUPTED). A tool's answer needs
+        isn't it, so the window counts only from that reply's end (TURN_DONE or INTERRUPTED). A tool's answer needs
         no wait: the reply under way then is the one to the turn that asked for the tool, by name."""
         self._asked_until = time.monotonic() + ASKED_REPLY_SECONDS
         self._asked_armed = not (after_current and self._in_reply)
@@ -257,7 +235,6 @@ class NotesSession:
 
     def _end_asked(self) -> None:
         self._asked_until = 0.0
-        self._close_turn()
         self._asked_done.set()
 
     # ------------------------------------------------------------------ lifecycle
@@ -405,26 +382,16 @@ class NotesSession:
             item = await self.bridge.recv_audio()
             if item is None:
                 return
-            if item is INTERRUPTED or item is REPLY_DONE:
-                had_audio, self._in_reply = self._in_reply, False
-                after_reply, self._last_done_audio = self._last_done_audio, item is REPLY_DONE and had_audio
-                if item is REPLY_DONE and not had_audio:
-                    if not after_reply:  # not a reply's own turn_complete: Gemini kept quiet
-                        self._empty_turn()
-                    continue
+            if item is INTERRUPTED or item is TURN_DONE:
                 if item is INTERRUPTED:  # the room talked over her: she stops
                     self._outbuf.clear()
+                self._end_turn(trails=item is TURN_DONE)
+                self._in_reply = False
                 if self._asked_open():
                     if not self._asked_armed:
                         self._arm_asked()  # the reply under way when it was asked for is over; the asked one is next
-                    elif item is REPLY_DONE and self._asked_spoke:  # before any of it: the reply before a tool's answer
+                    elif self._asked_spoke:  # before any of it: the turn before a tool's answer
                         self._end_asked()
-                elif self._tools_running:
-                    pass  # the turn that asked for the tool goes on until her answer to it
-                elif item is INTERRUPTED:
-                    self._new_turn()  # new speech has started: what's transcribed next is the new turn
-                else:
-                    self._close_turn()  # the turn that named her (if one did) is over, once its late words are in
                 continue
             self._in_reply = True
             if self._gemini_may_speak():
@@ -464,12 +431,11 @@ class NotesSession:
             if handler is None:
                 await self.bridge.send_tool_result(call, {"error": f"Unknown tool {call.name}"})
                 continue
-            if not await self._addressed_soon():
+            if not await self._asked_by_name(call):
                 log.info("Call %s: Keeva's %s wasn't asked for by name; ignored", self.meeting.call_uuid, call.name)
                 await self.bridge.send_tool_result(call, {"ok": False, "next_step": NOT_ASKED})
                 continue
             self._tools_running += 1
-            self._ending_at = None  # a tool call keeps the turn it answers, even after an empty REPLY_DONE
             try:
                 result = await handler(call)
             except Exception:
@@ -482,13 +448,21 @@ class NotesSession:
             if call.name == "stop_notes":
                 self._spawn(self._leave("asked"))
 
-    async def _addressed_soon(self) -> bool:
+    async def _asked_by_name(self, call: ToolCall) -> bool:
+        """The turn the call came in (call.turn: the bridge counts the turns ended before it, so the queues' order
+        doesn't matter) says her name. Its words may trail the call: while that turn can still grow (it's the current
+        one, or its late words are still arriving), this waits NAME_WAIT_SECONDS at most for her name."""
         deadline = time.monotonic() + NAME_WAIT_SECONDS
-        while not self._named_for_tool():
+        while True:
+            text = self._follow_room()
+            if call.turn < len(self._starts):  # the turns before it have all ended here too
+                if self._named_in(call.turn, text):
+                    return True
+                if call.turn + 1 < len(self._starts) and self._starts[call.turn + 1] is not None:
+                    return False  # its turn is over, every word of it in
             if time.monotonic() >= deadline:
                 return False
-            await asyncio.sleep(0.05)
-        return True
+            await asyncio.sleep(TURN_POLL_SECONDS)
 
     async def _add_person(self, call: ToolCall) -> dict:
         """A colleague or a department, from the same directory the dashboard uses (its staff list and departments).

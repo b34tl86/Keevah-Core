@@ -125,14 +125,14 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
 
     def notes_bridge_factory(config: dict) -> GeminiLiveBridge:
         # Keeva as a meeting's note-taker (#57): the organisation's voice and live model, the meeting instruction (no
-        # persona, AI notice or knowledge base) and its three tools. Replies are marked, for the audio gate
+        # persona, AI notice or knowledge base) and its three tools. Turn ends are marked, for the audio gate
         # (telephony/meeting_notes.py), and an hour of notes outlives the six moves a call is allowed.
         return GeminiLiveBridge(
             connector_for(config), config.get("live_model") or cfg.gemini_live_model,
             build_system_instruction("", config.get("tenant_name") or "", config.get("department_extensions") or {},
                                      receptionist_name=config.get("receptionist_name"),
                                      staff=config.get("staff_directory") or [], meeting=True),
-            build_meeting_tools(), voice=config.get("ai_voice") or "Aoede", mark_reply_ends=True,
+            build_meeting_tools(), voice=config.get("ai_voice") or "Aoede", mark_turns=True,
             max_resumes=NOTES_MAX_RESUMES,
         )
 

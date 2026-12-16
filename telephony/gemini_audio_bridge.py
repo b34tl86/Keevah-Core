@@ -85,9 +85,17 @@ class _ReplyDone:
         return "REPLY_DONE"
 
 
+class _TurnDone:
+    def __repr__(self) -> str:
+        return "TURN_DONE"
+
+
 INTERRUPTED = _Interrupted()  # recv_audio() sentinel: caller barged in, drop queued playback
 # recv_audio() sentinel, only with mark_reply_ends: every chunk of the AI's reply so far has been delivered.
 REPLY_DONE = _ReplyDone()
+# recv_audio() sentinel, only with mark_turns: Gemini's turn_complete for a turn that wasn't interrupted (an interrupted
+# turn ended at its INTERRUPTED, so its own late turn_complete is not passed on). Every turn ends exactly once.
+TURN_DONE = _TurnDone()
 
 
 @dataclass
@@ -95,6 +103,9 @@ class ToolCall:
     id: str
     name: str
     args: dict = field(default_factory=dict)
+    # With mark_turns: how many turns had ended (INTERRUPTED or TURN_DONE queued) when this call arrived, so a listener
+    # can judge the call against the turn it belongs to, whichever queue it reads first.
+    turn: int = 0
 
 
 def gemini_connector(api_key: str) -> Connector:
@@ -717,12 +728,15 @@ class GeminiLiveBridge:
                  voice: str | None = None, *, resume_attempts: int = 2, resume_timeout: float = 5.0,
                  resume_pause: float = 0.5, max_resumes: int = 6, greeting: str = GREETING_PROMPT,
                  hold_caller_until_first_turn: bool = False, first_turn_timeout: float = FIRST_TURN_TIMEOUT,
-                 mark_reply_ends: bool = False) -> None:
+                 mark_reply_ends: bool = False, mark_turns: bool = False) -> None:
         """greeting: the user turn that starts the conversation. hold_caller_until_first_turn: send no caller audio
         until the AI's first turn is complete (at most first_turn_timeout seconds), so Gemini's voice detection can't
         cut it short; used when that turn is the AI notice, said by the AI because its recording is missing.
         mark_reply_ends: recv_audio() also returns REPLY_DONE after the last chunk of each reply (Gemini's
-        generation_complete, or turn_complete), for a listener that holds the AI's words until a reply is whole."""
+        generation_complete, or turn_complete), for a listener that holds the AI's words until a reply is whole.
+        mark_turns: recv_audio() also returns TURN_DONE at each turn's end (turn_complete), except for an interrupted
+        turn, which ended at INTERRUPTED; turn_ends places each turn's end in the caller's transcript, and each
+        ToolCall carries the number of turns ended before it (meeting notes, telephony/meeting_notes.py)."""
         self._connect = connect
         self.model = model
         self.system_instruction = system_instruction
@@ -737,6 +751,11 @@ class GeminiLiveBridge:
         self._hold_caller = hold_caller_until_first_turn
         self._first_turn_timeout = first_turn_timeout
         self._mark_reply_ends = mark_reply_ends
+        self._mark_turns = mark_turns
+        # With mark_turns, one per INTERRUPTED or TURN_DONE queued: how much of the caller's transcript there was then
+        # (the length of "\n".join of the caller's texts in transcripts), so a listener can place the turn's end in it.
+        self.turn_ends: list[int] = []
+        self._interrupted_turn = False  # with mark_turns: this turn ended at INTERRUPTED; its turn_complete isn't passed
         self._hold_until = 0.0
         self.caller_heard_at = 0.0  # monotonic time Gemini last transcribed the caller's speech
         self._audio: asyncio.Queue = asyncio.Queue()
@@ -972,6 +991,7 @@ class GeminiLiveBridge:
                 self._cm, self._session = cm, session
                 self._go_away = self._model_busy = False
                 self._turn_boundary = True
+                self._interrupted_turn = False  # the old connection's turn_complete won't come
                 self.resumes += 1
                 log.info("Gemini Live session resumed on a new connection (%d so far)", self.resumes)
                 return True
@@ -991,11 +1011,18 @@ class GeminiLiveBridge:
         if content is not None:
             if content.interrupted:
                 self._audio.put_nowait(INTERRUPTED)
+                if self._mark_turns:
+                    self.turn_ends.append(self._caller_heard())  # before this message's words: the new turn's
+                    self._interrupted_turn = True
             if content.model_turn and content.model_turn.parts:
                 for part in content.model_turn.parts:
                     if part.inline_data and part.inline_data.data:
                         self._audio.put_nowait(part.inline_data.data)
                         self._model_busy = True
+                        if not content.interrupted:
+                            # A new reply: the interrupted turn's turn_complete didn't come first, so the next one is
+                            # this reply's own and ends it (an ending too early drops words; one too late lets them in)
+                            self._interrupted_turn = False
             if content.input_transcription and content.input_transcription.text:
                 self._transcribe("caller", content.input_transcription.text)
                 self.caller_heard_at = time.monotonic()
@@ -1004,6 +1031,12 @@ class GeminiLiveBridge:
                 self._transcribe("ai", content.output_transcription.text)
             if self._mark_reply_ends and (content.generation_complete or content.turn_complete):
                 self._audio.put_nowait(REPLY_DONE)  # after this message's audio, so the reply is whole by then
+            if self._mark_turns and content.turn_complete:
+                if self._interrupted_turn:  # Gemini sends interrupted > turn_complete: that turn already ended
+                    self._interrupted_turn = False
+                else:
+                    self._audio.put_nowait(TURN_DONE)
+                    self.turn_ends.append(self._caller_heard())
             if content.turn_complete:
                 self._turn_boundary = True
                 self._hold_caller = False  # the first turn (the notice) is complete: the caller is heard from now
@@ -1012,7 +1045,8 @@ class GeminiLiveBridge:
         if message.tool_call and message.tool_call.function_calls:
             self._model_busy = True  # until our result lets it finish the turn
             for fc in message.tool_call.function_calls:
-                self._tool_calls.put_nowait(ToolCall(id=fc.id or "", name=fc.name or "", args=dict(fc.args or {})))
+                self._tool_calls.put_nowait(ToolCall(id=fc.id or "", name=fc.name or "", args=dict(fc.args or {}),
+                                                     turn=len(self.turn_ends)))
         update = message.session_resumption_update
         if update is not None and update.resumable and update.new_handle:
             self._handle = update.new_handle
@@ -1021,6 +1055,9 @@ class GeminiLiveBridge:
         if message.go_away is not None:
             log.warning("Gemini Live connection closes in %s; moving the call to a new one", message.go_away.time_left)
             self._go_away = True
+
+    def _caller_heard(self) -> int:
+        return len("\n".join(t["text"] for t in self.transcripts if t["speaker"] == "caller"))
 
     def _transcribe(self, speaker: str, fragment: str) -> None:
         last = self._entries[-1] if self._entries else None
