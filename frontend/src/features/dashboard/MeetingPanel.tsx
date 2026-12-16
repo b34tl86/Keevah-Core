@@ -1,5 +1,6 @@
 // The meeting on a live call (#57): who is in it and in what state, with Drop, Leave and End meeting.
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { useId } from "react";
 import { toast } from "sonner";
 import { useAuth } from "@/auth/auth";
 import { useConfirm } from "@/components/common/confirm";
@@ -27,8 +28,9 @@ function stateText(person: LivePerson) {
   }
 }
 
-/** Keeva taking notes in the room (#57): a switch, and a line saying so. */
+/** Keeva taking notes in the room (#57): a switch named by its visible "Take notes", and a line saying so. */
 function NotesSwitch({ call, on, canAct }: { call: LiveCall; on: boolean; canAct: boolean }) {
+  const labelId = useId();
   const toggle = useMutation({
     mutationFn: (next: boolean) => setMeetingNotes(call, next),
     meta: { handlesErrors: true },
@@ -42,19 +44,24 @@ function NotesSwitch({ call, on, canAct }: { call: LiveCall; on: boolean; canAct
         {text}
       </p>
       {canAct && (
-        <button
-          type="button"
-          role="switch"
-          aria-checked={on}
-          aria-label="Take notes"
-          disabled={toggle.isPending}
-          onClick={() => toggle.mutate(!on)}
-          className="relative inline-flex min-h-11 w-12 shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50"
-        >
-          <span aria-hidden="true" className={`flex h-6 w-11 items-center rounded-full border p-0.5 transition-colors ${on ? "border-primary bg-primary" : "bg-input/50"}`}>
-            <span className={`size-4 rounded-full bg-background shadow transition-transform motion-reduce:transition-none ${on ? "translate-x-5" : ""}`} />
+        <span className="flex shrink-0 items-center gap-2">
+          <span id={labelId} className="text-sm">
+            Take notes
           </span>
-        </button>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={on}
+            aria-labelledby={labelId}
+            disabled={toggle.isPending}
+            onClick={() => toggle.mutate(!on)}
+            className="relative inline-flex min-h-11 w-12 shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50"
+          >
+            <span aria-hidden="true" className={`flex h-6 w-11 items-center rounded-full border p-0.5 transition-colors ${on ? "border-primary bg-primary" : "bg-input/50"}`}>
+              <span className={`size-4 rounded-full bg-background shadow transition-transform motion-reduce:transition-none ${on ? "translate-x-5" : ""}`} />
+            </span>
+          </button>
+        </span>
       )}
     </div>
   );

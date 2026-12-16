@@ -153,6 +153,16 @@ describe("Meeting panel", () => {
     expect(calls[0]!.url.searchParams.get("tenant_id")).toBe("7");
   });
 
+  it("names the switch by the words shown beside it (label in name)", async () => {
+    mockApi();
+    renderDialog(meeting());
+    const toggle = await screen.findByRole("switch", { name: "Take notes" });
+    expect(toggle).not.toHaveAttribute("aria-label");
+    const label = document.getElementById(toggle.getAttribute("aria-labelledby")!);
+    expect(label).toHaveTextContent("Take notes");
+    expect(label).toBeVisible();
+  });
+
   it("shows Keeva is taking notes, and switches them off", async () => {
     const calls = mockApi();
     const { user } = renderDialog(meeting(PEOPLE, 6, true));

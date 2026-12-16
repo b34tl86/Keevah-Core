@@ -82,7 +82,7 @@ export function meetingNotesLine(meeting: MeetingRecord, zone?: string): string 
 }
 
 const EMAIL_LINES: Record<NonNullable<MeetingRecord["email"]>, string> = {
-  sent: "Notes emailed to you",
+  sent: "Notes emailed to the person who asked",
   no_address: "No email sent: no address on file",
   no_tls: "No email sent: the email server isn't encrypted",
   not_allowed: "No email sent: this address can't receive notes",

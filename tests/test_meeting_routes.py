@@ -348,8 +348,8 @@ def test_notes_on_and_off(reception, db, room, telephony):
     answer["notes"] = "stopped"
     resp = notes(reception[1], False)
     assert resp.status_code == 200 and resp.json() == {"result": "stopped"}
-    assert [(n["on"], n["by"]) for n in seen["notes"]] == [(True, "Pat Reception"), (True, "Pat Reception"),
-                                                           (False, "Pat Reception")] or len(seen["notes"]) == 3
+    me = reception[0].full_name  # the signed-in user is the one who switched notes on and off
+    assert me and [(n["on"], n["by"]) for n in seen["notes"]] == [(True, me), (True, me), (False, me)]
     assert [e.action for e in audits(db)] == ["meetings.notes_on", "meetings.notes_on", "meetings.notes_off"]
     assert all(e.target_id == LIVE and "Pat" not in str(e.details) for e in audits(db))
 
