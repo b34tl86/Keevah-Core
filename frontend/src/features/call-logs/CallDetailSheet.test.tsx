@@ -1259,6 +1259,50 @@ describe("the Meeting section", () => {
     expect(await within(await screen.findByRole("dialog")).findByText("Ended from the dashboard")).toBeInTheDocument();
   });
 
+  it("says nothing about notes or email when Keeva wasn't asked to take notes", async () => {
+    mockCallLogList();
+    mockCallLogDetail(meeting());
+    renderCallLogs("/call-logs/101");
+    const part = section(await screen.findByRole("dialog", { name: "Alice Wong" }), "Meeting");
+    expect(part).not.toHaveTextContent(/notes/i);
+    expect(part).not.toHaveTextContent("No email sent");
+  });
+
+  it.each([
+    ["asked", "Keeva took notes from 10:41 until she was asked to stop"],
+    ["limit", "Keeva took notes from 10:41 until the time limit"],
+    ["meeting_ended", "Keeva took notes from 10:41 until the meeting ended"],
+    ["failed", "Keeva took notes from 10:41. Her connection dropped"],
+  ])("words why the notes ended: %s", async (reason, line) => {
+    mockCallLogList();
+    mockCallLogDetail(meeting({ notes: true, notes_started_at: "2026-10-23T10:41:00", notes_ended_reason: reason }));
+    renderCallLogs("/call-logs/101");
+    const part = section(await screen.findByRole("dialog", { name: "Alice Wong" }), "Meeting");
+    expect(part).toHaveTextContent(line);
+  });
+
+  it("says when Keeva never got into the room", async () => {
+    mockCallLogList();
+    mockCallLogDetail(meeting({ notes: true, notes_started_at: null, notes_ended_reason: "failed" }));
+    renderCallLogs("/call-logs/101");
+    const part = section(await screen.findByRole("dialog", { name: "Alice Wong" }), "Meeting");
+    expect(part).toHaveTextContent("Keeva couldn't join. The meeting carries on.");
+  });
+
+  it.each([
+    ["sent", "Notes emailed to you"],
+    ["no_address", "No email sent: no address on file"],
+    ["no_tls", "No email sent: the email server isn't encrypted"],
+    ["not_allowed", "No email sent: this address can't receive notes"],
+    ["failed", "The notes email couldn't be sent"],
+  ])("says in a sentence what happened to the notes email: %s", async (email, line) => {
+    mockCallLogList();
+    mockCallLogDetail(meeting({ notes: true, notes_started_at: "2026-10-23T10:41:00", notes_ended_reason: "asked", email }));
+    renderCallLogs("/call-logs/101");
+    const part = section(await screen.findByRole("dialog", { name: "Alice Wong" }), "Meeting");
+    expect(within(part).getByText(line)).toBeInTheDocument();
+  });
+
   it("is not there for an ordinary call", async () => {
     mockCallLogList();
     mockCallLogDetail();

@@ -63,3 +63,31 @@ export function meetingEndLine(meeting: MeetingRecord): string {
   if (meeting.end_reason === "lost") return "Keevah lost track of this meeting";
   return meeting.ended_by ? `Ended by ${meeting.ended_by}` : "Ended from the dashboard";
 }
+
+const NOTES_ENDINGS: Record<NonNullable<MeetingRecord["notes_ended_reason"]>, string> = {
+  asked: "until she was asked to stop",
+  limit: "until the time limit",
+  meeting_ended: "until the meeting ended",
+  failed: ". Her connection dropped",
+};
+
+/** What Keeva's notes did in a meeting; null when she wasn't asked to take notes. */
+export function meetingNotesLine(meeting: MeetingRecord, zone?: string): string | null {
+  if (!meeting.notes) return null;
+  if (!meeting.notes_started_at) return "Keeva couldn't join. The meeting carries on.";
+  const from = `Keeva took notes from ${formatTime(meeting.notes_started_at, zone)}`;
+  const ending = meeting.notes_ended_reason ? NOTES_ENDINGS[meeting.notes_ended_reason] : null;
+  if (!ending) return from;
+  return ending.startsWith(".") ? `${from}${ending}` : `${from} ${ending}`;
+}
+
+const EMAIL_LINES: Record<NonNullable<MeetingRecord["email"]>, string> = {
+  sent: "Notes emailed to you",
+  no_address: "No email sent: no address on file",
+  no_tls: "No email sent: the email server isn't encrypted",
+  not_allowed: "No email sent: this address can't receive notes",
+  failed: "The notes email couldn't be sent",
+};
+
+/** What happened to the notes email, as one plain sentence; null when none was tried. */
+export const meetingEmailLine = (meeting: MeetingRecord): string | null => (meeting.email ? EMAIL_LINES[meeting.email] ?? null : null);

@@ -29,7 +29,7 @@ import type { CallLogDetail, MeetingRecord, SecurityFlag, TranscriptEntry } from
 import { callLogKeys, callLogQuery, markReturned, resendSummary } from "./api";
 import { callBackNumber } from "./call-back";
 import { useMarkReturned } from "./use-mark-returned";
-import { meetingEndLine, meetingPersonKind, meetingPersonLine, returnCallLine, TRANSCRIPT_HIDDEN } from "./copy";
+import { meetingEmailLine, meetingEndLine, meetingNotesLine, meetingPersonKind, meetingPersonLine, returnCallLine, TRANSCRIPT_HIDDEN } from "./copy";
 import type { CallLogsOutletContext } from "./CallLogsPage";
 import { spokenBadge } from "./language";
 import { ShareCallDialog } from "./ShareCallDialog";
@@ -422,6 +422,8 @@ function DetailSection({ title, children }: { title: string; children: ReactNode
 
 /** A call that became a meeting (#57): who asked and when, how each person got on, and how it ended. */
 function MeetingSection({ meeting, zone }: { meeting: MeetingRecord; zone: string | undefined }) {
+  const notes = meetingNotesLine(meeting, zone);
+  const email = meeting.notes ? meetingEmailLine(meeting) : null;
   return (
     <DetailSection title="Meeting">
       <p>
@@ -439,6 +441,8 @@ function MeetingSection({ meeting, zone }: { meeting: MeetingRecord; zone: strin
         ))}
       </ul>
       <p className="text-sm text-muted-foreground">{meetingEndLine(meeting)}</p>
+      {notes && <p className="text-sm text-muted-foreground">{notes}</p>}
+      {email && <p className="text-sm text-muted-foreground">{email}</p>}
     </DetailSection>
   );
 }
