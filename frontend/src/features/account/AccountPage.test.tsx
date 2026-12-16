@@ -94,10 +94,10 @@ describe("AccountPage", () => {
       "Profile",
       "Your extension",
       "Live call alerts",
+      "Reports emailed to me",
       "Password",
       "Two-step sign-in",
       "Signed-in devices",
-      "Reports emailed to me",
       "Recent activity",
     ]);
     const profile = screen.getByRole("region", { name: "Profile" });
@@ -118,6 +118,32 @@ describe("AccountPage", () => {
     expect(screen.getByRole("button", { name: "Sign out other devices" })).toBeEnabled();
     expect(screen.queryByText(/7 days/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Device names aren't recorded/)).not.toBeInTheDocument();
+  });
+
+  describe("summary", () => {
+    it("answers at a glance and links to the section that changes each thing", async () => {
+      mockAccount();
+      await renderAccount();
+      const twoStep = screen.getByRole("link", { name: /Two-step sign-in/ });
+      expect(twoStep).toHaveAttribute("href", "#two-step");
+      expect(await within(twoStep).findByText("Off")).toBeInTheDocument();
+      expect(within(twoStep).getByText(/stolen password/)).toBeInTheDocument();
+      const devicesTile = screen.getByRole("link", { name: /Signed-in devices/ });
+      expect(devicesTile).toHaveAttribute("href", "#devices");
+      expect(await within(devicesTile).findByText("3 devices")).toBeInTheDocument();
+      expect(within(devicesTile).getByText("Firefox on macOS")).toBeInTheDocument();
+      const last = screen.getByRole("link", { name: /Last sign-in/ });
+      expect(last).toHaveAttribute("href", "#activity");
+      expect(await within(last).findByText("23 Oct 2026, 08:00")).toBeInTheDocument();
+    });
+
+    it("says On, without a warning, when two-step sign-in is on", async () => {
+      mockAccount({ twoStep: { ...twoStepOff, enabled: true } });
+      await renderAccount();
+      const tile = screen.getByRole("link", { name: /Two-step sign-in/ });
+      expect(await within(tile).findByText("On")).toBeInTheDocument();
+      expect(within(tile).queryByText(/stolen password/)).not.toBeInTheDocument();
+    });
   });
 
   describe("extension", () => {

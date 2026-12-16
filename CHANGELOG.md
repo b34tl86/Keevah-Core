@@ -6,9 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-### Changed — My account is more compact
+### Changed — My account answers "is my account safe?" first
 
-- My account uses two columns on a wide screen (one on a phone): Profile and Password on the left, Time zone, Two-step sign-in, Devices, Reports and Recent activity on the right. Every section is still its own full-width card in its column.
+- My account opens with three tiles: whether two-step sign-in is on (highlighted when it's off), how many devices are signed in, and your last sign-in. Each links to the section that changes it.
+- Below them the page is two columns on a wide screen (one on a phone): Profile, extension, alerts, time zone and reports on the left; Password, Two-step sign-in, Devices and Recent activity on the right.
 - Recent activity shows the last three entries, with Show all activity for the rest.
 
 ## [1.27.0] - 2026-12-16
