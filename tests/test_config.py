@@ -210,3 +210,14 @@ def test_the_log_folder_is_anchored_at_the_project_folder(monkeypatch, tmp_path)
     assert config.Settings(_env_file=None).log_dir == str(root / "logs")
     assert config.Settings(_env_file=None, log_dir="var/log").log_dir == str(root / "var" / "log")
     assert config.Settings(_env_file=None, log_dir=str(tmp_path / "logs")).log_dir == str(tmp_path / "logs")
+
+
+@pytest.mark.parametrize("value, expected", [(None, True), ("1", True), ("0", False), ("false", False)])
+def test_calm_vad_switch_is_on_unless_turned_off(monkeypatch, value, expected):
+    _set_env(monkeypatch)
+    monkeypatch.delenv("KEEVAH_CALM_VAD", raising=False)
+    if value is not None:
+        monkeypatch.setenv("KEEVAH_CALM_VAD", value)
+    from backend.config import Settings
+
+    assert Settings(_env_file=None).calm_vad is expected
