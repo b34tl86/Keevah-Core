@@ -247,6 +247,8 @@ def call_language_rule(code: str | None) -> str:
 # Values chosen conservatively; they are NOT measured on a real call (the probe needed a Live-capable key). They are
 # checked in the real-call check of the language plan (Task 7). Names follow the Live API's activity detection.
 START_OF_SPEECH_SENSITIVITY = "START_SENSITIVITY_LOW"  # a modestly less sensitive start of speech
+CORRECTION_GAP = 10.0  # seconds between two "Continue in ..." hints
+MAX_CORRECTIONS = 3  # per call
 PREFIX_PADDING_MS = 100  # speech must last this long before it counts as speech
 SILENCE_DURATION_MS = 500  # this much silence ends the caller's turn
 
@@ -830,6 +832,10 @@ class GeminiLiveBridge:
         self._mark_turns = mark_turns
         self.language = language
         self._calm_vad = calm_vad
+        self._clock = time.monotonic
+        self._corrections = 0
+        self._last_correction = float("-inf")
+        self._tasks: set[asyncio.Task] = set()
         self._observed = 0  # entries (of _entries) already given to the language tracker
         # With mark_turns, one per INTERRUPTED or TURN_DONE queued: how much of the caller's transcript there was then
         # (the length of "\n".join of the caller's texts in transcripts), so a listener can place the turn's end in it.
@@ -988,6 +994,26 @@ class GeminiLiveBridge:
         if session is None:
             return
         await session.send_client_content(turns={"role": "user", "parts": [{"text": text}]}, turn_complete=True)
+
+    async def correct_language(self, language: str) -> None:
+        """After a slip into another language, quietly remind the model of the call's language: a context hint that
+        does not complete the user's turn (turn_complete=False), so it can never make her speak unprompted. Only for
+        a call with a language, never while she is speaking, at most once per CORRECTION_GAP seconds and
+        MAX_CORRECTIONS per call. Logs the code only."""
+        name = LANGUAGE_NAMES.get(language)
+        if self.language is None or name is None or self._model_busy or not self._ready.is_set() or self.closed:
+            return
+        now = self._clock()
+        if self._corrections >= MAX_CORRECTIONS or now - self._last_correction < CORRECTION_GAP:
+            return
+        self._corrections += 1
+        self._last_correction = now
+        try:
+            await self._session.send_client_content(
+                turns={"role": "user", "parts": [{"text": f"Continue in {name}."}]}, turn_complete=False)
+            log.info("language_correction sent language=%s", language)
+        except Exception:  # noqa: BLE001 - a hint the call can do without
+            log.debug("The language hint was not accepted", exc_info=True)
 
     async def wait_closed(self) -> None:
         await self._closed.wait()
@@ -1151,6 +1177,11 @@ class GeminiLiveBridge:
     def _caller_heard(self) -> int:
         return len("\n".join(t["text"] for t in self.transcripts if t["speaker"] == "caller"))
 
+    def _schedule_correction(self) -> None:
+        task = asyncio.create_task(self.correct_language(self.language.established), name="gemini-correct-language")
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
     def _observe_language(self, upto: int) -> None:
         """Give the language tracker the finished entries, once each (a whole turn, never a fragment)."""
         if self.language is None:
@@ -1160,7 +1191,8 @@ class GeminiLiveBridge:
             if entry["speaker"] == "caller":
                 self.language.observe_caller(entry["text"])
             else:
-                self.language.observe_ai(entry["text"])
+                if self.language.observe_ai(entry["text"]):
+                    self._schedule_correction()
         self._observed = max(self._observed, upto)
 
     def _transcribe(self, speaker: str, fragment: str) -> None:

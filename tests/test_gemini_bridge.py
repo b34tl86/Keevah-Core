@@ -44,6 +44,7 @@ class FakeSession:
         self.turns = list(turns)
         self.end_when_exhausted = end_when_exhausted
         self.sent_audio, self.tool_responses, self.client_content = [], [], []
+        self.client_turn_complete = []
 
     async def send_realtime_input(self, *, audio=None, **_):
         self.sent_audio.append(audio)
@@ -53,6 +54,7 @@ class FakeSession:
 
     async def send_client_content(self, *, turns=None, turn_complete=True):
         self.client_content.append(turns)
+        self.client_turn_complete.append(turn_complete)
 
     async def receive(self):
         if not self.turns:
@@ -1106,3 +1108,65 @@ async def test_calmer_detection_is_absent_for_bridges_without_a_language_and_whe
     assert "realtime_input_config" not in off._connect.calls[0][1]
     await plain.close()
     await off.close()
+
+
+ENGLISH = "I would like to book an appointment for tomorrow please"
+HINT = {"role": "user", "parts": [{"text": "Continue in English."}]}
+
+
+async def test_a_flip_sends_one_correction_naming_the_call_language():
+    session = FakeSession([[heard(ENGLISH), content_msg(turn_complete=True), said(ARABIC_2),
+                            content_msg(turn_complete=True)]])
+    bridge = await make_bridge(session, language=LanguageTracker())
+    await settle()
+    assert session.client_content[1:] == [HINT], "one hint after the greeting"
+    await bridge.close()
+
+
+async def test_corrections_are_rate_limited():
+    now = [100.0]
+    session = FakeSession([])
+    bridge = await make_bridge(session, language=LanguageTracker())
+    bridge._clock = lambda: now[0]
+    for _ in range(3):  # three at once: only the first goes
+        await bridge.correct_language("en")
+    assert len(session.client_content) == 2
+    for _ in range(5):  # ten seconds apart: three per call in all
+        now[0] += 10.5
+        await bridge.correct_language("en")
+    assert len(session.client_content) == 1 + 3
+    await bridge.close()
+
+
+async def test_no_correction_when_the_caller_really_switched():
+    session = FakeSession([[heard(ARABIC), content_msg(turn_complete=True), heard(ARABIC_2),
+                            content_msg(turn_complete=True), said(ARABIC), content_msg(turn_complete=True)]])
+    bridge = await make_bridge(session, language=LanguageTracker())
+    await settle()
+    assert len(session.client_content) == 1, "only the greeting"
+    await bridge.close()
+
+
+async def test_a_correction_never_makes_her_speak_unprompted():
+    session = FakeSession([[heard(ENGLISH), content_msg(turn_complete=True), said(ARABIC_2),
+                            content_msg(turn_complete=True)]])
+    bridge = await make_bridge(session, language=LanguageTracker())
+    await settle()
+    assert session.client_content[1:] == [HINT]
+    assert session.client_turn_complete[1:] == [False], "the hint must not start a turn"
+    assert bridge._audio.empty() and not session.sent_audio
+    await bridge.close()
+
+
+async def test_no_correction_while_she_is_speaking_or_without_a_language():
+    busy = FakeSession([[audio_msg(b"\x01\x00")]])
+    bridge = await make_bridge(busy, language=LanguageTracker())
+    await settle()
+    await bridge.correct_language("en")
+    assert len(busy.client_content) == 1, "mid-speech"
+    await bridge.close()
+    plain_session = FakeSession([])
+    plain = await make_bridge(plain_session)
+    await plain.correct_language("en")
+    assert len(plain_session.client_content) == 1, "no language, no hint"
+    await plain.close()
