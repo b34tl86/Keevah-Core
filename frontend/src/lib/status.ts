@@ -1,5 +1,5 @@
 // Labels and badge tones for every status-like value, in one place.
-import type { Disposition, LiveStatus, MemberRole, Role, SpamReason } from "@/types/api";
+import type { Disposition, LiveCall, LiveStatus, MemberRole, Role, SpamReason } from "@/types/api";
 
 export type Tone = "success" | "info" | "warning" | "danger" | "violet" | "indigo" | "neutral";
 
@@ -59,10 +59,19 @@ export const LIVE_STATUSES: Record<LiveStatus, { label: string; tone: Tone }> = 
   in_progress: { label: "In conversation", tone: "indigo" },
   transferring: { label: "Warm transfer", tone: "info" },
   voicemail: { label: "Taking a message", tone: "warning" },
+  meeting: { label: "Meeting", tone: "info" },
   ending: { label: "Wrapping up", tone: "neutral" },
   ended: { label: "Ended", tone: "neutral" },
 };
 
 export function liveStatus(status: LiveStatus | null | undefined) {
   return LIVE_STATUSES[status ?? "in_progress"] ?? LIVE_STATUSES.in_progress;
+}
+
+/** liveStatus for a live card: a meeting also says how many people are in it ("Meeting · 3 people"). */
+export function liveCallStatus(call: Pick<LiveCall, "status" | "meeting">) {
+  const base = liveStatus(call.status);
+  if (call.status !== "meeting") return base;
+  const n = call.meeting?.people.filter((p) => p.state === "in").length;
+  return n === undefined ? base : { ...base, label: `Meeting · ${n} ${n === 1 ? "person" : "people"}` };
 }

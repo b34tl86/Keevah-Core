@@ -24,13 +24,95 @@ READ_TIMEOUT = 5.0
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _EXTENSION = re.compile(r"^[0-9]{1,15}$")
 REASONS = frozenset({"fallback", "taken", "sent"})
+_PERSON_ID = re.compile(r"^[0-9a-f]{8}$")
+_NUMBER = re.compile(r"^\+[0-9]{8,15}$")
+TARGET_KINDS = frozenset({"staff", "department", "outside"})
+OK_RESULTS = frozenset({"put_through", "added", "dropped", "ended", "started", "already", "stopped"})
 
-# (call_uuid, extension, by, reason) -> result word
-PutThrough = Callable[[str, str, str, str], Awaitable[str]]
+# A validated command -> result word
+Handler = Callable[[dict], Awaitable[str]]
+
+
+def _by(data: dict) -> str | None:
+    by = data.get("by")
+    if not isinstance(by, str):
+        return None
+    by = " ".join(by.split())
+    return by if by and len(by) <= 80 else None
+
+
+def _call_uuid(data: dict) -> str | None:
+    call_uuid = data.get("call_uuid")
+    return call_uuid if isinstance(call_uuid, str) and _UUID.match(call_uuid) else None
+
+
+def _user_id(data: dict) -> int | None:
+    user_id = data.get("user_id")
+    return user_id if type(user_id) is int and user_id > 0 else None
+
+
+def _put_through(data: dict) -> dict | None:
+    call_uuid, extension, by, reason = _call_uuid(data), data.get("extension"), _by(data), data.get("reason")
+    if not call_uuid or not by or not isinstance(extension, str) or not _EXTENSION.match(extension) \
+            or reason not in REASONS:
+        return None
+    return {"action": "put_through", "call_uuid": call_uuid, "extension": extension, "by": by, "reason": reason}
+
+
+def _target(target: object) -> dict | None:
+    if not isinstance(target, dict):
+        return None
+    kind, dial, label, number = target.get("kind"), target.get("dial"), target.get("label"), target.get("number")
+    if kind not in TARGET_KINDS or not isinstance(dial, str) or not _EXTENSION.match(dial) \
+            or not isinstance(label, str) or len(label) > 80:
+        return None
+    clean = {"kind": kind, "dial": dial, "label": label}
+    if kind == "outside":
+        if not isinstance(number, str) or not _NUMBER.match(number):
+            return None
+        clean["number"] = number
+    elif number is not None:
+        return None
+    return clean
+
+
+def _meeting_add(data: dict) -> dict | None:
+    call_uuid, by, user_id, target = _call_uuid(data), _by(data), _user_id(data), _target(data.get("target"))
+    host, notes = data.get("host_extension"), data.get("notes", False)
+    if not call_uuid or not by or not user_id or not target or not isinstance(notes, bool) \
+            or not (host is None or (isinstance(host, str) and _EXTENSION.match(host))):
+        return None
+    return {"action": "meeting_add", "call_uuid": call_uuid, "by": by, "user_id": user_id,
+            "host_extension": host, "target": target, "notes": notes}
+
+
+def _meeting_drop(data: dict) -> dict | None:
+    call_uuid, by, user_id, person_id = _call_uuid(data), _by(data), _user_id(data), data.get("person_id")
+    if not call_uuid or not by or not user_id or not isinstance(person_id, str) or not _PERSON_ID.match(person_id):
+        return None
+    return {"action": "meeting_drop", "call_uuid": call_uuid, "person_id": person_id, "by": by, "user_id": user_id}
+
+
+def _meeting_end(data: dict) -> dict | None:
+    call_uuid, by = _call_uuid(data), _by(data)
+    if not call_uuid or not by:
+        return None
+    return {"action": "meeting_end", "call_uuid": call_uuid, "by": by}
+
+
+def _meeting_notes(data: dict) -> dict | None:
+    call_uuid, by, on = _call_uuid(data), _by(data), data.get("on")
+    if not call_uuid or not by or not isinstance(on, bool):
+        return None
+    return {"action": "meeting_notes", "call_uuid": call_uuid, "on": on, "by": by}
+
+
+_VALIDATORS = {"put_through": _put_through, "meeting_add": _meeting_add, "meeting_drop": _meeting_drop,
+               "meeting_end": _meeting_end, "meeting_notes": _meeting_notes}
 
 
 def parse_command(raw: bytes, secret: str) -> tuple[dict | None, str | None]:
-    """(command, None) for a valid put_through, or (None, the error word to answer with)."""
+    """(command, None) for a valid command, or (None, the error word to answer with)."""
     if len(raw) > MAX_LINE:
         return None, "bad_request"
     try:
@@ -42,16 +124,13 @@ def parse_command(raw: bytes, secret: str) -> tuple[dict | None, str | None]:
     given = data.get("secret")
     if not secret or not isinstance(given, str) or not hmac.compare_digest(given.encode(), secret.encode()):
         return None, "forbidden"
-    call_uuid, extension = data.get("call_uuid"), data.get("extension")
-    by, reason = data.get("by"), data.get("reason")
-    if data.get("action") != "put_through" or not isinstance(call_uuid, str) or not _UUID.match(call_uuid) \
-            or not isinstance(extension, str) or not _EXTENSION.match(extension) or reason not in REASONS \
-            or not isinstance(by, str) or not by.strip() or len(by) > 80:
-        return None, "bad_request"
-    return {"call_uuid": call_uuid, "extension": extension, "by": " ".join(by.split()), "reason": reason}, None
+    action = data.get("action")
+    validate = _VALIDATORS.get(action) if isinstance(action, str) else None
+    command = validate(data) if validate else None
+    return (command, None) if command else (None, "bad_request")
 
 
-async def serve_control(port: int, secret: str, put_through: PutThrough, host: str = HOST) -> asyncio.Server:
+async def serve_control(port: int, secret: str, handlers: dict[str, Handler], host: str = HOST) -> asyncio.Server:
     async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         result = "bad_request"
         try:
@@ -61,16 +140,15 @@ async def serve_control(port: int, secret: str, put_through: PutThrough, host: s
                 if error == "forbidden":
                     log.warning("Refused a control command with a wrong or missing secret")
                 result = error
-            else:
-                result = await put_through(command["call_uuid"], command["extension"], command["by"],
-                                           command["reason"])
+            elif command["action"] in handlers:
+                result = await handlers[command["action"]](command)
         except (TimeoutError, ValueError, OSError):
             result = "bad_request"
         except Exception:
             log.exception("Control command failed")
             result = "failed"
         try:
-            writer.write(json.dumps({"ok": result == "put_through", "result": result}).encode() + b"\n")
+            writer.write(json.dumps({"ok": result.partition(":")[0] in OK_RESULTS, "result": result}).encode() + b"\n")
             await writer.drain()
         except OSError:
             pass

@@ -101,9 +101,9 @@ export function formatDateTimeWithZone(value: string | null | undefined, zone?: 
   return date ? `${formattersIn(zone).dateTime.format(date)} ${zoneLabel(date, zone)}` : "—";
 }
 
-export function formatTime(value: string | null | undefined): string {
+export function formatTime(value: string | null | undefined, zone?: string | null): string {
   const date = parseUtc(value);
-  return date ? fmt.time.format(date) : "—";
+  return date ? formattersIn(zone).time.format(date) : "—";
 }
 
 export function formatDate(value: string | null | undefined): string {

@@ -92,7 +92,7 @@ describe("visibleSections", () => {
 
   it("gives Staff nothing and an Owner every card", () => {
     expect(visibleSections(makeMe("staff"))).toEqual([]);
-    expect(visibleSections(makeMe("owner"))).toHaveLength(18);
+    expect(visibleSections(makeMe("owner"))).toHaveLength(19);
   });
 });
 
@@ -170,6 +170,9 @@ describe("buildPayload", () => {
       allow_live_transfer: false,
       return_calls_enabled: false,
       return_calls_window_hours: 48,
+      meetings_enabled: false,
+      meetings_max_people: 6,
+      meetings_notes_minutes: 60,
       ai_fallback_extension: "100",
       notification_email: null,
       email_trigger: "all",
@@ -733,5 +736,27 @@ describe("settings.staff", () => {
       expect(canEditField(makeMe(role), "staff_directory")).toBe(true);
       expect(canUseSection(makeMe(role), "staff-recognition")).toBe(true);
     }
+  });
+});
+
+describe("meetings settings", () => {
+  it("round-trips the meetings settings", () => {
+    const tenant = makeTenant({ meetings_enabled: true, meetings_max_people: 9 });
+    const form = valuesFrom(tenant);
+    expect(form).toMatchObject({ meetings_enabled: true, meetings_max_people: "9" });
+    expect(buildPayload(form, makeMe("admin"), tenant)).toMatchObject({ meetings_enabled: true, meetings_max_people: 9 });
+  });
+
+  it("starts off, with six people", () => {
+    expect(valuesFrom(makeTenant())).toMatchObject({ meetings_enabled: false, meetings_max_people: "6" });
+  });
+
+  it("maps both fields to the meetings section and settings.reception", () => {
+    expect(FIELD_SECTIONS.meetings_enabled).toBe("meetings");
+    expect(FIELD_SECTIONS.meetings_max_people).toBe("meetings");
+    expect(SECTIONS.find((s) => s.id === "meetings")).toMatchObject({ label: "Meetings", page: "receptionist", cap: "settings.reception" });
+    const withoutReception = withCaps(makeMe("manager"), { remove: ["settings.reception"] });
+    expect(canEditField(makeMe("admin"), "meetings_enabled")).toBe(true);
+    expect(canEditField(withoutReception, "meetings_max_people")).toBe(false);
   });
 });

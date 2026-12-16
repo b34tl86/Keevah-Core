@@ -24,6 +24,8 @@ class Cap(StrEnum):
     CALLS_RESEND_EMAIL = "calls.resend_email"  # email a call's summary to the recipient again
     CALLS_TAKE_OVER = "calls.take_over"  # send a call in progress to the fallback extension from the dashboard (#16)
     CALLS_TAKE = "calls.take"  # take a call in progress to your own extension (#17)
+    CALLS_MEETINGS = "calls.meetings"  # start a meeting from a live call (#57)
+    CALLS_MEETINGS_OUTSIDE = "calls.meetings_outside"  # bring an outside number into a meeting (#57)
     SETTINGS_VIEW = "settings.view"
     SETTINGS_RECEPTION = "settings.reception"
     SETTINGS_DEPARTMENTS = "settings.departments"
@@ -78,6 +80,10 @@ CAP_INFO: dict[Cap, CapInfo] = {
                             "Ring their own extension and take over a call from Keeva."),
     Cap.CALLS_TAKE_OVER: CapInfo("Live calls", "Send a call to the fallback",
                                  "Send a call in progress to the organisation's fallback extension."),
+    Cap.CALLS_MEETINGS: CapInfo("Live calls", "Start meetings",
+                                "Bring colleagues into a call in progress and talk it over together."),
+    Cap.CALLS_MEETINGS_OUTSIDE: CapInfo("Live calls", "Add outside numbers to meetings",
+                                        "Dial an outside number into a meeting."),
     Cap.CALLS_VIEW: CapInfo("Call logs", "View call logs and messages",
                             "See past calls, their summaries and the messages callers left."),
     Cap.CALLS_TRANSCRIPTS: CapInfo("Call logs", "Read transcripts", "Read word for word what was said on each call."),
@@ -162,7 +168,7 @@ class Access:
 # What an admin may give one person without changing their role (#60, #61). Nothing else can be an extra.
 PERSON_GRANTABLE: tuple[Cap, ...] = (Cap.CONTACTS_VIEW, Cap.CONTACTS_EDIT, Cap.CONTACTS_DELETE, Cap.APPOINTMENTS_VIEW,
                                      Cap.BRANDING_MANAGE, Cap.SETTINGS_STAFF, Cap.SETTINGS_SHARING, Cap.GUIDE_VIEW,
-                                     Cap.GUIDE_ASK)
+                                     Cap.GUIDE_ASK, Cap.CALLS_MEETINGS, Cap.CALLS_MEETINGS_OUTSIDE)
 
 
 def with_implied(caps: Iterable[Cap]) -> frozenset[Cap]:
@@ -173,6 +179,8 @@ def with_implied(caps: Iterable[Cap]) -> frozenset[Cap]:
         caps |= {Cap.CONTACTS_VIEW}
     if Cap.GUIDE_ASK in caps:
         caps |= {Cap.GUIDE_VIEW}
+    if Cap.CALLS_MEETINGS_OUTSIDE in caps:
+        caps |= {Cap.CALLS_MEETINGS}
     if Cap.SETTINGS_DEPARTMENTS in caps:
         caps |= {Cap.SETTINGS_STAFF}
     return caps
@@ -214,10 +222,12 @@ _STAFF_CAPS = frozenset({Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIP
                          Cap.GUIDE_VIEW, Cap.GUIDE_ASK})
 _RECEPTIONIST_CAPS = frozenset({Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_MARK_RETURNED,
                                 Cap.CALLS_TAKE_OVER, Cap.CALLS_TAKE,
+                                Cap.CALLS_MEETINGS,
                                 Cap.CALLS_BLOCK,  # they see the spam first (#35)
                                 Cap.GUIDE_VIEW, Cap.GUIDE_ASK})
 _MANAGER_CAPS = _STAFF_CAPS | {Cap.SETTINGS_VIEW, Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_STAFF, Cap.SETTINGS_HOURS,
                                Cap.CALLS_TAKE_OVER,
+                               Cap.CALLS_MEETINGS, Cap.CALLS_MEETINGS_OUTSIDE,
                                Cap.CALLS_TAKE, Cap.KNOWLEDGE_VIEW, Cap.KNOWLEDGE_EDIT, Cap.CALLS_BLOCK,
                                Cap.REPORTS_VIEW, Cap.REPORTS_EXPORT, Cap.REPORTS_BUILD, Cap.REPORTS_SCHEDULE}
 
@@ -274,6 +284,8 @@ TENANT_FIELD_CAPS: dict[str, Cap | tuple[Cap, ...] | None] = {
     "waiting_audio": Cap.SETTINGS_RECEPTION,  # each department's own too: it's what callers hear, not routing
     "frustration_detection": Cap.SETTINGS_RECEPTION, "frustration_action": Cap.SETTINGS_RECEPTION,
     "return_calls_enabled": Cap.SETTINGS_RECEPTION, "return_calls_window_hours": Cap.SETTINGS_RECEPTION,
+    "meetings_enabled": Cap.SETTINGS_RECEPTION, "meetings_max_people": Cap.SETTINGS_RECEPTION,
+    "meetings_notes_minutes": Cap.SETTINGS_RECEPTION,
 }
 
 NO_DEPARTMENTS = "Choose at least one department, or All departments"

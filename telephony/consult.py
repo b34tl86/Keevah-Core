@@ -14,6 +14,9 @@
 4. When the leg's audio ends, the dialplan asks AGI /consult-result (ConsultContext.finish): "accept" only for a yes
    while the caller is still waiting, and Bridge() then takes the caller to the colleague. Anything else hangs the
    colleague's leg up.
+
+A meeting (#57, telephony/meetings.py) asks the same way: its consult's summary carries {"meeting": {"asked_by"}}, so
+the colleague is asked to join the call, and on a yes [keevah-meeting] puts their leg in the meeting's room instead.
 """
 from __future__ import annotations
 
@@ -83,8 +86,21 @@ RECORDING_AFTER_A_PERSON = re.compile(_UNMISTAKABLE, re.IGNORECASE)
 _ANNOTATION = re.compile(r"\[[^\]]*\]|\([^)]*\)|<[^>]*>")  # "[music]", "(noise)", "<noise>": not words anyone said
 
 ACCEPT_NEXT = "Thank them in a few words and say you're putting the caller through now. Then stop speaking."
+MEETING_ACCEPT_NEXT = "Thank them in a few words and say you're joining them in now. Then stop speaking."
 DECLINE_NEXT = "Thank them in a few words and say goodbye. Don't repeat the caller's details."
 NOBODY_NEXT = "Say nothing. The call ends now."
+
+
+def _meeting(summary: dict) -> dict | None:
+    """A call becoming a meeting (#57, telephony/meetings.py): {"asked_by": who on the dashboard asked}. The colleague
+    is asked to join the call, and on a yes their leg joins the room instead of Bridging the caller."""
+    meeting = summary.get("meeting")
+    return meeting if isinstance(meeting, dict) else None
+
+
+def accept_next(summary: dict) -> str:
+    """What Keeva says last to a colleague who said yes."""
+    return MEETING_ACCEPT_NEXT if _meeting(summary) is not None else ACCEPT_NEXT
 
 
 @dataclass(frozen=True)
@@ -150,6 +166,43 @@ class ConsultContext:
         return "accept"
 
 
+async def await_outcome(consult: ConsultContext, *, answered_at: float, timing: Timing,
+                        on_missing: Callable[[], None], on_yes: Callable[[], None] | None = None,
+                        who: str = "the colleague") -> str:
+    """After the colleague's phone answered (at answered_at, time.monotonic()): wait for their leg to reach /consult
+    (consult_start, else on_missing() and NO_ANSWER: most likely a dialplan without the context), then for its decision
+    or its end without one (consult_decision from the answer), and after a yes (on_yes() first) for its audio to end,
+    when the dialplan asks /consult-result and finish() runs on_bridge (consult_bridge at most). ACCEPTED means a yes
+    and that wait is over: only on_bridge having run says the dialplan took it. Otherwise DECLINED or NO_ANSWER. `who`
+    names the colleague in the log. Shared by warm transfers (CallSession._consult) and meetings."""
+    deadline = answered_at + timing.consult_decision
+    try:
+        # The colleague's leg asks /consult within moments of answering; if it never does, nobody is there.
+        await asyncio.wait_for(consult.started.wait(), min(timing.consult_start, timing.consult_decision))
+    except TimeoutError:
+        on_missing()
+        return NO_ANSWER
+    # Their leg's decision, or its end without one (e.g. its audio never connected and the dialplan moved on).
+    ended = asyncio.create_task(consult.wait_closed())
+    try:
+        await asyncio.wait({consult.result, ended}, timeout=max(0.0, deadline - time.monotonic()),
+                           return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        ended.cancel()
+    if not consult.result.done():
+        log.info("Call %s: no decision from %s", consult.call_uuid, who)
+        return DECLINED if consult.person_heard else NO_ANSWER
+    if consult.result.result().outcome != ACCEPTED:
+        return consult.result.result().outcome
+    if on_yes is not None:
+        on_yes()
+    # A yes. Keeva thanks the colleague, their leg's audio ends, and /consult-result runs on_bridge before the
+    # dialplan takes the leg on. Never close the consult ourselves first.
+    with suppress(TimeoutError):
+        await asyncio.wait_for(consult.wait_closed(), timing.consult_bridge)
+    return ACCEPTED
+
+
 def _value(text: object, limit: int = 200) -> str:
     """A caller detail for the instruction: one line, no quotation marks that could close the quotes around it."""
     flat = " ".join(str(text or "").replace('"', "'").replace("“", "'").replace("”", "'").split())
@@ -188,7 +241,17 @@ def build_consult_instruction(organisation: str, receptionist_name: str | None, 
     number_line = f'\n- Number: "{number}"' if number else ""
     called_at = _value(summary.get("called_at"), 40) if summary.get("returning") else ""
     remind = f" Remind them that you rang them {called_at}." if called_at else ""
-    if summary.get("returning"):  # the caller is ringing back a colleague who missed-called them (#58)
+    job, question = "ask whether they can take the call", "Can you take the call?"
+    yes = '"Yes", "sure" or "put them through" is a yes.'
+    meeting = _meeting(summary)
+    if meeting is not None:  # someone on the dashboard is bringing them into the call (#57)
+        asked_by = _value(meeting.get("asked_by"), 80) or "a colleague"
+        opening = (f"You have phoned a colleague because {asked_by} would like them to join a call with a caller who "
+                   "is on the line now.")
+        greeting = '"Hello?"'
+        job, question = "ask whether they can join the call", "Can you join the call?"
+        yes = '"Yes", "sure" or "I\'ll join" is a yes.'
+    elif summary.get("returning"):  # the caller is ringing back a colleague who missed-called them (#58)
         opening = ("You have phoned a colleague because a caller they rang earlier is returning their call, and the "
                    "caller is waiting on hold.")
         greeting = '"Hello?"'
@@ -201,7 +264,7 @@ def build_consult_instruction(organisation: str, receptionist_name: str | None, 
                    "and the caller is waiting on hold.")
         greeting = f'"Hello?" or "{department}, Sam speaking"'
 
-    return f"""You are {me}. {opening} Your only job on this call: tell the colleague who is calling and why, ask whether they can take the call, and report their answer with `report_decision`.
+    return f"""You are {me}. {opening} Your only job on this call: tell the colleague who is calling and why, {job}, and report their answer with `report_decision`.
 
 ## Wait for a person
 - Say nothing until a person speaks, for example {greeting}.
@@ -209,9 +272,9 @@ def build_consult_instruction(organisation: str, receptionist_name: str | None, 
 - If you hear nothing, stay silent; the call ends by itself.
 
 ## Once a person answers
-- In one or two short sentences, say who is calling, where from and why{", and that it's urgent" if urgent else ""}.{remind} Then ask: "Can you take the call?"
+- In one or two short sentences, say who is calling, where from and why{", and that it's urgent" if urgent else ""}.{remind} Then ask: "{question}"
 - If the colleague asks who it is, answer from the details below: the name, or what the number is saved as, or else the number. Never say you don't know when one of them is there.
-- "Yes", "sure" or "put them through" is a yes. "No", "I'm busy" or "not now" is a no.
+- {yes} "No", "I'm busy" or "not now" is a no.
 - If the answer is unclear, ask once more. If it's still unclear, treat it as a no.
 {after_yes}
 - After a no, call `report_decision` with person true and accept false.
@@ -321,7 +384,8 @@ class ConsultSession:
             abrupt = result.outcome == NO_ANSWER or inbound.done() or self.consult.closed
             self.consult.settle(result)  # before the audio ends: the dialplan asks /consult-result straight after
             if call is not None:
-                next_step = {ACCEPTED: ACCEPT_NEXT, DECLINED: DECLINE_NEXT}.get(result.outcome, NOBODY_NEXT)
+                next_step = {ACCEPTED: accept_next(self.consult.summary),
+                             DECLINED: DECLINE_NEXT}.get(result.outcome, NOBODY_NEXT)
                 with suppress(Exception):
                     await self.bridge.send_tool_result(call, {"ok": True, "next_step": next_step})
             if abrupt:

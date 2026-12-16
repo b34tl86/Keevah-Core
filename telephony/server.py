@@ -21,6 +21,7 @@ from telephony.consult import ConsultContext, make_consult_bridge
 from telephony.gemini_audio_bridge import (
     Connector,
     GeminiLiveBridge,
+    build_meeting_tools,
     build_system_instruction,
     build_tools,
     checked_return_call,
@@ -28,12 +29,14 @@ from telephony.gemini_audio_bridge import (
     opening_turn,
 )
 from telephony.hours import office_note, office_status
+from telephony.rooms import AsteriskRooms
 from telephony.service import TelephonyService
-from telephony.staff_calls import match_call
-from telephony.summary import Generator, gemini_generator, summarize_call
+from telephony.staff_calls import exact, match_call
+from telephony.summary import Generator, gemini_generator, summarize_call, summarize_meeting
 from telephony.warm_transfer import AsteriskTransferer
 
 log = logging.getLogger("telephony")
+NOTES_MAX_RESUMES = 12  # Keeva's notes run up to 60 minutes; Gemini moves a session on about every ten
 
 
 def pick_sales_department(departments: dict[str, str]) -> str | None:
@@ -78,9 +81,13 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
         # Someone on the staff list calling from their extension: greeted by name at any hour, and offered dialling out
         # when the organisation allows it (the PIN, checked by the backend, decides whether anything is dialled).
         # Worked out in code, by the same rules as Test recognition in the dashboard; the AI is told the result.
-        caller_staff = match_call(config, config.get("caller_number"), config.get("caller_name")).people
+        recognised = match_call(config, config.get("caller_number"), config.get("caller_name"))
+        caller_staff = recognised.people
         dial_out = bool(config.get("dial_out_enabled")) and bool(caller_staff)
         contacts = (config.get("contacts") or []) if dial_out else []
+        # ...and starting a meeting by phone (#57), with meetings on, but only on an exact caller ID (staff_calls.exact):
+        # never a number's last digits or the caller ID name. The call checks it again before ringing anyone.
+        meetings = bool(config.get("meetings_enabled")) and exact(recognised)
         knowledge = bool(config.get("has_knowledge"))
         booking = config.get("booking") or None  # appointment booking (issue #39), when the organisation set it up
         sales_department = pick_sales_department(departments)
@@ -105,10 +112,11 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
                                      notice_played=notice_played, notice_text=notice_text, staff=staff,
                                      caller_staff=caller_staff, dial_out=dial_out, frustration=frustration,
                                      returning_caller=config.get("returning_caller"), booking=booking,
-                                     note_departments=note_departments, return_call=return_call),
+                                     note_departments=note_departments, return_call=return_call,
+                                     meetings=meetings),
             build_tools(departments, knowledge=knowledge, staff=staff, caller_staff=caller_staff, dial_out=dial_out,
                         contacts=contacts, frustration=frustration, booking=booking,
-                        note_departments=note_departments, return_call=bool(return_call)),
+                        note_departments=note_departments, return_call=bool(return_call), meetings=meetings),
             voice=config.get("ai_voice") or "Aoede",
             # A colleague's greeting is the opening turn itself, so it never depends on the AI following a rule.
             greeting=opening_turn(caller_staff, says_notice=says_notice),
@@ -120,29 +128,56 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
         # tool; never the persona, the AI notice or the knowledge base.
         return make_consult_bridge(connector_for(consult.settings), cfg.gemini_live_model, consult)
 
-    transferer = AsteriskTransferer(
-        lambda: AmiClient(cfg.asterisk_ami_host, cfg.asterisk_ami_port, cfg.asterisk_ami_username, cfg.asterisk_ami_secret),
-    )
+    def notes_bridge_factory(config: dict) -> GeminiLiveBridge:
+        # Keeva as a meeting's note-taker (#57): the organisation's voice and live model, the meeting instruction (no
+        # persona, AI notice or knowledge base) and its three tools. Turn ends are marked, for the audio gate
+        # (telephony/meeting_notes.py), and an hour of notes outlives the six moves a call is allowed.
+        return GeminiLiveBridge(
+            connector_for(config), config.get("live_model") or cfg.gemini_live_model,
+            build_system_instruction("", config.get("tenant_name") or "", config.get("department_extensions") or {},
+                                     receptionist_name=config.get("receptionist_name"),
+                                     staff=config.get("staff_directory") or [], meeting=True),
+            build_meeting_tools(), voice=config.get("ai_voice") or "Aoede", mark_turns=True,
+            max_resumes=NOTES_MAX_RESUMES,
+        )
+
+    def ami_client() -> AmiClient:
+        return AmiClient(cfg.asterisk_ami_host, cfg.asterisk_ami_port, cfg.asterisk_ami_username,
+                         cfg.asterisk_ami_secret)
+
+    transferer = AsteriskTransferer(ami_client)
+    rooms = AsteriskRooms(ami_client)  # meetings (#57): ConfBridge rooms over the same AMI user
     # One client per key and model pair, reused across calls.
     generators: dict[tuple[str, str, str | None], Generator] = {}
 
-    async def summarizer(transcripts: list[dict], info: dict, config: dict | None = None):
-        config = config or {}
+    def summary_generator(config: dict) -> Generator:
         models = (config.get("summary_model") or cfg.gemini_summary_model,
                   config.get("summary_fallback_model") if config.get("summary_model")
                   else cfg.gemini_summary_fallback_model or None)
         key = (api_key(config), *models)
         if key not in generators:
             generators[key] = gemini_generator(*key)
-        return await summarize_call(generators[key], transcripts, info,
+        return generators[key]
+
+    async def summarizer(transcripts: list[dict], info: dict, config: dict | None = None):
+        config = config or {}
+        return await summarize_call(summary_generator(config), transcripts, info,
                                     departments=sorted(config.get("department_extensions") or {}),
                                     english=config.get("english_summaries", True) is not False)
+
+    async def meeting_summarizer(transcript: list[tuple[str, str]], people: list[dict], config: dict | None = None):
+        # A meeting with notes (#57): the same models and language setting as a call's summary.
+        config = config or {}
+        return await summarize_meeting(summary_generator(config), transcript, people,
+                                       english=config.get("english_summaries", True) is not False)
 
     return TelephonyService(
         BackendClient(cfg.backend_url, cfg.internal_api_secret), bridge_factory, transferer, summarizer,
         dead_letter_dir=Path(cfg.log_dir) / "failed_ingest", notice_dir=Path(cfg.ai_notice_dir),
         waiting_dir=Path(cfg.waiting_audio_dir),
         consult_bridge_factory=consult_bridge_factory,
+        rooms=rooms, meetings_dir=Path(cfg.log_dir) / "meetings", notes_bridge_factory=notes_bridge_factory,
+        meeting_summarizer=meeting_summarizer,
     )
 
 

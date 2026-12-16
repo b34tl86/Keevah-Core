@@ -18,8 +18,9 @@ from backend.permissions import (
 from tests.conftest import authenticate, make_member
 
 H = {"X-CSRF-Token": "test-csrf-token"}
-ALL_GRANTABLE = ["appointments.view", "branding.manage", "contacts.delete", "contacts.edit", "contacts.view",
-                 "guide.ask", "guide.view", "settings.sharing", "settings.staff"]  # all the grantable ones
+ALL_GRANTABLE = ["appointments.view", "branding.manage", "calls.meetings", "calls.meetings_outside", "contacts.delete",
+                 "contacts.edit", "contacts.view", "guide.ask", "guide.view", "settings.sharing",
+                 "settings.staff"]  # all the grantable ones
 
 
 def membership(db, user, tenant) -> Membership:
@@ -169,10 +170,19 @@ def test_the_member_list_shows_extras(owner_client, db, tenant, staff):
     assert people["owner@test.com"]["extra_caps"] == []
 
 
-def test_built_ins_get_none_of_the_extras_but_help_and_the_staff_list_for_managers():
-    for key in ("receptionist", "staff"):
-        assert ROLE_CAPS[key] & set(PERSON_GRANTABLE) == {Cap.GUIDE_VIEW, Cap.GUIDE_ASK}, key  # both help caps only
-    assert ROLE_CAPS["manager"] & set(PERSON_GRANTABLE) == {Cap.SETTINGS_STAFF, Cap.GUIDE_VIEW, Cap.GUIDE_ASK}, "manager"
+def test_meeting_caps_are_grantable_extras(owner_client, db, tenant, staff):
+    resp = owner_client.put(target(tenant, staff), headers=H, json={"extra_caps": ["calls.meetings_outside"]})
+    assert resp.status_code == 200
+    assert resp.json()["extra_caps"] == ["calls.meetings", "calls.meetings_outside"]
+    assert {"calls.meetings", "calls.meetings_outside"} <= set(resp.json()["capabilities"])
+
+
+def test_built_ins_get_none_of_the_extras_but_help_meetings_and_the_staff_list_for_managers():
+    help_caps = {Cap.GUIDE_VIEW, Cap.GUIDE_ASK}  # every built-in role holds both help caps
+    assert ROLE_CAPS["staff"] & set(PERSON_GRANTABLE) == help_caps, "staff"
+    assert ROLE_CAPS["receptionist"] & set(PERSON_GRANTABLE) == help_caps | {Cap.CALLS_MEETINGS}, "receptionist"
+    assert ROLE_CAPS["manager"] & set(PERSON_GRANTABLE) == help_caps | {
+        Cap.SETTINGS_STAFF, Cap.CALLS_MEETINGS, Cap.CALLS_MEETINGS_OUTSIDE}, "manager"
     assert BUILTIN_ROLES["admin"].caps >= set(PERSON_GRANTABLE) <= BUILTIN_ROLES["owner"].caps
 
 

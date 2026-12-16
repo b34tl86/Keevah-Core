@@ -37,6 +37,7 @@ class CallLogFilters:
     spam: bool | None = None  # only calls flagged as likely spam (issue #35)
     language: str | None = None  # only calls where this language (ISO 639-1) was spoken (#54)
     return_calls: bool | None = None  # only calls from someone ringing back a colleague (#58)
+    meetings: bool | None = None  # only meetings (#57)
 
 
 def department_clause(tenant: Tenant, departments: frozenset[str]) -> ColumnElement[bool]:
@@ -117,6 +118,8 @@ def scoped_query(scope: "OrgScope", filters: CallLogFilters) -> Select:
         query = query.where(CallLog.spam_reason.is_not(None))
     if filters.return_calls:
         query = query.where(CallLog.return_call_matched.is_(True))
+    if filters.meetings:
+        query = query.where(CallLog.kind == "meeting")
     if filters.needs_attention:
         query = query.where(CallLog.needs_attention.is_(True))
     if filters.language:
@@ -187,11 +190,12 @@ def ingest_call(db: Session, tenant_id: int, data: CallLogIngest) -> tuple[CallL
             return existing, False
 
     log = CallLog(tenant_id=tenant_id, **data.model_dump(exclude={
-        "transcripts", "unanswered_questions", "security_flags", "department_noted", "summary_department",
+        "meeting", "transcripts", "unanswered_questions", "security_flags", "department_noted", "summary_department",
         "transfer_wait_seconds"}))
     if data.security_flags:
         log.flagged = True
         log.security_flags = [flag.model_dump() for flag in data.security_flags]
+    log.meeting = data.meeting.model_dump(mode="json") if data.meeting else None
     log.needs_attention = bool(data.needs_attention or data.attention_reason)
     log.return_call_matched = data.return_call is not None  # kept even for an opted-out caller: no words, no name
     log.transcripts = [Transcript(**t.model_dump()) for t in data.transcripts]
@@ -203,6 +207,9 @@ def ingest_call(db: Session, tenant_id: int, data: CallLogIngest) -> tuple[CallL
     private = caller_data.is_opted_out(db, tenant_id, log.caller_e164)
     if private:
         caller_data.keep_private(log)
+        if log.meeting:  # their name stays out of the meeting's people too (#57); no notes are emailed either
+            log.meeting = {**log.meeting, "people": [{**p, "label": "Caller"} if p.get("kind") == "caller" else p
+                                                     for p in log.meeting.get("people") or []]}
     # A test call from Setup (its call_uuid claimed a test's token) is marked before anything counts it: a test is
     # neither usage nor a question for "Couldn't answer".
     test = test_calls.claimed_by(db, tenant_id, data.call_uuid)

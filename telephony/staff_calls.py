@@ -1,7 +1,11 @@
 """Staff calling in from their extension: who they are, and the saved contacts they may ask Keevah to dial.
 
 The caller ID is only a hint (it can be faked from outside lines): it decides how the receptionist greets the
-caller, never what they may do. Dialling out also needs the person's PIN, which the backend checks.
+caller, never what they may do. Dialling out takes any recognition, because the person's PIN, which the backend
+checks, gates it. Starting a meeting by phone (#57) is stricter than dialling out, because it rings colleagues without
+a PIN: it is offered and accepted only on an exact caller ID (the extension itself, or it after a known prefix:
+`exact`), never on a number's last digits or the caller ID name. An exact caller ID can still be spoofed, so
+colleagues can be rung into a meeting by whoever fakes one; the PIN is still the only protection for outside numbers.
 
 Phone systems send the same extension in many shapes: "1023", "<sip:1023@10.0.0.5>", '"John" <1023>',
 "PJSIP/1023-0000002a", "+971 4 234 1023", or with a ring group's prefix in front. Both sides are reduced to digits
@@ -94,6 +98,12 @@ class Match:
         return f"{'recognised as' if self.status == RECOGNISED else 'shared by'} {' and '.join(self.names)} ({self.rule})"
 
 
+def exact(found: Match) -> bool:
+    """Somebody matched on the caller ID's number itself: the extension, or it after one of the organisation's prefixes.
+    Not a longer number's last digits (an outside caller's number can end in any extension), nor the caller ID name."""
+    return bool(found.people) and found.rule in (BY_EXTENSION, BY_PREFIX)
+
+
 def _found(people: list[dict], rule: str, number: str) -> Match:
     return Match(RECOGNISED if len(people) == 1 else AMBIGUOUS, people, rule, number)
 
@@ -149,3 +159,73 @@ def find_contact(contacts: list[dict] | None, name: str | None) -> dict | None:
     wanted = " ".join((name or "").split()).lower()
     return next((c for c in contacts or [] if " ".join(c.get("name", "").split()).lower() == wanted), None) \
         if wanted else None
+
+
+# Someone a member of staff asked Keeva to bring into a meeting by phone (#57): what they said, as a number when it is
+# only digits once "extension"/"number" and a number's usual separators are taken out.
+_SAID_AS_NUMBER = re.compile(r"(?i)\b(?:extension|ext|number|no)\b\.?|[\s\-().]")
+_A_NUMBER = re.compile(r"\+?[0-9]{1,20}")
+_DIALLABLE = re.compile(r"[0-9]{1,15}")  # an extension as the dialplan takes it (telephony/control.py's _EXTENSION)
+
+
+def resolve_target(config: dict | None, spoken: str | None):
+    """Who `spoken` names, as a telephony.meetings.Target to ring, or None when it names nobody for certain (unknown, or
+    two people with that first name): the receptionist reads it back and rings nobody. In this order: an extension on
+    the staff list or a department's, then a UAE mobile or landline (an "outside" Target whose dial carries the
+    organisation's outside-line prefix); else a staff name (in full, or a first name only one person has), a department
+    (as listed, or with spaces for underscores) or a saved contact. What was said never becomes the dial itself: an
+    extension comes from the organisation's own settings, an outside number from uae_number's E.164. Whether an outside
+    number may be rung at all (dialling out, the PIN) is the caller's to check."""
+    # Imported here: backend.services.phone_numbers imports this module, and telephony.meetings the Gemini bridge.
+    from backend.services.phone_numbers import dial_string, national, uae_number
+    from telephony.meetings import Target
+
+    config = config or {}
+    said = " ".join(str(spoken or "").split())[:80]
+    if not said:
+        return None
+    staff = [p for p in config.get("staff_directory") or [] if isinstance(p, dict) and p.get("name")]
+    departments = {k: str(v).strip() for k, v in (config.get("department_extensions") or {}).items() if v}
+
+    def person(p: dict):
+        extension = str(p.get("extension") or "").strip()
+        return Target("staff", extension, " ".join(p["name"].split())[:80]) if _DIALLABLE.fullmatch(extension) else None
+
+    def department(key: str):
+        return Target("department", departments[key], key.replace("_", " ")[:80]) \
+            if _DIALLABLE.fullmatch(departments[key]) else None
+
+    def outside(text: str, label: str | None = None):
+        number = uae_number(text)
+        if number is None:
+            return None
+        return Target("outside", dial_string(number, str(config.get("outside_line_prefix") or "")),
+                      label or national(number), number)
+
+    compact = _SAID_AS_NUMBER.sub("", said)
+    if _A_NUMBER.fullmatch(compact):
+        wanted = digits(compact)
+        on_list = [p for p in staff if str(p.get("extension") or "").strip() == wanted]
+        if len(on_list) == 1:
+            return person(on_list[0])
+        if on_list:  # a shared extension: it rings whoever answers it
+            return Target("staff", wanted, f"extension {wanted}") if _DIALLABLE.fullmatch(wanted) else None
+        if key := next((k for k, v in departments.items() if v == wanted), None):
+            return department(key)
+        return outside(compact)
+    key = _name_key(said)
+    if not key:
+        return None
+    found = [p for p in staff if _name_key(p["name"]) == key]
+    if not found:
+        found = [p for p in staff if (_name_key(p["name"]).split() or [""])[0] == key]
+    if len(found) == 1:
+        return person(found[0])
+    if found:
+        return None  # two people with that name: ask which
+    if name := next((k for k in departments if _name_key(k) == key), None):
+        return department(name)
+    contact = find_contact(config.get("contacts"), said)
+    if contact is not None:
+        return outside(str(contact.get("number") or ""), " ".join(str(contact.get("name") or "").split())[:80] or None)
+    return None

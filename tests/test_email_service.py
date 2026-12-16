@@ -344,6 +344,37 @@ def test_resending_says_why_it_couldnt(db, tenant, super_admin, admin_client, ou
     assert db.query(AuditEvent).filter_by(action="call_logs.email_resent").count() == 0
 
 
+def _notes_meeting(db, tenant, notes=True):
+    meeting = {"asked_by": "Sam Lee", "via": "dashboard", "notes": notes, "email": None, "people": []}
+    return make_call_log(db, tenant, kind="meeting", meeting=meeting, ai_summary="Agreed the new invoice date.",
+                         action_items=["Send the invoice"])
+
+
+def test_the_manual_summary_of_a_meeting_with_notes_needs_tls(db, tenant, super_admin, admin_client, outbox):
+    tenant.notification_email = RECIPIENT
+    tenant.email_include_transcript = True
+    save_server(db, super_admin, smtp_use_tls=False)
+    call = _notes_meeting(db, tenant)
+    response = admin_client.post(f"/api/call-logs/{call.id}/email", headers=H)
+    assert response.status_code == 409 and response.json()["detail"] == email_service.NO_TLS
+    assert outbox == []
+    assert db.query(AuditEvent).filter_by(action="call_logs.email_resent").count() == 0
+
+    save_server(db, super_admin, smtp_use_tls=True)
+    response = admin_client.post(f"/api/call-logs/{call.id}/email", headers=H)
+    assert response.status_code == 200
+    assert [m["to"] for m in outbox] == [RECIPIENT] and "Agreed the new invoice date." in outbox[0]["text"]
+
+
+def test_the_manual_summary_without_notes_or_of_a_call_still_goes_over_plain_smtp(
+        db, tenant, super_admin, admin_client, outbox):
+    tenant.notification_email = RECIPIENT
+    save_server(db, super_admin, smtp_use_tls=False)
+    for call in (_notes_meeting(db, tenant, notes=False), make_call_log(db, tenant)):
+        assert admin_client.post(f"/api/call-logs/{call.id}/email", headers=H).status_code == 200
+    assert len(outbox) == 2
+
+
 def test_resending_stays_inside_the_organisation(db, tenant, super_admin, admin_client, super_admin_client, outbox):
     other = make_tenant(db, "Other", "other")
     other.notification_email = "other@example.com"

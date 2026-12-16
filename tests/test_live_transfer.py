@@ -42,7 +42,7 @@ def command(**overrides) -> bytes:
 
 def test_a_valid_command_is_read():
     assert parse_command(command(by="  Sam   Lee "), SECRET) == (
-        {"call_uuid": CALL, "extension": "100", "by": "Sam Lee", "reason": "fallback"}, None)
+        {"action": "put_through", "call_uuid": CALL, "extension": "100", "by": "Sam Lee", "reason": "fallback"}, None)
 
 
 @pytest.mark.parametrize(("raw", "error"), [
@@ -69,11 +69,11 @@ def test_no_secret_configured_refuses_everything():
 async def test_the_backend_reaches_a_call_through_the_control_port(monkeypatch):
     asked = []
 
-    async def put_through(call_uuid, extension, by, reason):
-        asked.append((call_uuid, extension, by, reason))
+    async def put_through(c):
+        asked.append((c["call_uuid"], c["extension"], c["by"], c["reason"]))
         return "put_through"
 
-    server = await serve_control(0, SECRET, put_through)
+    server = await serve_control(0, SECRET, {"put_through": put_through})
     monkeypatch.setattr(settings, "telephony_control_port", server.sockets[0].getsockname()[1])
     try:
         result = await telephony_control.put_through(CALL, "100", by="Sam Lee", reason="fallback", ring_seconds=5)
@@ -87,7 +87,7 @@ async def test_a_wrong_secret_never_reaches_a_call(monkeypatch):
     async def put_through(*args):
         raise AssertionError("must not be called")
 
-    server = await serve_control(0, "a-different-secret-1234", put_through)
+    server = await serve_control(0, "a-different-secret-1234", {"put_through": put_through})
     monkeypatch.setattr(settings, "telephony_control_port", server.sockets[0].getsockname()[1])
     try:
         assert await telephony_control.put_through(CALL, "100", by="Sam", reason="fallback", ring_seconds=5) \
@@ -98,7 +98,7 @@ async def test_a_wrong_secret_never_reaches_a_call(monkeypatch):
 
 
 async def test_the_backend_says_when_the_telephony_service_is_down(monkeypatch):
-    server = await serve_control(0, SECRET, None)
+    server = await serve_control(0, SECRET, {})
     port = server.sockets[0].getsockname()[1]
     server.close()
     await server.wait_closed()

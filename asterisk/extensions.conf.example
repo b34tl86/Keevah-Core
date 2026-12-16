@@ -11,6 +11,9 @@
 ;                    the department's extension into [keevah-consult]. When a colleague answers, the AI
 ;                    tells them who is calling and asks whether they'll take the call; only on a yes does
 ;                    Bridge() pull the caller in. Otherwise the AI is still on the line and takes a message.
+;   Meeting:         the staff member adds people to a live call. The telephony service AMI-Originates each
+;                    one into [keevah-meeting], the AI asks them first, and only on a yes are they put in a
+;                    ConfBridge room; the caller is AMI-Redirected into the same room (see below).
 ;   Cold transfer:   the caller is AMI-Redirected to [ai-transfer] with no time limit (see below).
 ;   Press 0:         the caller is AMI-Redirected to [ai-transfer] (the fallback extension).
 ;
@@ -103,4 +106,42 @@ exten => s,1,NoOp(Warm transfer: asking before putting ${AI_CALLER_CHANNEL} thro
 exten => _X!,1,NoOp(Fallback transfer of ${CALLERID(num)} to ${EXTEN})
  same => n,Set(KEEVAH_WAIT=${IF($["${AI_MOH_CLASS}" = ""]?r:m(${AI_MOH_CLASS}))})
  same => n,Dial(PJSIP/${EXTEN}@${TENANT_TRUNK},${IF($["${AI_TRANSFER_COLD}" = "1"]?:30)},${KEEVAH_WAIT})
+ same => n,Hangup()
+
+; -------------------------------------------------------------------------------------------
+; Meetings: a ConfBridge room named keevah-<call uuid> (needs app_confbridge: asterisk -rx "module show
+; like confbridge"). Meetings themselves are switched on in Settings > Receptionist; this context does
+; nothing until then. It has two doors:
+;   s     The person the telephony service rang (AMI Originate; KEEVAH_CONSULT_ID and KEEVAH_MEETING_ROOM
+;         are set on their leg). Like [keevah-consult]: /consult and AudioSocket() let the AI ask them,
+;         /consult-result says "accept" only for a yes while the meeting is still open, and anything else
+;         hangs their leg up. Nobody joins a room without a yes. A yes goes on to join.
+;   join  A leg already on the call (the caller, or the staff member's own phone) is AMI-Redirected here
+;         with KEEVAH_MEETING_ROOM set, and joins the room. When notes are on, it first hears the notice
+;         that Keeva, an AI assistant, is taking notes (AGI /meeting-notice, then its AudioSocket).
+; The room holds 11 people at most (Keevah's limit is lower: Settings > Receptionist). It plays music on
+; hold while it has one person and says nothing when people come and go. When the room is empty,
+; ConfBridge ends and so does the leg.
+; -------------------------------------------------------------------------------------------
+[keevah-meeting]
+exten => s,1,NoOp(Meeting: asking before joining ${KEEVAH_MEETING_ROOM})
+ same => n,AGI(agi://127.0.0.1:4573/consult,${KEEVAH_CONSULT_ID})
+ same => n,TryExec(AudioSocket(${KEEVAH_CONSULT_UUID},127.0.0.1:9092))
+ same => n,AGI(agi://127.0.0.1:4573/consult-result,${KEEVAH_CONSULT_ID})
+ same => n,GotoIf($["${KEEVAH_CONSULT_RESULT}" = "accept"]?join,1)
+ same => n,Hangup()
+exten => join,1,GotoIf($["${KEEVAH_MEETING_ROOM}" = ""]?done)
+ same => n,AGI(agi://127.0.0.1:4573/meeting-notice,${KEEVAH_MEETING_ROOM})
+ same => n,TryExec(AudioSocket(${KEEVAH_NOTICE_UUID},127.0.0.1:9092))
+ same => n,Set(CONFBRIDGE(bridge,max_members)=11)
+ same => n,Set(CONFBRIDGE(user,music_on_hold_when_empty)=yes)
+ same => n,Set(CONFBRIDGE(user,announce_user_count)=no)
+ same => n,ConfBridge(${KEEVAH_MEETING_ROOM})
+ same => n(done),Hangup()
+; keeva   Keeva's own leg (AMI Originate of Local/keeva@keevah-meeting/n with ConfBridge as its application and
+;         KEEVAH_NOTES_UUID set). One half of the Local channel is in the room; this half carries the room's
+;         audio to Keeva's notes session over AudioSocket and back. When either side ends, so does the leg.
+;         The variable is sent as _KEEVAH_NOTES_UUID (with the underscore) so this half of the Local channel can read it.
+exten => keeva,1,NoOp(Keeva taking notes)
+ same => n,AudioSocket(${KEEVAH_NOTES_UUID},127.0.0.1:9092)
  same => n,Hangup()

@@ -5,7 +5,7 @@ import type { Capability } from "@/lib/capabilities";
 export type Role = "super_admin" | "admin" | "viewer";
 /** "blocked": on a blocklist, turned away before the AI answered (issue #35); never usage. */
 export type Disposition = "completed" | "transferred" | "voicemail" | "abandoned" | "blocked";
-export type LiveStatus = "answered" | "in_progress" | "transferring" | "voicemail" | "ending" | "ended";
+export type LiveStatus = "answered" | "in_progress" | "transferring" | "voicemail" | "meeting" | "ending" | "ended";
 export type Speaker = "ai" | "caller";
 
 /** A built-in role's key. Decide from capabilities, never from these: roles are data (Settings → Roles). */
@@ -103,6 +103,25 @@ export interface Metrics {
 }
 
 /** SSE /api/events/calls and GET /api/live-calls. Fields fill in as the call goes on. */
+/** One person in a meeting (backend live card): the caller, a colleague, a department or an outside number. */
+export interface LivePerson {
+  id: string;
+  label: string;
+  kind: "caller" | "staff" | "department" | "outside" | "keeva";
+  state: "ringing" | "in" | "left" | "no_answer" | "declined" | "failed";
+  joined_at?: string | null;
+  user_id?: number | null;
+}
+
+export interface LiveMeeting {
+  asked_by?: string | null;
+  started_at?: string | null;
+  max_people: number;
+  people: LivePerson[];
+  /** Keeva is in the room taking notes. */
+  notes?: boolean;
+}
+
 export interface LiveCall {
   call_uuid: string;
   tenant_id: number;
@@ -125,6 +144,8 @@ export interface LiveCall {
   needs_attention?: boolean | null;
   /** Why, in a few words ("Asked for a person"). */
   attention_reason?: string | null;
+  /** Set once the call is a meeting (status "meeting"). */
+  meeting?: LiveMeeting | null;
   /** When the caller started waiting on a transfer (ISO, UTC); absent when they are not waiting. */
   waiting_since?: string | null;
   /** This organisation's times, in seconds, for the wait to turn amber and red (sent while a caller waits). */
@@ -264,7 +285,38 @@ export interface CallLog {
   needs_attention?: boolean;
   /** The caller was returning a colleague's missed call (#58); null or absent otherwise. */
   return_call?: ReturnCall | null;
+  /** "meeting" when the call became a meeting (#57); its record is in `meeting`. */
+  kind: "call" | "meeting";
+  meeting: MeetingRecord | null;
   created_at: string;
+}
+
+/** How a meeting went (#57): who asked, who came and how it ended. */
+export interface MeetingRecord {
+  asked_by: string;
+  asked_by_user_id: number | null;
+  via: "dashboard" | "phone";
+  asked_by_extension: string | null;
+  started_at: string;
+  ended_at: string;
+  end_reason: "last_left" | "ended" | "lost";
+  ended_by: string | null;
+  notes: boolean;
+  notes_started_at: string | null;
+  notes_ended_reason: "asked" | "limit" | "meeting_ended" | "failed" | null;
+  email: "sent" | "no_address" | "no_tls" | "not_allowed" | "failed" | null;
+  people: MeetingPerson[];
+}
+
+export interface MeetingPerson {
+  label: string;
+  kind: "caller" | "staff" | "department" | "outside" | "keeva";
+  number: string | null;
+  added_by: string | null;
+  outcome: "joined" | "no_answer" | "declined" | "failed";
+  joined_at: string | null;
+  left_at: string | null;
+  dropped_by: string | null;
 }
 
 /** What a return call was: the colleague's extension, whether the caller confirmed it, and how it ended. */
@@ -379,6 +431,8 @@ export interface CallLogFilters {
   needs_attention?: boolean;
   /** Only calls where the caller was returning a colleague's missed call. */
   return_calls?: boolean;
+  /** Only calls that became a meeting (#57). */
+  meetings?: boolean;
   date_from?: string;
   date_to?: string;
   caller_id?: string;
@@ -539,6 +593,11 @@ export interface Tenant {
   return_calls_enabled?: boolean;
   /** How far back a missed call still counts as one to return. */
   return_calls_window_hours?: ReturnCallWindowHours;
+  /** Staff can bring others into a live call (#57), and the most people one holds (3 to 10). */
+  meetings_enabled?: boolean;
+  meetings_max_people?: number;
+  /** The longest Keeva takes notes in a meeting, in minutes (10 to 60). */
+  meetings_notes_minutes?: number;
   /** Keeva notices frustrated or stuck callers and flags their calls (on by default). */
   frustration_detection?: boolean;
   /** What she does then: offer a person, or put them through straight away. */
@@ -642,6 +701,11 @@ export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password" | "owner">>
   allow_live_transfer?: boolean;
   return_calls_enabled?: boolean;
   return_calls_window_hours?: ReturnCallWindowHours;
+  /** Staff can bring others into a live call (#57), and the most people one holds (3 to 10). */
+  meetings_enabled?: boolean;
+  meetings_max_people?: number;
+  /** The longest Keeva takes notes in a meeting, in minutes (10 to 60). */
+  meetings_notes_minutes?: number;
   frustration_detection?: boolean;
   frustration_action?: FrustrationAction;
   /** "^[0-9]{0,4}$"; "" for none. */
@@ -1100,8 +1164,21 @@ export interface LiveCallOptions {
   can_take: boolean;
   /** Their own extension there; null when they haven't one. */
   extension: string | null;
+  /** Meetings: this person may start one, the organisation has them on, and the most people one holds. */
+  can_meet?: boolean;
+  can_meet_outside?: boolean;
+  meetings_enabled?: boolean;
+  meeting_max_people?: number;
   /** Departments and people a call may be sent on to (empty when they may not, or the organisation has it off). */
   destinations: LiveCallDestination[];
+}
+
+/** GET /api/live-calls/meeting-choices: who can be added to a meeting. */
+export interface MeetingChoices {
+  staff: Array<{ name: string; department?: string | null }>;
+  departments: Array<{ key: string; name: string }>;
+  /** Outside numbers are allowed here (the Outside number choice shows only then). */
+  outside: boolean;
 }
 
 /** GET /api/call-logs/hung-up: a caller who hung up early in the last hour and hasn't been rung back. */

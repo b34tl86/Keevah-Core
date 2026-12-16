@@ -831,5 +831,5 @@ def test_ai_problems_leave_out_test_calls(db, tenant):
 def test_example_manager_user_may_run_the_trunk_lookups():
     text = (Path(__file__).parent.parent / "asterisk" / "manager.conf.example").read_text()
     lines = [line.split(";")[0].strip() for line in text.splitlines()]
-    assert "write = call,originate,system" in lines  # Asterisk checks actions against write, not read
+    assert "write = call,originate,system,reporting" in lines  # Asterisk checks actions against write, not read
 

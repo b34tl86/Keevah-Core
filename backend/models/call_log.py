@@ -95,6 +95,9 @@ class CallLog(Base):
     # The caller was ringing back a colleague (#58): {extension, confirmed, outcome}; null: not a return call.
     return_call: Mapped[dict | None] = mapped_column(JSON)
     return_call_matched: Mapped[bool] = mapped_column(default=False, server_default="0", index=True)
+    # "call" or "meeting" (#57): a Meeting is the call's own row, with its people in `meeting`.
+    kind: Mapped[str] = mapped_column(String(10), default="call", server_default="call", index=True)
+    meeting: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     __table_args__ = (

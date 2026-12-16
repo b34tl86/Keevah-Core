@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_serializer
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_serializer, model_validator
 
 from backend.models import Disposition, Speaker
 from backend.schemas.common import STRICT_INPUT, Extension, JsonDatetime, ShortText
@@ -69,6 +69,43 @@ class ReturnCallRecord(BaseModel):
     outcome: Literal["put_through", "message", "declined"] | None = None
 
 
+PersonLabel = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+ShortName = Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)]
+
+
+class MeetingPerson(BaseModel):
+    """Someone who was asked into a meeting (#57), and what came of it."""
+    model_config = STRICT_INPUT
+
+    label: PersonLabel
+    kind: Literal["caller", "staff", "department", "outside", "keeva"]
+    number: Annotated[str, StringConstraints(pattern=r"^[+0-9]{1,20}$")] | None = None
+    added_by: ShortName | None = None
+    outcome: Literal["joined", "no_answer", "declined", "failed"]
+    joined_at: JsonDatetime | None = None
+    left_at: JsonDatetime | None = None
+    dropped_by: ShortName | None = None
+
+
+class MeetingRecord(BaseModel):
+    """A meeting held on a call (#57): who asked, how it ended and everyone who was in or asked in."""
+    model_config = STRICT_INPUT
+
+    asked_by: ShortName
+    asked_by_user_id: int | None = None
+    via: Literal["dashboard", "phone"] = "dashboard"
+    asked_by_extension: Extension | None = None
+    started_at: JsonDatetime
+    ended_at: JsonDatetime
+    end_reason: Literal["last_left", "ended", "lost"]
+    ended_by: ShortName | None = None
+    notes: bool = False
+    notes_started_at: JsonDatetime | None = None
+    notes_ended_reason: Literal["asked", "limit", "meeting_ended", "failed"] | None = None
+    email: Literal["sent", "no_address", "no_tls", "not_allowed", "failed"] | None = None
+    people: Annotated[list[MeetingPerson], Field(max_length=30)]
+
+
 class CallLogIngest(BaseModel):
     model_config = STRICT_INPUT
 
@@ -109,6 +146,15 @@ class CallLogIngest(BaseModel):
     languages: Annotated[list[LanguageCode], Field(max_length=5)] | None = None
     # Return calls (#58): left out by a telephony service older than it.
     return_call: ReturnCallRecord | None = None
+    # Meetings (#57): kind "meeting" comes with its record, and a call has none.
+    kind: Literal["call", "meeting"] = "call"
+    meeting: MeetingRecord | None = None
+
+    @model_validator(mode="after")
+    def _meeting_needs_its_record(self):
+        if (self.kind == "meeting") != (self.meeting is not None):
+            raise ValueError("a meeting needs its meeting record, and a call has none")
+        return self
 
     @field_validator("call_uuid")
     @classmethod
@@ -161,6 +207,8 @@ class CallLogOut(BaseModel):
     needs_attention: bool = False  # the caller was frustrated or stuck (issue #42)
     languages: list[str] | None = None  # spoken on the call, ISO 639-1; null: unknown (#54)
     return_call: ReturnCallRecord | None = None  # the colleague the caller was ringing back (#58)
+    kind: str = "call"  # "call" or "meeting" (#57)
+    meeting: MeetingRecord | None = None
     callback_number: str | None = None  # the number the caller left, so a row can offer "Call back"
     created_at: datetime
 

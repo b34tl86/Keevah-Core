@@ -67,11 +67,12 @@ def call_log_filters(
     spam: Annotated[bool | None, Blankable] = None,
     language: str | None = Query(None, pattern=r"^[a-z]{2}$"),
     return_calls: Annotated[bool | None, Blankable] = None,
+    meetings: Annotated[bool | None, Blankable] = None,
 ) -> CallLogFilters:
     """The filters a person typed. ?tenant_id= isn't one of them: org_scope reads it."""
     return CallLogFilters(q, caller_id, caller_name, caller_company, reference_number,
                           disposition, date_from, date_to, flagged or None, needs_attention or None,
-                          spam=spam or None, language=language, return_calls=return_calls or None)
+                          spam=spam or None, language=language, return_calls=return_calls or None, meetings=meetings or None)
 
 
 @router.get("", response_model=CallLogPage)
@@ -197,6 +198,8 @@ def resend_summary_email(
     tenant = db.get(Tenant, call.tenant_id)
     sent, why = email_service.deliver_call_summary(db, tenant, call)
     if not sent:
+        if why == email_service.NO_TLS:
+            raise HTTPException(status.HTTP_409_CONFLICT, why)  # as the share route answers it
         raise HTTPException(status.HTTP_409_CONFLICT if why in (email_service.NO_RECIPIENT, email_service.NO_SERVER)
                             else status.HTTP_502_BAD_GATEWAY, f"The summary wasn't sent. {why}")
     audit_service.record(db, "call_logs.email_resent", tenant_id=call.tenant_id, actor=scope.user,

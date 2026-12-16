@@ -5,7 +5,7 @@ import { useHref, useLocation, useNavigate, useOutletContext, useParams } from "
 import { toast } from "sonner";
 import { cn } from "cn";
 import { useUser } from "@/auth/auth";
-import { DispositionBadge, FlaggedBadge, NeedsAttentionBadge, SpamBadge, SpokenBadge, TestBadge } from "@/components/common/badges";
+import { DispositionBadge, FlaggedBadge, MeetingBadge, NeedsAttentionBadge, SpamBadge, SpokenBadge, TestBadge } from "@/components/common/badges";
 import { BlockCallerButton } from "@/features/call-blocking/BlockCallerButton";
 import { SPAM_REASONS } from "@/lib/status";
 import { PhoneNumber } from "@/components/common/PhoneNumber";
@@ -23,13 +23,13 @@ import { useCallLogFilters } from "./useCallLogFilters";
 import { useCallLogZone } from "./useCallLogZone";
 import { callReasonLabel } from "@/lib/callReasons";
 import { errorMessage, isStatus } from "@/lib/errors";
-import { formatClock, formatDateTimeWithZone, formatDuration, humanize } from "@/lib/format";
+import { formatClock, formatDateTimeWithZone, formatDuration, formatTime, humanize } from "@/lib/format";
 import { can } from "@/lib/capabilities";
-import type { CallLogDetail, SecurityFlag, TranscriptEntry } from "@/types/api";
+import type { CallLogDetail, MeetingRecord, SecurityFlag, TranscriptEntry } from "@/types/api";
 import { callLogKeys, callLogQuery, markReturned, resendSummary } from "./api";
 import { callBackNumber } from "./call-back";
 import { useMarkReturned } from "./use-mark-returned";
-import { returnCallLine, TRANSCRIPT_HIDDEN } from "./copy";
+import { meetingEmailLine, meetingEndLine, meetingNotesLine, meetingPersonKind, meetingPersonLine, returnCallLine, TRANSCRIPT_HIDDEN } from "./copy";
 import type { CallLogsOutletContext } from "./CallLogsPage";
 import { spokenBadge } from "./language";
 import { ShareCallDialog } from "./ShareCallDialog";
@@ -252,6 +252,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
       {phone && spoken && <p className="text-sm text-muted-foreground">{spoken}</p>}
     </DetailSection>
   );
+  const meeting = call.meeting && <MeetingSection meeting={call.meeting} zone={zone} />;
   const actions = actionItems.length > 0 && (
     <DetailSection title="Action items">
       <ul className="list-disc space-y-1 pl-5">
@@ -310,6 +311,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
             <SheetTitle className="text-lg font-semibold wrap-break-word">{call.caller_name || "Unknown caller"}</SheetTitle>
             <DispositionBadge value={call.disposition} />
             {call.is_test && <TestBadge />}
+            {call.kind === "meeting" && <MeetingBadge />}
             {call.flagged && <FlaggedBadge />}
             {call.spam_reason && <SpamBadge />}
             {call.needs_attention && <NeedsAttentionBadge />}
@@ -337,6 +339,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
         >
           {message}
           {summary}
+          {meeting}
           {actions}
           <details>
             <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold">Transcript</summary>
@@ -367,6 +370,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
           <SheetTitle className="text-lg font-semibold wrap-break-word">{call.caller_name || "Unknown caller"}</SheetTitle>
           <DispositionBadge value={call.disposition} />
           {call.is_test && <TestBadge />}
+            {call.kind === "meeting" && <MeetingBadge />}
           {call.flagged && <FlaggedBadge />}
           {call.spam_reason && <SpamBadge />}
           {call.needs_attention && <NeedsAttentionBadge />}
@@ -393,6 +397,8 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
 
         {summary}
 
+        {meeting}
+
         {actions}
 
         {appointments}
@@ -411,6 +417,33 @@ function DetailSection({ title, children }: { title: string; children: ReactNode
       <h3 className="text-sm font-semibold">{title}</h3>
       {children}
     </section>
+  );
+}
+
+/** A call that became a meeting (#57): who asked and when, how each person got on, and how it ended. */
+function MeetingSection({ meeting, zone }: { meeting: MeetingRecord; zone: string | undefined }) {
+  const notes = meetingNotesLine(meeting, zone);
+  const email = meeting.notes ? meetingEmailLine(meeting) : null;
+  return (
+    <DetailSection title="Meeting">
+      <p>
+        Asked for by {meeting.asked_by} at {formatTime(meeting.started_at, zone)}
+      </p>
+      <ul className="divide-y rounded-lg border">
+        {meeting.people.map((person, index) => (
+          <li key={index} className="px-3 py-2">
+            <span className="block wrap-break-word">
+              <span className="font-medium">{person.label}</span>
+              <span className="text-muted-foreground"> · {meetingPersonKind(person)}</span>
+            </span>
+            <span className="block text-sm text-muted-foreground wrap-break-word">{meetingPersonLine(person, meeting, zone)}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="text-sm text-muted-foreground">{meetingEndLine(meeting)}</p>
+      {notes && <p className="text-sm text-muted-foreground">{notes}</p>}
+      {email && <p className="text-sm text-muted-foreground">{email}</p>}
+    </DetailSection>
   );
 }
 

@@ -293,6 +293,39 @@ at the bottom also has a **Take** button that rings your phone straight away, on
 3. The receptionist tells the caller she's putting them through, and the extension rings. The caller is connected once
    someone answers. If nobody does, the receptionist comes back and offers to take a message.
 
+### Bring someone into the call
+
+While Keeva is still on a call, you can add a colleague, a department or, where you're allowed, an outside number, so everyone talks together. Your Owner or Admin must have turned on **Meetings** (Settings → Receptionist). If it's off, the button doesn't appear.
+
+1. Open the call and press **Add someone**. Choose **Colleague**, **Department** or **Outside number**. Outside numbers need "Add outside numbers to meetings", and are for UAE numbers only.
+2. Your own phone rings first. Answer it, and you're in the call with the caller.
+3. Then the person you chose is rung. They're asked first, and told who is calling, before they're put in. A voicemail or a phone menu doesn't count as an answer. If they don't answer, or say no, you're told, and Keeva stays with the caller.
+
+The call card now says **Meeting**, with how many people are in it. Use **Drop** on a person to remove them, **Leave** to go while the others carry on, or **End meeting** to finish it for everyone. A meeting ends by itself when one person is left. Add someone again at any time, up to the most the meeting can hold.
+
+After the call, it shows in Call logs as a **Meeting**. Choose **Meetings** under the filters to see only these.
+
+#### Have Keeva take notes
+
+Keeva can join the meeting and take notes. Switch **Take notes** on from the meeting card, or tick **Take notes** when you add someone to a call. You can switch it off again from the card.
+
+- **Everyone is told.** Keeva always plays a short notice that she, an AI assistant, is taking notes when she joins the room. Anyone who joins while notes are on also hears it before they enter. If the notice isn't ready yet, Keeva doesn't join, you see "Keeva couldn't join. The meeting carries on.", and the meeting goes on without notes.
+- **Ask her by name.** Keeva is quiet unless someone says her name. Then she can add a colleague or a department, say who is here, or stop taking notes. She won't give opinions or join the conversation.
+- **When the notes stop.** Keeva leaves when someone asks her to stop, at the longest time your admin has set under Settings → Receptionist → Meetings, or when the meeting ends. The meeting carries on after she goes. The time limit applies each time notes are switched on, so switching them off and on again starts a new limit.
+- **What is kept.** What the room said is used to write the summary and the action items, and it is saved in the call's transcript as the caller's side. The summary and action items are in Call logs, with who was there, when Keeva took notes and why she stopped.
+- **The email.** The notes are emailed to the person who asked for the meeting, and to nobody else, and only if your email server is set up to use encryption. The email has the summary, the action items, who joined and left, and how long the meeting was. It says who asked for the notes ("Asked for by …"), and warns when Keeva's notes ended early (at the time limit or because of a fault), so the end of the meeting may not be covered. If you're a member of Keevah it also links to the call in Call logs. Call logs says whether it was sent: "Notes emailed to the person who asked", "No email sent: no address on file", "No email sent: the email server isn't encrypted", "No email sent: this address can't receive notes" or "The notes email couldn't be sent".
+
+#### Start a meeting by phone
+
+If you're on your extension, you can phone Keeva and ask her to start a meeting. Say who you want: a colleague's name or extension, a department or an outside UAE number. You can also ask her to take notes.
+
+- **Only people Keeva recognises.** Keeva offers this only when the number you call from is your extension, or your extension after one of your organisation's known prefixes. A caller she only half recognises, or an outside caller, is treated as an ordinary caller.
+- **Outside numbers need a PIN.** Dialling out must be switched on for your organisation, and you need a dial-out PIN from your admin. Keeva asks for it and you key it on the phone's keypad. Never say it aloud.
+- **Names she can't find.** She reads back a name she isn't sure about and doesn't ring anyone.
+- **Two asks a call.** Only two meeting requests are taken on one call, refused ones included.
+
+Everyone is rung and asked at once. You hear waiting music, are told who didn't answer, and are put into the room with whoever said yes.
+
 ### One person at a time
 
 Only one person can move a call. While someone is putting it through, the call shows **Being put through by** with their

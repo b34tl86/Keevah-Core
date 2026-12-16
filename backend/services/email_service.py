@@ -421,6 +421,10 @@ def send_call_summary_job(tenant_id: int, call_log_id: int, db_engine: Any = Non
             select(CallLog).options(selectinload(CallLog.transcripts)).where(CallLog.id == call_log_id))
         if not call_log:
             return
+        if call_log.kind == "meeting" and (call_log.meeting or {}).get("notes"):
+            # Its summary, action items and transcript are the room's: they go only to the person who asked, over an
+            # encrypted connection (send_meeting_notes_job), never to the organisation's recipient.
+            return
         # A test call's summary always goes: it proves email delivery too.
         if not call_log.is_test and not should_send_email_for_call(tenant.email_trigger or "all", call_log):
             log.info("Call %s skipped email notification (trigger=%s)", call_log_id, tenant.email_trigger)
@@ -439,6 +443,8 @@ def deliver_call_summary(db: Session, tenant: Tenant, call_log: CallLog) -> tupl
     if not config:
         _record_failure(db, tenant, call_log.id, NO_SERVER, to=to)
         return False, NO_SERVER
+    if call_log.kind == "meeting" and (call_log.meeting or {}).get("notes") and not is_encrypted(config):
+        return False, NO_TLS  # the room's notes only ever go over an encrypted connection
     brand = email_brand(db, tenant)
     subject, plain_text, html_content = format_call_email(tenant, call_log, brand=brand)
     ok, msg = _send_call_email(config, to, subject, plain_text, html_content, brand)
@@ -548,14 +554,188 @@ def send_return_call_message_job(tenant_id: int, call_log_id: int, db_engine: An
                 _record_failure(db, tenant, call_log_id, msg, to=address)
 
 
+MEETING_TEXT_MAX, MEETING_NAME_MAX, MEETING_ITEM_MAX, MEETING_ITEMS_MAX = 5000, 80, 500, 30
+
+
+def _meeting_time(value: Any, zone: Any) -> Any:
+    """A stored meeting time (ISO text, UTC when it has no zone) in the organisation's time zone; None if unreadable."""
+    from datetime import datetime
+    try:
+        moment = datetime.fromisoformat(value) if isinstance(value, str) else None
+    except ValueError:
+        return None
+    if moment is None:
+        return None
+    return (moment if moment.tzinfo else moment.replace(tzinfo=UTC)).astimezone(zone)
+
+
+def _minutes(seconds: float) -> str:
+    return f"{max(1, round(seconds / 60))} min" if seconds >= 30 else f"{max(0, round(seconds))} sec"
+
+
+def _meeting_text(value: Any, limit: int) -> str:
+    """Untrusted speech turned into text: no control or direction characters, one capped string. Line breaks in a
+    summary become spaces here; the email escapes the rest (HTML) or shows it as plain text."""
+    return clean_subject(value)[:limit] if isinstance(value, str) else ""
+
+
+def format_meeting_email(tenant: Tenant, log: CallLog, *, link: bool = True) -> tuple[str, str, str]:
+    """(subject, plain_text, html) of a meeting's notes (#57): the summary, action items, each person with when they
+    joined and left and how long they stayed, the whole meeting's length, and a link to its Call logs row. Everything
+    from the meeting is untrusted text: cleaned, capped, and HTML-escaped in the HTML part."""
+    meeting = log.meeting or {}
+    zone = local_time.zone(tenant.time_zone or "UTC")
+    started = _meeting_time(meeting.get("started_at"), zone)
+    ended = _meeting_time(meeting.get("ended_at"), zone)
+    total = _minutes((ended - started).total_seconds()) if started and ended else None
+    when = f"{started:%d %b %Y, %H:%M} {started.tzname()}" if started else "an unknown time"
+    subject = f"[{tenant.name}] Meeting notes: {when}"
+    if log.is_test:
+        subject = f"[Test call] {subject}"
+    subject = clean_subject(subject)[:200]
+
+    summary = clean_subject(log.ai_summary or "")[:MEETING_TEXT_MAX] if log.ai_summary else ""
+    items = [i for i in (_meeting_text(a, MEETING_ITEM_MAX) for a in (log.action_items or [])[:MEETING_ITEMS_MAX]) if i]
+    rows = []
+    for p in (meeting.get("people") or [])[:30]:
+        if not isinstance(p, dict) or p.get("outcome") != "joined" or p.get("kind") == "keeva":
+            continue
+        joined, left = _meeting_time(p.get("joined_at"), zone), _meeting_time(p.get("left_at"), zone)
+        stayed = _minutes((left - joined).total_seconds()) if joined and left else None
+        rows.append((_meeting_text(p.get("label"), MEETING_NAME_MAX) or "Someone",
+                     f"{joined:%H:%M}" if joined else "?", f"{left:%H:%M}" if left else "?", stayed))
+    early = meeting.get("notes_ended_reason") in ("limit", "failed")
+    early_line = ("Keeva's notes ended early: the time limit for notes was reached, so the end of the meeting isn't "
+                  "covered." if meeting.get("notes_ended_reason") == "limit" else
+                  "Keeva's notes ended early because of a fault, so the end of the meeting may not be covered.")
+    call_link = public_url(f"/call-logs/{log.id}") if link and log.id else None
+
+    lines = [f"Meeting notes, {when}", f"Asked for by {_meeting_text(meeting.get('asked_by'), MEETING_NAME_MAX) or 'a colleague'}."]
+    if total:
+        lines.append(f"Length: {total}")
+    if early:
+        lines += ["", early_line]
+    lines += ["", "SUMMARY", summary or "No summary was made."]
+    if items:
+        lines += ["", "ACTION ITEMS", *[f"• {i}" for i in items]]
+    if rows:
+        lines += ["", "WHO WAS THERE"]
+        lines += [f"• {n}: joined {j}, left {l}" + (f", stayed {d}" if d else "") for n, j, l, d in rows]
+    if call_link:
+        lines += ["", f"View in Keevah: {call_link}"]
+    lines += ["", f"Sent automatically by Keevah AI Receptionist for {tenant.name}. Don't forward it outside {tenant.name}."]
+    e = html.escape
+    body = [f"<h2 style=\"margin:0 0 4px 0;\">Meeting notes</h2><p style=\"margin:0 0 12px 0;color:#475569;\">{e(when)}"
+            + (f" &middot; {e(total)}" if total else "") + "</p>"]
+    if early:
+        body.append(f"<p style=\"color:#b45309;\">{e(early_line)}</p>")
+    body.append(f"<h3>Summary</h3><p>{e(summary or 'No summary was made.')}</p>")
+    if items:
+        body.append("<h3>Action items</h3><ul>" + "".join(f"<li>{e(i)}</li>" for i in items) + "</ul>")
+    if rows:
+        body.append("<h3>Who was there</h3><ul>" + "".join(
+            f"<li>{e(n)}: joined {e(j)}, left {e(l)}" + (f", stayed {e(d)}" if d else "") + "</li>"
+            for n, j, l, d in rows) + "</ul>")
+    if call_link:
+        body.append(f"<p><a href=\"{e(call_link, quote=True)}\" style=\"color: {DEFAULT_LINK_COLOR};\">View in Keevah</a></p>")
+    body.append(f"<p style=\"color:#64748b;font-size:12px;\">Sent automatically by Keevah AI Receptionist for "
+                f"{e(tenant.name)}. Don't forward it outside {e(tenant.name)}.</p>")
+    page = ("<html><body style=\"font-family: sans-serif; color:#111827; max-width:600px;\">" + "".join(body)
+            + "</body></html>")
+    return subject, "\n".join(lines), page
+
+
+def _meeting_recipient(db: Session, tenant: Tenant, meeting: dict) -> tuple[str | None, bool, str | None]:
+    """(address, is a member, why not) for the one person who asked. A dashboard request is that member's own account
+    email, if they are an active member of this organisation; a phone request is the staff-list entry whose extension
+    is the caller's own (set by the telephony service), if the staff gate allows it. Never anything from the
+    transcript, the summary or a request."""
+    if meeting.get("via") == "phone":
+        from backend.routers.call_logs import _StaffGate, _members  # call_logs imports this module
+        extension = str(meeting.get("asked_by_extension") or "").strip()
+        if extension:  # a member's own extension first: exactly one active member of this organisation has it
+            emails = list(dict.fromkeys(db.scalars(
+                select(User.email).join(Membership, Membership.user_id == User.id)
+                .where(Membership.tenant_id == tenant.id, Membership.is_active.is_(True),
+                       Membership.accepted_at.is_not(None), User.is_active.is_(True),
+                       Membership.extension == extension, User.email.is_not(None), User.email != ""))))
+            if len(emails) == 1:
+                return emails[0], True, None
+        found = [p for p in tenant.staff_directory or [] if isinstance(p, dict) and extension
+                 and str(p.get("extension") or "").strip() == extension]
+        if len(found) != 1:  # none, or an ambiguous extension: nobody to send to
+            return None, False, "no_address"
+        gate = _StaffGate(db, _members(db, tenant.id), tenant.staff_share_mode)
+        if gate.reason(found[0]):  # reason, not problem: an entry without a name is refused, not a KeyError
+            return None, False, "not_allowed"
+        address = gate.address(found[0])
+        return (address, False, None) if address else (None, False, "not_allowed")
+    user_id = meeting.get("asked_by_user_id")
+    if not isinstance(user_id, int):
+        return None, False, "no_address"
+    address = db.scalar(
+        select(User.email).join(Membership, Membership.user_id == User.id)
+        .where(User.id == user_id, Membership.tenant_id == tenant.id, Membership.is_active.is_(True),
+               Membership.accepted_at.is_not(None), User.is_active.is_(True), User.email.is_not(None),
+               User.email != ""))
+    return (address, True, None) if address else (None, False, "no_address")
+
+
+def _set_meeting_email(db: Session, call_log: CallLog, state: str) -> None:
+    call_log.meeting = {**(call_log.meeting or {}), "email": state}
+    db.commit()
+
+
+def send_meeting_notes_job(tenant_id: int, call_log_id: int, db_engine: Any = None) -> None:
+    """Background task (#57): email a meeting's notes to the person who asked, and nobody else. The row's meeting.email
+    says what came of it. A meeting without notes sends nothing. Never raises: it must not fail the ingest."""
+    try:
+        session_factory = (lambda: Session(db_engine)) if db_engine is not None else SessionLocal
+        with session_factory() as db:
+            tenant = db.get(Tenant, tenant_id)
+            call_log = db.scalar(select(CallLog).where(CallLog.id == call_log_id, CallLog.tenant_id == tenant_id))
+            meeting = call_log.meeting if call_log else None
+            if not tenant or not meeting or call_log.kind != "meeting" or not meeting.get("notes"):
+                return
+            from backend.services import caller_data  # it imports more than this module needs at load time
+            if caller_data.is_opted_out(db, tenant_id, call_log.caller_e164):
+                return  # kept private (#37): nothing that was said is kept, so nothing is sent
+            to, is_member, why = _meeting_recipient(db, tenant, meeting)
+            if not to:
+                _set_meeting_email(db, call_log, why or "no_address")
+                return
+            config = resolve_smtp_config(db, tenant)
+            if not config:
+                _record_failure(db, tenant, call_log.id, NO_SERVER, to=to, quiet=True)
+                _set_meeting_email(db, call_log, "failed")
+                return
+            if not is_encrypted(config):
+                _set_meeting_email(db, call_log, "no_tls")
+                return
+            subject, plain_text, html_content = format_meeting_email(tenant, call_log, link=is_member)
+            ok, msg = _send_call_email(config, to, subject, plain_text, html_content, None)
+            if not ok:
+                _record_failure(db, tenant, call_log.id, msg, to=to, quiet=True)
+                _set_meeting_email(db, call_log, "failed")
+                return
+            audit_service.record(db, "meetings.notes_sent", tenant_id=tenant.id, target_type="call_log",
+                                 target_id=call_log.id, details={"via": meeting.get("via")})
+            _set_meeting_email(db, call_log, "sent")
+            log.info("Sent the notes of meeting call %s to the person who asked", call_log_id)
+    except Exception:
+        log.exception("Couldn't email the notes of meeting call %s", call_log_id)
+
+
 def _record_failure(db: Session, tenant: Tenant, call_log_id: int, reason: str, *, to: str | None,
-                    **details: str) -> None:
+                    quiet: bool = False, **details: str) -> None:
     """A summary or department's notes nobody receives must not fail silently: it goes in the organisation's audit log
-    (with the address, if there was one), and the System page counts them. A department's notes are logged by
-    department and call only: a refused recipient's error names the address."""
+    (with the address, if there was one), and the System page counts them. A department's notes, and a meeting's
+    (quiet), are logged by call only: a refused recipient's error names the address."""
     if "department" in details:
         log.error("Call notes for call %s to the %s department not sent; see the audit log", call_log_id,
                   details["department"])
+    elif quiet:
+        log.error("Call email for call %s not sent; see the audit log", call_log_id)
     else:
         log.error("Call email for call %s to %s not sent: %s", call_log_id, to, reason)
     audit_service.record(db, "call_logs.email_failed", tenant_id=tenant.id, outcome="failure",

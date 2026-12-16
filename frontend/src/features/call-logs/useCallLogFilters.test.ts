@@ -65,3 +65,12 @@ describe("return calls filter", () => {
     expect(FILTER_LABELS.return_calls).toBe("Return calls");
   });
 });
+
+describe("meetings filter", () => {
+  it("reads ?meetings=true, and ignores any other value", () => {
+    expect(parse("meetings=true")).toEqual({ meetings: true });
+    expect(parse("meetings=1")).toEqual({});
+    expect(FILTER_KEYS.indexOf("meetings")).toBe(FILTER_KEYS.indexOf("return_calls") + 1);
+    expect(FILTER_LABELS.meetings).toBe("Meetings");
+  });
+});

@@ -9,7 +9,7 @@ import { useNow } from "@/hooks/use-now";
 import { callReasonLabel } from "@/lib/callReasons";
 import { elapsedSince, formatClock, humanize, pluralize } from "@/lib/format";
 import { formatPhone } from "@/lib/phone";
-import { liveStatus } from "@/lib/status";
+import { liveCallStatus } from "@/lib/status";
 import { staffMatchLabel } from "@/features/call-logs/staff-match";
 import type { LiveCall } from "@/types/api";
 import { count } from "./figures";
@@ -188,7 +188,7 @@ function caller(call: LiveCall) {
 }
 
 function LiveCallRow({ call, organisation, onOpen }: { call: LiveCall; organisation?: string; onOpen: () => void }) {
-  const status = liveStatus(call.status);
+  const status = liveCallStatus(call);
   const { name, sub } = caller(call);
   // A colleague calling from their extension: who it was recognised as, so a missed greeting can be seen at once.
   const colleague =

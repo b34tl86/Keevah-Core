@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field, StringConstraints, field_validator
 from backend.schemas.call_log import StaffMatch, StaffMatchRule
 from backend.schemas.common import STRICT_INPUT, JsonDatetime, ShortText
 
-LiveStatus = Literal["answered", "in_progress", "transferring", "voicemail", "ending", "ended"]
+LiveStatus = Literal["answered", "in_progress", "transferring", "voicemail", "ending", "ended", "meeting"]
 
 
 class DepartmentTransfer(BaseModel):
@@ -70,6 +70,12 @@ class TelephonyConfig(BaseModel):
     dial_out_enabled: bool = False
     outside_line_prefix: str = ""
     contacts: list[ContactEntry] = []
+    # Meetings (#57): the switch and the most people in one meeting.
+    meetings_enabled: bool = False
+    meetings_max_people: int = 6
+    meetings_notes_minutes: int = 60
+    # The recording of the fixed notice each leg joining a meeting with notes hears; None while meetings are off.
+    meeting_notice_key: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None = None
     # Notice frustrated callers (issue #42), and what Keeva does then: "offer" a person or "transfer" at once.
     frustration_detection: bool = True
     frustration_action: Literal["offer", "transfer"] = "offer"
@@ -102,6 +108,28 @@ class TelephonyConfig(BaseModel):
     return_call: ReturnCallMatch | None = None
 
 
+class LivePerson(BaseModel):
+    """One person in a meeting, as the live card shows them (#57)."""
+    model_config = STRICT_INPUT
+
+    id: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{8}$")]
+    label: Annotated[str, StringConstraints(max_length=80)]
+    kind: Literal["caller", "staff", "department", "outside", "keeva"]
+    state: Literal["ringing", "in", "left", "no_answer", "declined", "failed"]
+    joined_at: JsonDatetime | None = None
+    user_id: int | None = None
+
+
+class LiveMeeting(BaseModel):
+    model_config = STRICT_INPUT
+
+    asked_by: Annotated[str, StringConstraints(max_length=80)]
+    started_at: JsonDatetime
+    max_people: int
+    people: Annotated[list[LivePerson], Field(max_length=20)]
+    notes: bool = False  # Keeva is in the room taking notes
+
+
 class LiveCallUpdate(BaseModel):
     model_config = STRICT_INPUT
 
@@ -122,6 +150,8 @@ class LiveCallUpdate(BaseModel):
     # A frustrated or stuck caller (issue #42): the live card shows Needs attention, and why.
     needs_attention: bool | None = None
     attention_reason: Annotated[str, StringConstraints(max_length=200)] | None = None
+    # While the call is a meeting (#57): who is in the room.
+    meeting: LiveMeeting | None = None
 
 
 class TestCallClaim(BaseModel):

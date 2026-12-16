@@ -110,3 +110,24 @@ describe("Call logs as rows on a phone", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 });
+
+describe("Meetings in the call list", () => {
+  it("badges a meeting row, and only that row", async () => {
+    mockCallLogList([
+      makeCallLog({ id: 301, caller_name: "Mia Meeting", kind: "meeting" }),
+      makeCallLog({ id: 302, caller_name: "Cal Call", kind: "call" }),
+    ]);
+    renderCallLogs();
+    const meeting = await screen.findByRole("link", { name: /Mia Meeting/ });
+    expect(within(meeting).getByText("Meeting")).toBeInTheDocument();
+    expect(within(await screen.findByRole("link", { name: /Cal Call/ })).queryByText("Meeting")).not.toBeInTheDocument();
+  });
+
+  it("shows a Meetings chip for ?meetings=true and asks the API for it", async () => {
+    const requests = mockCallLogList();
+    renderCallLogs("/call-logs?meetings=true");
+    await screen.findByRole("link", { name: /Alice Wong/ });
+    expect(screen.getByRole("button", { name: "Remove filter: Meetings" })).toBeInTheDocument();
+    expect(requests.at(-1)!.get("meetings")).toBe("true");
+  });
+});

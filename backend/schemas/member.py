@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, ValidationInfo, field_validator, model_validator
 
+from backend.permissions import PERSON_GRANTABLE
 from backend.schemas.common import STRICT_INPUT, LowerEmail, Name, Phone
 from backend.schemas.user import Password
 
@@ -37,7 +38,7 @@ class MemberInvite(BaseModel):
     can_read_transcripts: bool | None = None
     can_export: bool | None = None
     departments: DepartmentNames = Field(default=None, max_length=50)
-    extra_caps: ExtraCaps = Field(default=None, max_length=10)  # left out: none
+    extra_caps: ExtraCaps = Field(default=None, max_length=len(PERSON_GRANTABLE))  # left out: none
     phone: Phone = None
     invite: bool = True  # before password, so the password check can see it
     password: Password | None = Field(default=None, validate_default=True)
@@ -65,7 +66,7 @@ class MemberUpdate(BaseModel):
     can_read_transcripts: bool | None = None
     can_export: bool | None = None
     departments: DepartmentNames = Field(default=None, max_length=50)
-    extra_caps: ExtraCaps = Field(default=None, max_length=10)  # the whole list; left out or null: unchanged
+    extra_caps: ExtraCaps = Field(default=None, max_length=len(PERSON_GRANTABLE))  # the whole list; left out or null: unchanged
     extension: Extension | None = None  # null clears it
     is_active: bool | None = None
 

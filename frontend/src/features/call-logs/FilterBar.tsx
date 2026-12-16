@@ -221,6 +221,21 @@ function MoreFields({ filters, canFilterTenant, onChange }: { filters: CallLogFi
       </Field>
       <Field orientation="horizontal" className="items-start gap-3 sm:col-span-2 lg:col-span-full">
         <Checkbox
+          id="call-filter-meetings"
+          className="mt-0.5"
+          checked={filters.meetings === true}
+          aria-describedby="call-filter-meetings-description"
+          onCheckedChange={(checked) => onChange({ meetings: checked === true ? true : undefined })}
+        />
+        <div className="grid gap-1">
+          <FieldLabel htmlFor="call-filter-meetings" className="cursor-pointer">
+            Meetings
+          </FieldLabel>
+          <FieldDescription id="call-filter-meetings-description">Only calls that became a meeting.</FieldDescription>
+        </div>
+      </Field>
+      <Field orientation="horizontal" className="items-start gap-3 sm:col-span-2 lg:col-span-full">
+        <Checkbox
           id="call-filter-needs-attention"
           className="mt-0.5"
           checked={filters.needs_attention === true}

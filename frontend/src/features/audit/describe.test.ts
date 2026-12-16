@@ -31,6 +31,15 @@ describe("organisation events", () => {
     expect(eventLabel("tenant.updated")).toBe("Changed organisation settings");
     expect(eventLabel("tenant.pbx_tested")).toBe("Tested the phone system connection");
     expect(eventLabel("return_calls.reconnected")).toBe("Reconnected return calls to the phone system");
+    expect(eventLabel("meetings.started")).toBe("Started a meeting");
+    expect(eventLabel("meetings.person_added")).toBe("Added someone to a meeting");
+    expect(eventLabel("meetings.person_dropped")).toBe("Dropped someone from a meeting");
+    expect(eventLabel("meetings.ended")).toBe("Ended a meeting");
+    expect(eventLabel("meetings.notes_sent")).toBe("Sent meeting notes");
+    expect(eventSummary(event("meetings.person_dropped", { left: true }))).toBe("Left the meeting");
+    expect(eventSummary(event("tenant.updated", { changes: { meetings_enabled: [false, true], meetings_max_people: [6, 8] } }))).toBe(
+      "Meetings: off → on; People per meeting: 6 → 8",
+    );
   });
 
   it("summarise changes with readable field names, edits and new passwords (never values)", () => {

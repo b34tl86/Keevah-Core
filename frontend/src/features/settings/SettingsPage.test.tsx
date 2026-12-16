@@ -359,6 +359,9 @@ describe("SettingsPage: saving", () => {
       allow_live_transfer: false,
       return_calls_enabled: false,
       return_calls_window_hours: 48,
+      meetings_enabled: false,
+      meetings_max_people: 6,
+      meetings_notes_minutes: 60,
       ai_fallback_extension: "100",
       notification_email: null,
       email_trigger: "all",
@@ -2062,6 +2065,28 @@ describe("SettingsPage: transcript in summary emails", () => {
 
     await screen.findByText(SAVED);
     expect(puts[0]).toMatchObject({ email_include_transcript: true });
+  });
+});
+
+describe("SettingsPage: meetings", () => {
+  it("is on the Voice and greeting page, and saves the switch and the limit", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings({ page: "receptionist" });
+
+    const section = await screen.findByRole("region", { name: "Meetings" });
+    await user.click(within(section).getByRole("checkbox", { name: "Meetings" }));
+    await user.selectOptions(within(section).getByRole("combobox", { name: "People per meeting" }), "8");
+    await user.click(saveButton());
+
+    await screen.findByText(SAVED);
+    expect(puts[0]).toMatchObject({ meetings_enabled: true, meetings_max_people: 8 });
+  });
+
+  it("is left off the page for someone without settings.reception", async () => {
+    mockTenantApi();
+    renderSettings({ me: withCaps(makeMe("manager"), { remove: ["settings.reception"] }), page: "receptionist" });
+    await screen.findByText("You don't have permission to view this page");
+    expect(screen.queryByRole("region", { name: "Meetings" })).not.toBeInTheDocument();
   });
 });
 

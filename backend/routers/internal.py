@@ -55,6 +55,7 @@ from backend.services.calendar import booking as calendar_booking
 from backend.services.email_service import (
     send_call_summary_job,
     send_department_notes_job,
+    send_meeting_notes_job,
     send_return_call_message_job,
 )
 from backend.services.knowledge import providers
@@ -152,6 +153,10 @@ def telephony_config(tenant_id: int, request: Request, caller: str | None = Quer
         dial_out_enabled=bool(tenant.dial_out_enabled), outside_line_prefix=tenant.outside_line_prefix or "",
         contacts=[{"name": c.name, "number": c.number} for c in contacts.listed(db, tenant.id, contacts.DIALLABLE)]
         if tenant.dial_out_enabled else [],
+        meetings_enabled=bool(tenant.meetings_enabled), meetings_max_people=tenant.meetings_max_people or 6,
+        meetings_notes_minutes=tenant.meetings_notes_minutes or 60,
+        meeting_notice_key=ai_notice.meeting_notice_key(tenant.ai_voice or ai_notice.DEFAULT_VOICE, models.live_model)
+        if tenant.meetings_enabled else None,
         frustration_detection=tenant.frustration_detection is not False,
         frustration_action="transfer" if tenant.frustration_action == "transfer" else "offer",
         ring_seconds=tenant.ring_seconds, max_call_minutes=tenant.max_call_minutes,
@@ -201,6 +206,8 @@ def live_call_update(body: LiveCallUpdate, request: Request, db: Session = Depen
     fields = body.model_dump(exclude={"call_uuid", "tenant_id"})
     if body.started_at is not None:
         fields["started_at"] = body.started_at.isoformat()
+    if body.meeting is not None:
+        fields["meeting"] = body.meeting.model_dump(mode="json")
     if body.status == "transferring":
         # The reception view turns a waiting caller amber, then red, at this organisation's times.
         tenant = db.get(Tenant, body.tenant_id)
@@ -240,6 +247,21 @@ def _call_stored(db: Session, call) -> None:
         db.rollback()
 
 
+def _meeting_ended_alone(db: Session, tenant_id: int, call) -> None:
+    """A meeting that ended by itself (the last person left, or the line was lost) has no End click to audit it, so
+    the ingest does (#57). One that was ended on purpose was audited by the End route. Never loses the call."""
+    meeting = call.meeting
+    if call.kind != "meeting" or not meeting or meeting.get("end_reason") == "ended":
+        return
+    try:
+        audit_service.record(db, "meetings.ended", tenant_id=tenant_id, target_type="call", target_id=call.call_uuid,
+                             details={"reason": meeting["end_reason"], "people": len(meeting["people"])})
+        db.commit()
+    except Exception:
+        log.exception("Couldn't audit the end of meeting %s", call.call_uuid)
+        db.rollback()
+
+
 @router.post("/calls/ingest", response_model=CallLogOut, status_code=status.HTTP_201_CREATED)
 @limiter.exempt
 def ingest(
@@ -256,9 +278,12 @@ def ingest(
         response.status_code = status.HTTP_200_OK
     else:
         _call_stored(db, log)
+        _meeting_ended_alone(db, tenant_id, log)
         background_tasks.add_task(send_call_summary_job, tenant_id, log.id, db.get_bind())
         if (log.return_call or {}).get("outcome") == "message":
             background_tasks.add_task(send_return_call_message_job, tenant_id, log.id, db.get_bind())
+        if log.kind == "meeting" and (log.meeting or {}).get("notes"):
+            background_tasks.add_task(send_meeting_notes_job, tenant_id, log.id, db.get_bind())
         due = dict.fromkeys((a["department"], a.get("person")) for a in log.transfer_attempts or []
                             if a.get("notes_due") and a.get("department"))
         for department, person in due:

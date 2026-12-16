@@ -12,6 +12,7 @@ from websockets.http11 import Response
 from telephony.gemini_audio_bridge import (
     INTERRUPTED,
     REPLY_DONE,
+    TURN_DONE,
     GeminiLiveBridge,
     ToolCall,
     build_system_instruction,
@@ -125,6 +126,60 @@ async def test_reply_ends_are_marked_only_when_asked(mark):
     bridge = await make_bridge(session, mark_reply_ends=mark)
     received = [await bridge.recv_audio() for _ in range(4 if mark else 2)]
     assert received == ([b"\x05\x00", REPLY_DONE, REPLY_DONE, b"\x06\x00"] if mark else [b"\x05\x00", b"\x06\x00"])
+    await bridge.close()
+
+
+async def test_turn_ends_are_marked_once_per_turn_with_mark_turns():
+    """mark_turns (Keeva's notes): TURN_DONE at each turn_complete, but not at an interrupted turn's own late
+    turn_complete (that turn ended at INTERRUPTED); generation_complete marks nothing. Each turn end is placed in the
+    caller's transcript, and each tool call carries the number of turns ended before it."""
+    def said(text):
+        return content_msg(input_transcription=types.Transcription(text=text))
+
+    session = FakeSession([[
+        said("so the"), audio_msg(b"\x05\x00"), content_msg(interrupted=True), said(" Keeva, add Ahmed"),
+        content_msg(turn_complete=True),  # the interrupted turn's own
+        tool_msg("c1", "add_person", {"name": "Ahmed"}), audio_msg(b"\x06\x00"),
+        content_msg(generation_complete=True), content_msg(turn_complete=True),  # the barge-in's turn
+        content_msg(turn_complete=True),  # an empty turn
+        tool_msg("c2", "who_is_here", {}),
+    ]])
+    bridge = await make_bridge(session, mark_turns=True)
+    received = [await bridge.recv_audio() for _ in range(5)]
+    assert received == [b"\x05\x00", INTERRUPTED, b"\x06\x00", TURN_DONE, TURN_DONE]
+    assert bridge.turn_ends == [len("so the"), len("so the Keeva, add Ahmed"), len("so the Keeva, add Ahmed")]
+    assert [(await bridge.get_tool_call()).turn for _ in range(2)] == [1, 3]
+    await bridge.close()
+
+
+async def test_a_reply_after_an_interruption_without_its_turn_complete_ends_at_its_own():
+    """Should Gemini skip the interrupted turn's turn_complete, the next reply's own still ends that reply."""
+    session = FakeSession([[content_msg(interrupted=True), audio_msg(b"\x06\x00"), content_msg(turn_complete=True)]])
+    bridge = await make_bridge(session, mark_turns=True)
+    assert [await bridge.recv_audio() for _ in range(3)] == [INTERRUPTED, b"\x06\x00", TURN_DONE]
+    await bridge.close()
+
+
+async def test_a_double_barge_in_swallows_both_late_turn_completes():
+    """Two interruptions before either interrupted turn's turn_complete arrives: both late turn_completes are
+    swallowed, and the next reply's own still ends it."""
+    session = FakeSession([[
+        content_msg(interrupted=True), content_msg(interrupted=True),
+        content_msg(turn_complete=True), content_msg(turn_complete=True),  # the two interrupted turns' own
+        audio_msg(b"\x06\x00"), content_msg(turn_complete=True),
+    ]])
+    bridge = await make_bridge(session, mark_turns=True)
+    assert [await bridge.recv_audio() for _ in range(4)] == [INTERRUPTED, INTERRUPTED, b"\x06\x00", TURN_DONE]
+    assert len(bridge.turn_ends) == 3
+    await bridge.close()
+
+
+async def test_without_mark_turns_nothing_changes():
+    session = FakeSession([[content_msg(interrupted=True), audio_msg(b"\x06\x00"), content_msg(turn_complete=True),
+                            tool_msg("c1", "transfer_call", {}), audio_msg(b"\x07\x00")]])
+    bridge = await make_bridge(session)
+    assert [await bridge.recv_audio() for _ in range(3)] == [INTERRUPTED, b"\x06\x00", b"\x07\x00"]
+    assert (await bridge.get_tool_call()).turn == 0 and bridge.turn_ends == []
     await bridge.close()
 
 

@@ -7,7 +7,7 @@ import { useUser } from "@/auth/auth";
 import { DurationBar } from "@/components/common/DurationBar";
 import { boardQuery, type BoardRow } from "@/features/board/api";
 import { OrgPlate } from "@/features/board/parts";
-import { DispositionBadge, FlaggedBadge, NeedsAttentionBadge, SpamBadge, SpokenBadge, TestBadge } from "@/components/common/badges";
+import { DispositionBadge, FlaggedBadge, MeetingBadge, NeedsAttentionBadge, SpamBadge, SpokenBadge, TestBadge } from "@/components/common/badges";
 import { BlockCallerButton } from "@/features/call-blocking/BlockCallerButton";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Pagination } from "@/components/common/Pagination";
@@ -408,6 +408,7 @@ function CallLogRow({
         <span className="inline-flex items-center gap-1.5">
           <DispositionBadge value={log.disposition} />
           {log.is_test && <TestBadge />}
+          {log.kind === "meeting" && <MeetingBadge />}
           {log.flagged && <FlaggedBadge />}
           {log.spam_reason && <SpamBadge />}
           {/* Likely spam: block it from the row, above the row's stretched link. */}

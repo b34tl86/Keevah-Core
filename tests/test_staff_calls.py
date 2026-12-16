@@ -304,3 +304,99 @@ async def test_the_backends_refusal_is_explained(reason, words):
     hang_up(reader)
     await asyncio.wait_for(task, 3)
     assert transferer.cold_calls == []
+
+
+# ------------------------------------------------------------------ starting a meeting by phone (#57)
+
+
+def test_a_caller_who_is_not_staff_is_never_offered_the_tool():
+    config = {**CONFIG, "staff_directory": [JOHN], "meetings_enabled": True, "dial_out_enabled": True}
+    outsider = build_service().bridge_factory({**config, "caller_number": "+971509999999"})
+    assert "start_meeting" not in tool_names(outsider.tools) and "start_meeting" not in outsider.system_instruction
+    staff = build_service().bridge_factory({**config, "caller_number": "1023"})
+    assert "start_meeting" in tool_names(staff.tools) and "Call `start_meeting`" in staff.system_instruction
+    off = build_service().bridge_factory({**config, "caller_number": "1023", "meetings_enabled": False})
+    assert "start_meeting" not in tool_names(off.tools) and "start_meeting" not in off.system_instruction
+
+
+def test_the_meeting_tool_takes_people_and_notes_and_never_a_pin():
+    tools = build_tools({}, caller_staff=[JOHN], meetings=True)
+    tool = next(d for d in tools[0]["function_declarations"] if d["name"] == "start_meeting")
+    assert set(tool["parameters"]["properties"]) == {"people", "notes"}
+    assert tool["parameters"]["properties"]["people"]["type"] == "array"
+    from google.genai import types
+
+    types.Tool.model_validate(tools[0])  # a declaration Gemini takes
+    shared = next(d for d in build_tools({}, caller_staff=[JOHN, SAM], meetings=True)[0]["function_declarations"]
+                  if d["name"] == "start_meeting")
+    assert shared["parameters"]["properties"]["staff"]["enum"] == ["John Smith", "Sam Lee"]
+    text = build_system_instruction("Be kind.", "Acme", {}, caller_number="1023", caller_staff=[JOHN], meetings=True)
+    assert "Call `start_meeting`" in text and "never hear it" in text
+    # Without meetings the instruction is exactly what it was.
+    assert build_system_instruction("Be kind.", "Acme", {}, caller_number="1023", caller_staff=[JOHN]) == \
+        build_system_instruction("Be kind.", "Acme", {}, caller_number="1023", caller_staff=[JOHN], meetings=False)
+
+
+RESOLVE_CONFIG = {
+    "staff_directory": [JOHN, {"name": "Ahmed Hassan", "extension": "1031"}, {"name": "Ahmed Ali", "extension": "1033"},
+                        {"name": "Sara Khan", "extension": "1032"}, {"name": "No Phone", "extension": ""},
+                        {"name": "Odd Phone", "extension": "10,31"}],
+    "department_extensions": {"customer_service": "2000", "billing": "1001"},
+    "contacts": [BAYUT], "outside_line_prefix": "9",
+}
+
+
+@pytest.mark.parametrize(("spoken", "expected"), [
+    ("Sara Khan", ("staff", "1032", "Sara Khan", None)),
+    ("  sara  ", ("staff", "1032", "Sara Khan", None)),  # a first name only one person has
+    ("ahmed hassan", ("staff", "1031", "Ahmed Hassan", None)),
+    ("1031", ("staff", "1031", "Ahmed Hassan", None)),
+    ("extension 1032", ("staff", "1032", "Sara Khan", None)),
+    ("Customer Service", ("department", "2000", "customer service", None)),
+    ("customer_service", ("department", "2000", "customer service", None)),
+    ("1001", ("department", "1001", "billing", None)),
+    ("050 123 4567", ("outside", "90501234567", "050 123 4567", "+971501234567")),
+    ("+971 4 234 5678", ("outside", "9042345678", "04 234 5678", "+97142345678")),
+    ("bayut", ("outside", "9042345678", "Bayut", "+97142345678")),
+])
+def test_spoken_people_are_resolved_to_who_to_ring(spoken, expected):
+    from telephony.staff_calls import resolve_target
+
+    target = resolve_target(RESOLVE_CONFIG, spoken)
+    assert (target.kind, target.dial, target.label, target.number) == expected
+
+
+@pytest.mark.parametrize("spoken", [
+    "Ahmed",  # two Ahmeds: ask which
+    "Zorro", "", "   ", None, "No Phone", "Odd Phone",
+    "5555",  # no such extension, and not a UAE number
+    "+44 20 7946 0958", "0900 123 456", "800 1234",  # international, premium and free-phone numbers
+    "0501234567,9999", "0501234567&Dial(PJSIP/evil)", "*99#", "1031;Dial(x)", "1031@evil",  # never a dialplan string
+])
+def test_anything_else_is_nobody(spoken):
+    from telephony.staff_calls import resolve_target
+
+    assert resolve_target(RESOLVE_CONFIG, spoken) is None
+
+
+# Only an exact caller ID may start a meeting (review I1): the extension itself, or it after a known prefix. A longer
+# number that merely ends in an extension's digits, or a caller ID name, greets them as a colleague and no more.
+LOOSE = [
+    ("+97142341023", "", {"staff_extension_length": 4}),  # last digits
+    ("+971509999999", "John Smith", {"staff_match_caller_name": True}),  # caller ID name only
+]
+
+
+@pytest.mark.parametrize(("number", "name", "rules"), LOOSE)
+def test_a_caller_recognised_only_loosely_is_never_offered_the_tool(number, name, rules):
+    config = {**CONFIG, "staff_directory": [JOHN], "meetings_enabled": True, **rules}
+    bridge = build_service().bridge_factory({**config, "caller_number": number, "caller_name": name})
+    assert "Hi John" in bridge.system_instruction  # still greeted as a colleague
+    assert "start_meeting" not in tool_names(bridge.tools) and "start_meeting" not in bridge.system_instruction
+
+
+def test_an_exact_or_prefixed_extension_is_offered_the_tool():
+    config = {**CONFIG, "staff_directory": [JOHN], "meetings_enabled": True, "staff_strip_prefixes": ["9714234"]}
+    for number in ("1023", "97142341023"):
+        bridge = build_service().bridge_factory({**config, "caller_number": number})
+        assert "start_meeting" in tool_names(bridge.tools)

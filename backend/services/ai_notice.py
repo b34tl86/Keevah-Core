@@ -38,6 +38,7 @@ log = logging.getLogger(__name__)
 DEFAULT = "Hello, you're through to {receptionist_name}, the AI assistant at {organisation}. This call is transcribed."
 DEFAULT_NO_NAME = "Hello, you're through to the AI assistant at {organisation}. This call is transcribed."
 DEFAULT_VOICE = "Aoede"  # as the telephony service: an organisation without a voice speaks in this one
+MEETING_NOTICE = "Keeva, an AI assistant, is taking notes on this call."
 MAX_LENGTH = 240
 LONGEST_NAME = 40  # RECEPTIONIST_NAME_MAX: a wording's {receptionist_name} is measured at this length
 SYNTH_TIMEOUT = 20.0
@@ -160,6 +161,15 @@ def draft(tenant, template: str | None, live_model: str) -> Notice:
 def key(text: str, voice: str, model: str) -> str:
     raw = json.dumps([RECORDING_VERSION, text, voice, model], ensure_ascii=False)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def meeting_notice_text() -> str:
+    """What every leg joining a meeting with notes hears first (#57). Fixed: it is never reworded."""
+    return MEETING_NOTICE
+
+
+def meeting_notice_key(voice: str, model: str) -> str:
+    return key(MEETING_NOTICE, voice, model)
 
 
 def path(key: str) -> Path:
@@ -286,6 +296,8 @@ def wanted(db: Session) -> list[Notice]:
     tenants = db.scalars(select(Tenant).where(Tenant.is_active.is_(True)).order_by(Tenant.name, Tenant.id)).all()
     notices = [for_tenant(tenant, model) for tenant in tenants if tenant.ai_notice_enabled]
     notices += [notice for tenant in tenants for notice in waiting_audio.spoken(tenant, model)]
+    notices += [Notice(MEETING_NOTICE, tenant.ai_voice or DEFAULT_VOICE, model)
+                for tenant in tenants if tenant.meetings_enabled]  # what a meeting's joiners hear (#57)
     from backend.services import call_blocking  # what blocked callers hear, when they get a message (issue #35)
 
     return notices + [n for tenant in tenants if (n := call_blocking.message_notice(tenant, model)) is not None]

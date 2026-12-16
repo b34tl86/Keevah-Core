@@ -89,8 +89,13 @@ export function DevicesSection() {
             const name = deviceName(s);
             const pending = signOutOne.isPending && signOutOne.variables?.id === s.id;
             return (
-              <li key={s.id} className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
-                <MonitorSmartphoneIcon aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
+              <li key={s.id} className="flex items-center gap-3.5 py-3 first:pt-0 last:pb-0">
+                <div
+                  aria-hidden="true"
+                  className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"
+                >
+                  <MonitorSmartphoneIcon className="size-4" />
+                </div>
                 <div className="min-w-0 flex-1 text-sm">
                   <div className="font-medium break-words">
                     {name}

@@ -57,6 +57,7 @@ OWN_SCHEDULE = {"super_admin": HIDDEN, "owner": ALLOW, "admin": HIDDEN, "manager
 SCHEDULE_CHANGE = {"every": "week", "at": "08:00", "weekday": 0, "monthday": 1, "delivery": "link",
                    "format": "pdf", "recipients": []}  # past the guard: 422, nobody chosen
 BLOCKERS = TAKERS  # calls.block (issue #35): Owners, Admins, Managers and Receptionists; not Staff
+MEETERS = TAKERS  # calls.meetings (#57): Owners, Admins, Managers and Receptionists; not Staff
 
 
 def outsider(base: dict[str, str], answer: str) -> dict[str, str]:
@@ -109,6 +110,17 @@ ROWS: list[Row] = [
     # And take it to their own phone (issue #17). Past the guard: 409, nobody here has an extension.
     Row("POST", "/api/live-calls/{call_uuid}/take", outsider({**TAKERS, "manager_limited": HIDDEN}, HIDDEN)),  # as above
     Row("GET", "/api/live-calls/options", outsider(EVERYONE, HIDDEN)),
+    # Meetings (#57): calls.meetings. Past the guard: 409, meetings are off for Harbourline. A department-limited manager
+    # sees only the calls of their departments; this one has none: 404.
+    Row("GET", "/api/live-calls/meeting-choices", outsider(MEETERS, HIDDEN)),
+    Row("POST", "/api/live-calls/{call_uuid}/meeting/people", outsider({**MEETERS, "manager_limited": HIDDEN}, HIDDEN),
+        body={"kind": "staff", "name": "Nobody"}),
+    Row("DELETE", "/api/live-calls/{call_uuid}/meeting/people/{person_id}", outsider({**MEETERS, "manager_limited": HIDDEN}, HIDDEN),
+        params={"person_id": "person_id"}),
+    Row("POST", "/api/live-calls/{call_uuid}/meeting/leave", outsider({**MEETERS, "manager_limited": HIDDEN}, HIDDEN)),
+    Row("POST", "/api/live-calls/{call_uuid}/meeting/end", outsider({**MEETERS, "manager_limited": HIDDEN}, HIDDEN)),
+    Row("POST", "/api/live-calls/{call_uuid}/meeting/notes", outsider({**MEETERS, "manager_limited": HIDDEN}, HIDDEN),
+        body={"on": True}),
     Row("GET", "/api/live-calls/context", outsider(EVERYONE, HIDDEN)),
     Row("POST", "/api/live-calls/{call_uuid}/send-on", outsider({**TAKERS, "manager_limited": HIDDEN}, HIDDEN), body={"extension": "305"}),  # as the fallback; a body, so it gets past validation
     Row("GET", "/api/events/calls", outsider(EVERYONE, HIDDEN)),

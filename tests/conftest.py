@@ -695,6 +695,7 @@ def world(db, harbourline, bluebay) -> World:
         "source_id": link.id, "note_id": note.id, "page_id": page.id, "question_id": question.id, "test_id": test.id,
         "user_id": member.id, "voice_name": "Aoede", "target": "asterisk", "contact_id": contact.id, "name": "Nobody",
         "call_uuid": "4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f99",  # a call in progress, put in the live registry by tests
+        "person_id": "0a1b2c3d",  # a person in a meeting on that call (the routes answer before they look)
         "role_id": desk.id,  # Harbourline's own role, which nobody has
         "file_id": jingle.id, "track": "calm-piano", "waiting_test_id": waiting_test.id,
         "entry_id": blocked.id, "platform_entry_id": platform_blocked.id,

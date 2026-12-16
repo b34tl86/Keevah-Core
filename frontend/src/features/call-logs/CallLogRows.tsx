@@ -2,7 +2,7 @@ import { CheckIcon, PhoneIcon } from "lucide-react";
 import { Link } from "react-router";
 import { cn } from "cn";
 import { SwipeRow, type RowAction } from "@/components/common/SwipeRow";
-import { DispositionBadge, FlaggedBadge, NeedsAttentionBadge, SpamBadge, SpokenBadge, TestBadge } from "@/components/common/badges";
+import { DispositionBadge, FlaggedBadge, MeetingBadge, NeedsAttentionBadge, SpamBadge, SpokenBadge, TestBadge } from "@/components/common/badges";
 import { Skeleton } from "@/components/ui/skeleton";
 import { callReasonLabel } from "@/lib/callReasons";
 import { formatDateTime, formatDuration } from "@/lib/format";
@@ -77,6 +77,7 @@ export function CallLogRows({
                 <span className="flex flex-wrap items-center justify-end gap-1">
                   <DispositionBadge value={log.disposition} />
                   {log.is_test && <TestBadge />}
+                  {log.kind === "meeting" && <MeetingBadge />}
                   {log.flagged && <FlaggedBadge />}
                   {log.spam_reason && <SpamBadge />}
                   {log.needs_attention && <NeedsAttentionBadge />}

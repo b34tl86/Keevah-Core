@@ -122,10 +122,10 @@ export function ProfileSection() {
         </div>
       </form>
 
-      <dl className="mt-6 grid gap-x-6 gap-y-4 border-t pt-6 text-sm sm:grid-cols-2">
-        <div className="min-w-0 space-y-1 sm:col-span-2">
-          <dt className="text-muted-foreground">Email</dt>
-          <dd className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <dl className="mt-6 grid gap-x-6 gap-y-4 border-t pt-5 text-sm sm:grid-cols-3">
+        <div className="min-w-0 space-y-1 sm:col-span-3 md:col-span-1">
+          <dt className="text-xs font-medium text-muted-foreground">Email</dt>
+          <dd className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
             <span className="min-w-0 font-medium break-all">{me.email}</span>
             <Button type="button" variant="outline" size="sm" onClick={() => setEmailOpen(true)}>
               Change email
@@ -133,13 +133,13 @@ export function ProfileSection() {
           </dd>
         </div>
         <div className="space-y-1">
-          <dt className="text-muted-foreground">Role</dt>
+          <dt className="text-xs font-medium text-muted-foreground">Role</dt>
           <dd>
             <RoleBadge role={me.active?.role ?? me.role} label={me.active?.role_name ?? undefined} />
           </dd>
         </div>
         <div className="min-w-0 space-y-1">
-          <dt className="text-muted-foreground">Organisation</dt>
+          <dt className="text-xs font-medium text-muted-foreground">Organisation</dt>
           <dd className="font-medium break-words">{me.tenant_name ?? "All organisations"}</dd>
         </div>
       </dl>
