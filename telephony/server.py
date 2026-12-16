@@ -28,6 +28,7 @@ from telephony.gemini_audio_bridge import (
     gemini_connector,
     opening_turn,
 )
+from telephony.language import LanguageTracker
 from telephony.hours import office_note, office_status
 from telephony.rooms import AsteriskRooms
 from telephony.service import TelephonyService
@@ -121,6 +122,7 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
             # A colleague's greeting is the opening turn itself, so it never depends on the AI following a rule.
             greeting=opening_turn(caller_staff, says_notice=says_notice),
             hold_caller_until_first_turn=says_notice,
+            language=LanguageTracker(),  # the call's language, told to the model on every connection
         )
 
     def consult_bridge_factory(consult: ConsultContext) -> GeminiLiveBridge:
