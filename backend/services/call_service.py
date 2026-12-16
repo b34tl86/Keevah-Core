@@ -207,6 +207,9 @@ def ingest_call(db: Session, tenant_id: int, data: CallLogIngest) -> tuple[CallL
     private = caller_data.is_opted_out(db, tenant_id, log.caller_e164)
     if private:
         caller_data.keep_private(log)
+        if log.meeting:  # their name stays out of the meeting's people too (#57); no notes are emailed either
+            log.meeting = {**log.meeting, "people": [{**p, "label": "Caller"} if p.get("kind") == "caller" else p
+                                                     for p in log.meeting.get("people") or []]}
     # A test call from Setup (its call_uuid claimed a test's token) is marked before anything counts it: a test is
     # neither usage nor a question for "Couldn't answer".
     test = test_calls.claimed_by(db, tenant_id, data.call_uuid)

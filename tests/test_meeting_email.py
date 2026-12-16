@@ -300,3 +300,61 @@ def test_a_member_who_is_also_on_the_staff_list_gets_the_member_path(db, tenant,
     db.commit()
     assert run(db, tenant, make_meeting(db, tenant, **phone())) == "sent"
     assert [m["to"] for m in outbox] == [ASKER]
+
+
+# ------------------------------------------------------------------ final review (I1, S1, S11, S12)
+
+
+def test_a_meeting_with_notes_never_goes_out_in_the_organisations_call_summary(db, tenant, sam, outbox):
+    tenant.notification_email = "inbox@test.com"
+    tenant.email_include_transcript = True
+    db.commit()
+    with_notes = make_meeting(db, tenant, asked_by_user_id=sam.id)
+    email_service.send_call_summary_job(tenant.id, with_notes.id, db.get_bind())
+    assert outbox == []  # only to the person who asked, only over an encrypted connection
+    without_notes = make_meeting(db, tenant, notes=False, notes_started_at=None, notes_ended_reason=None)
+    email_service.send_call_summary_job(tenant.id, without_notes.id, db.get_bind())
+    plain_call = make_call_log(db, tenant)
+    email_service.send_call_summary_job(tenant.id, plain_call.id, db.get_bind())
+    assert [m["to"] for m in outbox] == ["inbox@test.com", "inbox@test.com"]  # as before #57's notes
+
+
+def test_ingest_of_a_meeting_with_notes_sends_only_the_notes(client, db, tenant, sam, outbox):
+    tenant.notification_email = "inbox@test.com"
+    tenant.email_include_transcript = True
+    db.commit()
+    body = {k: v for k, v in meeting(asked_by_user_id=sam.id).items() if k != "email"}
+    assert _ingest(client, tenant, meeting=body).status_code == 201
+    assert [m["to"] for m in outbox] == [ASKER]
+
+
+def test_an_opted_out_callers_meeting_sends_no_notes_and_keeps_no_name(client, db, tenant, sam, outbox):
+    from backend.models import CallerOptOut
+    from backend.services import caller_data
+
+    db.add(CallerOptOut(tenant_id=tenant.id, number_hash=caller_data.opt_out_hash(tenant.id, "+971501234567")))
+    db.commit()
+    body = {k: v for k, v in meeting(asked_by_user_id=sam.id).items() if k != "email"}
+    body["people"] = [person("John Doe", kind="caller"), person("Billing")]
+    assert _ingest(client, tenant, meeting=body).status_code == 201
+    db.expire_all()
+    row = db.scalars(select(CallLog)).one()
+    assert outbox == [] and row.meeting["email"] is None
+    assert "John Doe" not in str(row.meeting)
+    assert [p["label"] for p in row.meeting["people"]] == ["Caller", "Billing"]
+
+
+def test_a_staff_entry_without_a_name_is_not_allowed_rather_than_a_crash(db, tenant, admin_member, outbox):
+    tenant.staff_directory = [{"extension": "1023", "department": None, "email": "ana@gmail.com"}]
+    db.commit()
+    log = make_meeting(db, tenant, via="phone", asked_by_extension="1023")
+    assert run(db, tenant, log) == "not_allowed"
+    assert outbox == []
+
+
+def test_a_failed_meeting_email_never_logs_the_address(db, tenant, sam, monkeypatch, caplog):
+    monkeypatch.setattr(email_service, "_sync_send_email", lambda *a, **k: (False, "SMTP error: boom"))
+    log = make_meeting(db, tenant, asked_by_user_id=sam.id)
+    assert run(db, tenant, log) == "failed"
+    assert ASKER not in caplog.text
+    assert "not sent" in caplog.text

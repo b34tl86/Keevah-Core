@@ -421,6 +421,10 @@ def send_call_summary_job(tenant_id: int, call_log_id: int, db_engine: Any = Non
             select(CallLog).options(selectinload(CallLog.transcripts)).where(CallLog.id == call_log_id))
         if not call_log:
             return
+        if call_log.kind == "meeting" and (call_log.meeting or {}).get("notes"):
+            # Its summary, action items and transcript are the room's: they go only to the person who asked, over an
+            # encrypted connection (send_meeting_notes_job), never to the organisation's recipient.
+            return
         # A test call's summary always goes: it proves email delivery too.
         if not call_log.is_test and not should_send_email_for_call(tenant.email_trigger or "all", call_log):
             log.info("Call %s skipped email notification (trigger=%s)", call_log_id, tenant.email_trigger)
@@ -660,7 +664,7 @@ def _meeting_recipient(db: Session, tenant: Tenant, meeting: dict) -> tuple[str 
         if len(found) != 1:  # none, or an ambiguous extension: nobody to send to
             return None, False, "no_address"
         gate = _StaffGate(db, _members(db, tenant.id), tenant.staff_share_mode)
-        if gate.problem(found[0]):
+        if gate.reason(found[0]):  # reason, not problem: an entry without a name is refused, not a KeyError
             return None, False, "not_allowed"
         address = gate.address(found[0])
         return (address, False, None) if address else (None, False, "not_allowed")
@@ -691,13 +695,16 @@ def send_meeting_notes_job(tenant_id: int, call_log_id: int, db_engine: Any = No
             meeting = call_log.meeting if call_log else None
             if not tenant or not meeting or call_log.kind != "meeting" or not meeting.get("notes"):
                 return
+            from backend.services import caller_data  # it imports more than this module needs at load time
+            if caller_data.is_opted_out(db, tenant_id, call_log.caller_e164):
+                return  # kept private (#37): nothing that was said is kept, so nothing is sent
             to, is_member, why = _meeting_recipient(db, tenant, meeting)
             if not to:
                 _set_meeting_email(db, call_log, why or "no_address")
                 return
             config = resolve_smtp_config(db, tenant)
             if not config:
-                _record_failure(db, tenant, call_log.id, NO_SERVER, to=to)
+                _record_failure(db, tenant, call_log.id, NO_SERVER, to=to, quiet=True)
                 _set_meeting_email(db, call_log, "failed")
                 return
             if not is_encrypted(config):
@@ -706,7 +713,7 @@ def send_meeting_notes_job(tenant_id: int, call_log_id: int, db_engine: Any = No
             subject, plain_text, html_content = format_meeting_email(tenant, call_log, link=is_member)
             ok, msg = _send_call_email(config, to, subject, plain_text, html_content, None)
             if not ok:
-                _record_failure(db, tenant, call_log.id, msg, to=to)
+                _record_failure(db, tenant, call_log.id, msg, to=to, quiet=True)
                 _set_meeting_email(db, call_log, "failed")
                 return
             audit_service.record(db, "meetings.notes_sent", tenant_id=tenant.id, target_type="call_log",
@@ -718,13 +725,15 @@ def send_meeting_notes_job(tenant_id: int, call_log_id: int, db_engine: Any = No
 
 
 def _record_failure(db: Session, tenant: Tenant, call_log_id: int, reason: str, *, to: str | None,
-                    **details: str) -> None:
+                    quiet: bool = False, **details: str) -> None:
     """A summary or department's notes nobody receives must not fail silently: it goes in the organisation's audit log
-    (with the address, if there was one), and the System page counts them. A department's notes are logged by
-    department and call only: a refused recipient's error names the address."""
+    (with the address, if there was one), and the System page counts them. A department's notes, and a meeting's
+    (quiet), are logged by call only: a refused recipient's error names the address."""
     if "department" in details:
         log.error("Call notes for call %s to the %s department not sent; see the audit log", call_log_id,
                   details["department"])
+    elif quiet:
+        log.error("Call email for call %s not sent; see the audit log", call_log_id)
     else:
         log.error("Call email for call %s to %s not sent: %s", call_log_id, to, reason)
     audit_service.record(db, "call_logs.email_failed", tenant_id=tenant.id, outcome="failure",
