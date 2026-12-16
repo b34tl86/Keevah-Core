@@ -1333,8 +1333,9 @@ class CallSession:
                      "reason": (self.info.get("intent") or "a general enquiry").replace("_", " ")}
             settings = {k: self.ctx.config.get(k) for k in CONSULT_SETTINGS if self.ctx.config.get(k) is not None}
             try:
-                meeting = self.meetings.create(self.ctx, asked_by=by, user_id=user_id, brief=brief, settings=settings)
-                meeting.notes_requested = notes  # before ring() and admit_caller(): the notice plays to everyone
+                # notes_requested before ring() and admit_caller(), and in the first save: the notice plays to everyone.
+                meeting = self.meetings.create(self.ctx, asked_by=by, user_id=user_id, brief=brief, settings=settings,
+                                               notes_requested=notes)
                 rung = await self.meetings.ring(meeting, Target("host", host_extension, by), by=by, user_id=user_id,
                                                 direct=True)
             except Exception:
@@ -1418,8 +1419,10 @@ class CallSession:
                                      call: ToolCall | None = None) -> MeetingByPhone:
         """A member of staff on their extension asked Keeva for a meeting with `people`: each an extension, a colleague's
         name, a department or an outside UAE number, as they said it (telephony/staff_calls.py resolve_target). Only a
-        caller the staff list recognises (the greeting's match, never what they say) on a line with meetings on; anyone
-        said that can't be found is read back and nobody is rung. Outside numbers need dialling out on and the caller's
+        caller the staff list recognises by an exact caller ID (the extension itself, or it after a known prefix: the
+        greeting's match, never what they say, a number's last digits or the caller ID name) on a line with meetings
+        on. Only MEETING_REQUESTS (two) requests are taken on one call, refused ones included; a third is refused and
+        nobody is rung. Anyone said that can't be found is read back and nobody is rung. Outside numbers need dialling out on and the caller's
         PIN, keyed in on the keypad and checked by the backend's dial-out check before anything is rung (it never
         reaches Keeva, the log or the meeting). Then everyone is rung and asked at once while the caller hears the
         waiting audio; whoever didn't answer is named to them, and once the rings are over the caller is moved into the
@@ -1428,8 +1431,9 @@ class CallSession:
         `call`: the tool call, answered with the first instructions (later ones are notices).
 
         Returns "started", "needs_pin" (no PIN keyed in), "wrong_pin" (twice on this call), "off" (meetings are off for
-        the organisation), "unavailable" (not staff, this line can't, nobody named for certain, too many people, or the
-        room didn't work) or "nobody_answered"."""
+        the organisation), "unavailable" (not an exact caller ID, this line can't, the two requests used up, a meeting
+        can't start right now, nobody named for certain, too many people, an outside number refused, or the room didn't
+        work) or "nobody_answered"."""
 
         async def say(text: str) -> None:
             nonlocal call
@@ -1442,7 +1446,9 @@ class CallSession:
         config = self.ctx.config
         recognised = self.ctx.recognition()
         callers = recognised.people
-        if not exact(recognised):  # as dialling out: only an exact caller ID, never last digits or a caller ID name
+        # Stricter than dialling out (any recognition; the PIN gates it): a meeting rings colleagues without a PIN, so
+        # only an exact caller ID, never a number's last digits or the caller ID name.
+        if not exact(recognised):
             await say("Starting a meeting isn't available on this call. Say so in one sentence.")
             return "unavailable"
         if not config.get("meetings_enabled"):
@@ -1576,9 +1582,9 @@ class CallSession:
                      "reason": "a meeting"}
             settings = {k: self.ctx.config.get(k) for k in CONSULT_SETTINGS if self.ctx.config.get(k) is not None}
             try:
-                meeting = self.meetings.create(self.ctx, asked_by=who, user_id=None, brief=brief, settings=settings)
-                meeting.via, meeting.asked_by_extension = "phone", own
-                meeting.notes_requested = notes  # before ring() and admit_caller(): the notice plays to everyone
+                # notes_requested before ring() and admit_caller(), and in the first save: the notice plays to everyone.
+                meeting = self.meetings.create(self.ctx, asked_by=who, user_id=None, brief=brief, settings=settings,
+                                               via="phone", asked_by_extension=own, notes_requested=notes)
                 outcomes = await asyncio.gather(*(self.meetings.ring(meeting, t, by=who, user_id=None, direct=False)
                                                   for t in targets), return_exceptions=True)
             except Exception:

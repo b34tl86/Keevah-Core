@@ -51,6 +51,7 @@ _NUMBER = re.compile(r"[+0-9]{1,20}")  # what the record and the live card accep
 _SECRET_SETTINGS = ("gemini_api_key",)  # in memory for the legs' Gemini sessions; never in a state file
 DEFAULT_NOTES_MINUTES, MIN_NOTES_MINUTES, MAX_NOTES_MINUTES = 60, 10, 60  # Keeva's notes, per session
 NOTES_ENDINGS = ("asked", "limit", "meeting_ended", "failed")  # MeetingRecord.notes_ended_reason
+NOTES_STOP_SECONDS = 20.0  # the longest Keeva's notes are waited for to stop: a hang must never hold up the record
 
 NotesOn = Literal["started", "already", "off", "unavailable"]
 PersonState = Literal["ringing", "in", "left", "no_answer", "declined", "failed"]
@@ -140,12 +141,13 @@ class Meeting:
     ring_seconds: int | None = None  # the organisation's ring time (None, from an older state file: the service's)
     via: Literal["dashboard", "phone"] = "dashboard"
     asked_by_extension: str | None = None  # the staff extension that asked, for a phone request (never an email)
-    notes_requested: bool = False  # notes were asked for, before anyone entered: the notice plays
+    notes_requested: bool = False  # notes were asked for (or Keeva is taking them): each joiner hears the notice
     # Keeva's notes (telephony/meeting_notes.py): asked for at least once; when her leg first came up; how they ended.
     notes: bool = False
     notes_started_at: datetime | None = None
     notes_ended_reason: Literal["asked", "limit", "meeting_ended", "failed"] | None = None
-    # Someone joined with notes requested but the notice couldn't be played to them (no recording): Keeva says it.
+    # Someone joined with notes requested but the notice couldn't be played to them (no recording, or it failed to
+    # load): Keeva plays it.
     notice_missed: bool = False
     # This process only:
     notes_session: NotesSession | None = field(init=False, repr=False, default=None)  # Keeva in the room now
@@ -282,16 +284,19 @@ class MeetingRegistry:
 
     # ------------------------------------------------------------------ the call becoming a meeting
 
-    def create(self, ctx: CallContext, *, asked_by: str, user_id: int | None, brief: dict,
-               settings: dict) -> Meeting:
-        """A call Keeva is handling is becoming a meeting: the caller is its first person, still with Keeva."""
+    def create(self, ctx: CallContext, *, asked_by: str, user_id: int | None, brief: dict, settings: dict,
+               via: Literal["dashboard", "phone"] = "dashboard", asked_by_extension: str | None = None,
+               notes_requested: bool = False) -> Meeting:
+        """A call Keeva is handling is becoming a meeting: the caller is its first person, still with Keeva. via,
+        asked_by_extension and notes_requested are in its first save."""
         caller = Person(id=secrets.token_hex(4), label=_caller_label(ctx, brief), kind="caller", dial=None,
                         number=(ctx.caller_id or "").strip() or None, channel=ctx.channel)
         meeting = Meeting(call_uuid=ctx.call_uuid, tenant_id=ctx.tenant_id, room=room_name(ctx.call_uuid),
                           trunk=ctx.trunk, asked_by=_short(asked_by), asked_by_user_id=user_id, started_at=_utcnow(),
                           max_people=_max_people(ctx.config), brief=dict(brief),
                           settings={**settings, **({"meeting_notice_key": key} if (key := ctx.config.get("meeting_notice_key")) else {})},
-                          people=[caller], ring_seconds=self.timing.for_call(ctx.config).ring_timeout)
+                          people=[caller], ring_seconds=self.timing.for_call(ctx.config).ring_timeout, via=via,
+                          asked_by_extension=asked_by_extension, notes_requested=notes_requested)
         self.meetings[ctx.call_uuid] = meeting
         self._save(meeting)
         log.info("Call %s: becoming a meeting, asked for by %s", ctx.call_uuid, meeting.asked_by)
@@ -486,7 +491,8 @@ class MeetingRegistry:
         session = meeting.notes_session
         if person.kind == "keeva" and session is not None and session.person is person:
             person.dropped_by = dropped_by
-            await session.stop("asked")  # her notes end as if she'd been asked in the room, and her leg hangs up
+            # Her notes end as if she'd been asked in the room, and her leg hangs up.
+            await self._stop_notes(meeting, session, "asked")
             return "dropped"
         if not await self._hang_up(person.channel):
             return "failed"
@@ -510,6 +516,20 @@ class MeetingRegistry:
     # ------------------------------------------------------------------ Keeva taking notes
 
     async def notes_on(self, call_uuid: str, *, by: str) -> NotesOn:
+        """_start_notes. Whenever notes don't start (any answer but "started" or "already", or a failure) and nobody is
+        taking them, notes_requested goes back off at once: nobody joining from then on hears the notice."""
+        result: NotesOn = "unavailable"
+        try:
+            result = await self._start_notes(call_uuid, by=by)
+            return result
+        finally:
+            meeting = self.meetings.get(call_uuid)
+            if (result not in ("started", "already") and meeting is not None and meeting.notes_session is None
+                    and meeting.notes_requested):
+                meeting.notes_requested = False
+                self._save(meeting)
+
+    async def _start_notes(self, call_uuid: str, *, by: str) -> NotesOn:
         """Keeva joins the room as the note-taker (telephony/meeting_notes.py): her own leg (rooms.add_keeva), a person
         of kind "keeva" on the card and the record, and from now on everyone joining hears the notice first.
 
@@ -553,12 +573,13 @@ class MeetingRegistry:
         except Exception:
             log.exception("Call %s: couldn't set up Keeva's Live session; notes not started", call_uuid)
             return "unavailable"
-        # Everyone in the room heard the notice as they joined only when notes were asked for before anyone entered,
-        # this is their first start, and nobody's notice failed to play. Otherwise she plays it herself.
-        played = meeting.notes_requested and meeting.notes_started_at is None and not meeting.notice_missed
+        # She always plays the notice as she joins. That everyone heard it as they joined (the dialplan's
+        # /meeting-notice) is assumed, never checked: a join line without that step, a recording that failed to load or
+        # an AudioSocket that never connected would leave people recorded without being told. An extra notice is
+        # harmless; a missed one is not.
         name = _plain_name(config.get("receptionist_name")) or "Keeva"
         session = NotesSession(meeting, bridge, self, limit_seconds=notes_seconds(config), receptionist_name=name,
-                               notice=recording, notice_played=played, config=config)
+                               notice=recording, config=config)
         person = Person(id=secrets.token_hex(4), label=name, kind="keeva", dial=None, number=None, channel="",
                         added_by=_short(by) or None)
         session.person, session.notes_uuid = person, str(uuid.uuid4())
@@ -578,6 +599,9 @@ class MeetingRegistry:
                       call_uuid, type(exc).__name__)
             await session.stop("failed")
             return "unavailable"
+        if session.reason is not None:  # her notes ended while Asterisk added her leg: it's up now, so hang it up
+            await self._hang_up(person.channel)
+            return "unavailable"
         if not await self._notes_up(meeting, person, session):
             log.warning("Call %s: Keeva's leg didn't come up in time; the meeting carries on without notes", call_uuid)
             await session.stop("failed")
@@ -591,18 +615,13 @@ class MeetingRegistry:
     def notes_on_task(self, call_uuid: str, *, by: str) -> asyncio.Task:
         """notes_on as the registry's own task, for a meeting started by phone: the call that asked for it ends as its
         caller moves into the room. Notes that don't start leave the meeting going, and nobody joining from then on
-        hears the notice (notes_requested back off at once)."""
+        hears the notice (notes_on turns notes_requested back off)."""
         async def take() -> NotesOn:
             try:
-                result = await self.notes_on(call_uuid, by=by)
+                return await self.notes_on(call_uuid, by=by)
             except Exception:
                 log.exception("Call %s: Keeva's notes failed to start; the meeting carries on", call_uuid)
-                result = "unavailable"
-            meeting = self.meetings.get(call_uuid)
-            if result not in ("started", "already") and meeting is not None and meeting.notes_session is None:
-                meeting.notes_requested = False
-                self._save(meeting)
-            return result
+                return "unavailable"
 
         return self._spawn(take(), "meeting-notes")
 
@@ -614,8 +633,19 @@ class MeetingRegistry:
         if session is None:
             return "not_found"
         log.info("Call %s: %s stopped Keeva's notes", call_uuid, _short(by))
-        await session.stop(reason if reason in NOTES_ENDINGS else "asked")
+        await self._stop_notes(meeting, session, reason if reason in NOTES_ENDINGS else "asked")
         return "stopped"
+
+    async def _stop_notes(self, meeting: Meeting, session: NotesSession, reason: str) -> bool:
+        """session.stop(reason), waited for NOTES_STOP_SECONDS at most: a hang (her Live session or her socket never
+        closing) mustn't block the meeting's end, its record or its email. True once she has stopped; after a timeout
+        her stop carries on as a task of its own, and this logs and returns False."""
+        stopping = self._spawn(session.stop(reason), "meeting-notes-stop")
+        done, _ = await asyncio.wait({stopping}, timeout=NOTES_STOP_SECONDS)
+        if not done:
+            log.error("Call %s: Keeva's notes didn't stop within %d s; carrying on without waiting", meeting.call_uuid,
+                      NOTES_STOP_SECONDS)
+        return bool(done)
 
     async def _meeting_notice(self, call_uuid: str, key: str | None) -> bytes | None:
         """The meeting notice's recording, at 8 kHz; None (an error in the log) when it isn't ready, so notes don't
@@ -654,11 +684,11 @@ class MeetingRegistry:
         record, and joiners from now on hear no notice."""
         meeting, person = session.meeting, session.person
         self.notes.pop(session.notes_uuid, None)  # a leg connecting late finds nothing
-        if meeting.notes_session is session:
+        if meeting.notes_session is session:  # else _close let go of it (it didn't stop in time) and kept its words
             meeting.notes_session = None
+            meeting.notes_transcript.extend(session.transcript)
         meeting.notes_ended_reason = session.reason or "failed"
         meeting.notes_requested = False
-        meeting.notes_transcript.extend(session.transcript)
         if person is not None and person.state in ("ringing", "in"):
             if person.channel:
                 await self._hang_up(person.channel)
@@ -692,7 +722,9 @@ class MeetingRegistry:
         if caller.state == "ringing":  # moved here but never seen, and the room is read without them: not there
             caller.state, changed = "failed", True
         for person in were_in:
-            if person.state == "in" and not _seen(person, members):
+            # Keeva's leg is her session's to follow (her notes end when it does): a list that doesn't show her Local
+            # channel for a moment mustn't mark her gone while she takes notes.
+            if person.kind != "keeva" and person.state == "in" and not _seen(person, members):
                 person.state, person.left_at, changed = "left", now, True
         if changed:
             self._save(meeting)
@@ -748,8 +780,14 @@ class MeetingRegistry:
             return
         meeting.ended_at, meeting.end_reason, meeting.ended_by = _utcnow(), reason, _short(by) or None
         await self._stop_tasks(meeting)
-        if meeting.notes_session is not None:  # first, so her transcript is whole before the record is made
-            await meeting.notes_session.stop("meeting_ended")
+        session = meeting.notes_session
+        # First, so her transcript is whole before the record is made. One that hangs is let go: what she heard so far
+        # is kept, and her leg is hung up below with everyone's.
+        if session is not None and not await self._stop_notes(meeting, session, "meeting_ended") \
+                and meeting.notes_session is session:
+            meeting.notes_session = None
+            meeting.notes_transcript.extend(session.transcript)
+            meeting.notes_ended_reason = session.reason or "meeting_ended"
         staying = [p for p in meeting.people if p.state == "in"]
         # A caller nobody saw leave (never seen in the room at all) may still be in it: hung up too, best effort, so
         # nobody is left alone in a room.
@@ -930,7 +968,10 @@ class MeetingRegistry:
                         await self._hang_up(person.channel)
                     person.state, person.left_at = ("left", now) if person.state == "in" else ("failed", None)
             if meeting.notes and meeting.notes_ended_reason is None:
-                meeting.notes_ended_reason, meeting.notes_requested = "failed", False
+                meeting.notes_ended_reason = "failed"
+            # No notes session survives a restart (a leg still there was hung up above), nor one still starting:
+            # nobody joining from now on hears the notice.
+            meeting.notes_requested = meeting.notice_missed = False
             if members is not None and meeting.count("in") == 0:
                 log.warning("Call %s: the meeting's room emptied while the service was down", meeting.call_uuid)
                 meeting.ended_at, meeting.end_reason = now, "lost"

@@ -201,18 +201,14 @@ async def rig(tmp_path):
 
 
 async def started(rig, *, notes_requested=True):
-    """A meeting with Keeva taking notes. Asked for at the start (notes_requested), so everyone heard the notice as
-    they joined and she says only her short line, which is let through and played out before the test begins."""
+    """A meeting with Keeva taking notes. She always plays the notice recording as she joins (whether or not notes
+    were asked for at the start), which is played out before the test begins."""
     meeting = await rig.open(notes_requested=notes_requested)
     assert await rig.notes_on() == "started"
     bridge = rig.bridges[-1]
     session = meeting.notes_session
     _, writer, task = rig.legs[-1]
-    if notes_requested:
-        await until(lambda: bridge.notes)
-        bridge.she_says()
-        bridge.turn_done()
-        await until(lambda: heard_from(writer))
+    await until(lambda: heard_from(writer))  # the notice
     await until(lambda: not session.speaks_now() and not session._outbuf and not session._notice)
     await until(lambda: turn_closed(session))
     return meeting, session, bridge, writer, task
@@ -527,18 +523,15 @@ async def test_notes_switched_on_mid_meeting_play_the_notice_to_everyone_in_the_
     assert not [n for n in bridge.notes if "taking notes." in n]  # the notice is her line; nothing more is said
 
 
-async def test_notes_asked_for_at_the_start_say_only_her_short_line(rig):
+async def test_notes_asked_for_at_the_start_still_play_the_notice_when_she_joins(rig):
+    """Final review I2: the dialplan's notice to each joiner is assumed, not checked (a join line without the AGI
+    step, a recording that failed to load, an AudioSocket that never connected), so she always plays it herself."""
     meeting = await rig.open(notes_requested=True)
+    assert meeting.notice_missed is False  # no joiner reported a missed notice
     assert await rig.notes_on() == "started"
-    bridge = rig.bridges[-1]
     _, writer, _ = rig.legs[-1]
-    await until(lambda: bridge.notes)
-    assert '"Keeva here, taking notes."' in bridge.notes[0]
-    await asyncio.sleep(0.05)
-    assert not heard_from(writer)  # no recording: everyone heard the notice as they joined
-    bridge.she_says()  # her line is let through though nobody said her name
-    bridge.turn_done()
-    await until(lambda: heard_from(writer))
+    await until(lambda: heard_from(writer))  # the recording, though everyone may have heard it as they joined
+    assert not [n for n in rig.bridges[-1].notes if "taking notes." in n]
 
 
 async def test_a_joiner_who_missed_the_notice_is_told_by_keeva(rig):
@@ -640,7 +633,7 @@ async def test_the_limit_says_goodbye_and_leaves(rig, monkeypatch):
     monkeypatch.setattr(meetings_module, "notes_seconds", lambda config: 1.0)
     meeting, session, bridge, writer, task = await started(rig)
     keeva = rig.keeva(meeting)
-    await until(lambda: len(bridge.notes) >= 2, timeout=3)
+    await until(lambda: bridge.notes, timeout=3)  # no opening line: she played the notice as she joined
     assert "Goodbye" in bridge.notes[-1]
     mark = len(writer.data)
     bridge.she_says()  # her goodbye, let through though nobody said her name
@@ -658,7 +651,7 @@ async def test_a_reply_to_chatter_under_way_at_the_limit_is_not_heard_and_the_go
     bridge.room_says("Let's go over the figures.")
     bridge.she_says()  # Gemini answering the chatter (dropped), still under way when the limit comes
     await until(lambda: getattr(session, "_in_reply", True))
-    await until(lambda: len(bridge.notes) >= 2, timeout=3)
+    await until(lambda: bridge.notes, timeout=3)  # no opening line: she played the notice as she joined
     assert "Goodbye" in bridge.notes[-1]
     mark = len(writer.data)
     bridge.she_says()  # more of that answer to the chatter
@@ -799,3 +792,62 @@ def test_the_service_builds_her_bridge_with_the_meeting_instruction():
     assert [d["name"] for d in bridge.tools[0]["function_declarations"]] == ["add_person", "who_is_here",
                                                                             "stop_notes"]
     assert bridge.max_resumes >= 12  # an hour of notes outlives six ten-minute connections
+
+
+# ------------------------------------------------------------------ final review (S2-S5, S7)
+
+
+async def test_notes_that_end_while_her_leg_is_being_added_hang_that_leg_up(rig):
+    meeting = await rig.open()
+    real = rig.rooms.add_keeva
+
+    async def add_keeva(room, notes_uuid):
+        channel = await real(room, notes_uuid)
+        await rig.registry.notes_off(UUID, by="Sam Lee")  # switched off while Asterisk was adding her leg
+        return channel
+
+    rig.rooms.add_keeva = add_keeva
+    assert await rig.registry.notes_on(UUID, by="Sam Lee") == "unavailable"
+    keeva = rig.keeva(meeting)
+    assert keeva.channel and keeva.channel in rig.rooms.hung_up
+    assert all(m.channel != keeva.channel for m in rig.rooms.members_by_room[meeting.room])
+    assert not meeting.notes_requested and meeting.notes_session is None
+
+
+async def test_the_poll_never_marks_a_running_keeva_as_left(rig):
+    meeting, session, bridge, writer, task = await started(rig)
+    keeva = rig.keeva(meeting)
+    rig.rooms.leave(meeting.room, keeva.channel)  # the room's list doesn't show her Local leg for a moment
+    reads = rig.rooms.member_reads
+    await until(lambda: rig.rooms.member_reads >= reads + 3)
+    assert keeva.state == "in" and meeting.notes_session is session and not task.done()
+
+
+async def test_a_notes_session_that_never_stops_does_not_hold_up_the_record(rig, monkeypatch):
+    monkeypatch.setattr(meetings_module, "NOTES_STOP_SECONDS", 0.2)
+    meeting, session, bridge, writer, task = await started(rig)
+    keeva = rig.keeva(meeting)
+
+    async def stuck(reason):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(session, "stop", stuck)
+    rig.registry.call_finished(UUID, call_payload())
+    bridge.room_says("The invoice is due on Friday.")
+    assert await asyncio.wait_for(rig.registry.notes_off(UUID, by="Sam Lee"), 3) == "stopped"
+    assert await asyncio.wait_for(rig.registry.end(UUID, by="Sam Lee"), 3) == "ended"
+    await until(lambda: rig.backend.ingested, timeout=3)
+    record = rig.backend.ingested[0][1]
+    assert_valid_ingest(record)
+    assert record["meeting"]["notes_ended_reason"] in ("asked", "meeting_ended")
+    assert "The invoice is due on Friday." in str(record["transcripts"])
+    assert keeva.channel in rig.rooms.hung_up
+
+
+async def test_a_number_spelled_out_is_never_read_back(rig):
+    meeting, session, bridge, writer, _ = await started(rig)
+    bridge.room_says("Keeva, add oh five oh one two three.")
+    bridge.tool("add_person", name="oh five oh one two three")
+    await until(lambda: bridge.tool_results)
+    result = bridge.tool_results[0][1]
+    assert result["ok"] is False and result["say"] == "I can't find that person."

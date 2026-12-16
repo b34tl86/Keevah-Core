@@ -201,7 +201,7 @@ async def _notes_at_start(tmp_path, monkeypatch, outcome):
     await until(lambda: UUID in service.sessions)
     await until(lambda: any(t.get_name() == "silence" for t in service.sessions[UUID]._tasks))
     seen = {"requested_at_ring": [], "notes_on": []}
-    real_ring = service.meetings.ring
+    real_ring, real_notes_on = service.meetings.ring, service.meetings.notes_on
 
     async def ring(meeting, *args, **kwargs):
         seen["requested_at_ring"].append(meeting.notes_requested)  # before the presser and the guest hear anything
@@ -210,7 +210,7 @@ async def _notes_at_start(tmp_path, monkeypatch, outcome):
     async def notes_on(call_uuid, *, by):
         meeting = service.meetings.meetings[call_uuid]
         seen["notes_on"].append((call_uuid, by, meeting.opened))
-        return outcome
+        return outcome if outcome is not None else await real_notes_on(call_uuid, by=by)
 
     monkeypatch.setattr(service.meetings, "ring", ring)
     monkeypatch.setattr(service.meetings, "notes_on", notes_on)
@@ -231,7 +231,8 @@ async def test_notes_asked_for_at_start_are_requested_before_anyone_rings_then_s
 
 
 async def test_notes_that_do_not_start_are_said_so_and_the_notice_stops(tmp_path, monkeypatch):
-    seen, result, meeting = await _notes_at_start(tmp_path, monkeypatch, "unavailable")
+    # The real notes_on (no settings here: "unavailable"), which turns the notice off itself (final review S2).
+    seen, result, meeting = await _notes_at_start(tmp_path, monkeypatch, None)
     assert result == "added:notes_failed"
     assert meeting.notes_requested is False and meeting.notes_session is None
 
@@ -418,3 +419,35 @@ async def test_a_missing_recording_or_room_hears_nothing_and_the_join_goes_on(tm
     assert await _notice_exchange(service, f"keevah-{UUID}") == {}
     assert await _notice_exchange(service, "keevah-00000000-0000-0000-0000-000000000000") == {}
     assert await _notice_exchange(service, "somebody-elses-room") == {}
+
+
+async def test_a_notice_that_fails_to_load_is_marked_missed(tmp_path, monkeypatch):
+    service = _service_with_meeting(tmp_path, notes=True, key=_recorded(tmp_path))
+
+    def broken(key, folder):
+        raise OSError("disk gone")
+
+    monkeypatch.setattr(service_module.notice, "load", broken)
+    assert await _notice_exchange(service, f"keevah-{UUID}") == {}
+    assert service.meetings.meetings[UUID].notice_missed is True  # Keeva plays it when she is in the room
+
+
+async def test_after_a_restart_with_notes_pending_joiners_hear_no_notice(tmp_path):
+    key = _recorded(tmp_path)
+    first, rooms, _ = make_service(tmp_path, FakeRooms())
+    ctx = CallContext(call_uuid=UUID, tenant_id=7, caller_id="+15550001111", channel=CHANNEL, trunk="acme-pbx",
+                      config={}, started_at=datetime(2026, 12, 8, 10, 0))
+    meeting = first.meetings.create(ctx, asked_by="Sam Lee", user_id=5, brief={}, settings={"meeting_notice_key": key},
+                                    notes_requested=True)
+    assert await first.meetings.ring(meeting, Target("host", "1001", "Sam Lee"), by="Sam Lee", user_id=5,
+                                     direct=True) == "added"
+    assert await first.meetings.admit_caller(meeting)
+    await first.meetings.stop()  # notes never started: the request was still pending
+
+    second, _, _ = make_service(tmp_path, rooms)
+    second.notice_dir = tmp_path / "notices"
+    try:
+        assert await second.meetings.resume() == 1
+        assert await _notice_exchange(second, f"keevah-{UUID}") == {}
+    finally:
+        await second.meetings.stop()

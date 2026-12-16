@@ -888,3 +888,27 @@ async def test_keeva_does_not_count_toward_the_people_limit(rig):
     assert await rig.registry.add(UUID, GUEST, by="Sam Lee", user_id=5) == "added"  # the third person
     assert meeting.count("in", "ringing") == 3  # Keeva is not counted
     assert await rig.registry.add(UUID, Target("staff", "1003", "Mona"), by="Sam Lee", user_id=5) == "full"
+
+
+async def test_create_saves_who_asked_and_whether_notes_were_asked_for_from_the_first_save(tmp_path):
+    rig = Rig(tmp_path)
+    rig.registry.create(context(), asked_by="Ana Diaz", user_id=None, brief=BRIEF, settings=SETTINGS, via="phone",
+                        asked_by_extension="1023", notes_requested=True)
+    state = saved_state(rig)
+    assert (state["via"], state["asked_by_extension"], state["notes_requested"]) == ("phone", "1023", True)
+
+
+async def test_a_notes_request_pending_at_a_restart_is_forgotten(tmp_path):
+    first = Rig(tmp_path)
+    meeting = await first.open()
+    meeting.notes_requested, meeting.notice_missed = True, True  # notes_on still under way when the service stopped
+    first.registry._save(meeting)
+    await first.registry.stop()
+    second = Rig(tmp_path, rooms=first.rooms, poll=60)
+    try:
+        assert await second.registry.resume() == 1
+        resumed = second.registry.meetings[UUID]
+        assert resumed.notes_requested is False and resumed.notice_missed is False and resumed.notes is False
+        assert saved_state(second)["notes_requested"] is False
+    finally:
+        await second.registry.stop()

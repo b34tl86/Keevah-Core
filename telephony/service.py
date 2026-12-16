@@ -277,14 +277,20 @@ class TelephonyService:
     async def meeting_notice(self, env: dict[str, str]) -> dict[str, str]:
         """AGI /meeting-notice, for a leg about to join a meeting's room: KEEVAH_NOTICE_UUID, the AudioSocket that plays
         the fixed notice, only when notes were asked for before it joined and the recording is there. Otherwise nothing
-        is set and the leg joins in silence (notes switched on later are announced by Keeva herself)."""
+        is set and the leg joins in silence; a recording that isn't there or can't be read marks the notice missed, so
+        Keeva plays it in the room. She also plays it whenever she joins."""
         meeting = None
         if self.meetings is not None and (call_uuid := room_call_uuid(env.get("agi_arg_1", ""))):
             meeting = self.meetings.meetings.get(call_uuid)
         key = meeting.settings.get("meeting_notice_key") if meeting is not None else None
         if meeting is None or not meeting.notes_requested:
             return {}
-        recording = await asyncio.to_thread(notice.load, key, self.notice_dir) if key and self.notice_dir else None
+        recording = None
+        if key and self.notice_dir:
+            try:
+                recording = await asyncio.to_thread(notice.load, key, self.notice_dir)
+            except Exception:  # a failure plays nothing to this leg, so Keeva must play it (notice_missed below)
+                log.exception("Call %s: couldn't read the meeting notice recording", meeting.call_uuid)
         if recording is None:
             # Keeva, if she's in the room (or when she joins), plays it herself (telephony/meeting_notes.py).
             meeting.notice_missed = True
@@ -394,10 +400,7 @@ class TelephonyService:
             return result
         if not taking.cancelled() and taking.exception() is None and taking.result() in ("started", "already"):
             return result
-        meeting = self.meetings.meetings.get(call_uuid)
-        if meeting is not None and meeting.notes_session is None:
-            meeting.notes_requested = False  # nobody is taking notes: joiners from now on hear no notice
-        return f"{result}:notes_failed"
+        return f"{result}:notes_failed"  # notes_on turned the notice off: joiners from now on hear none
 
     async def meeting_drop(self, cmd: dict) -> str:
         """Drop someone from the call's meeting, or Leave it (their own person): the registry's word, or "not_found"."""

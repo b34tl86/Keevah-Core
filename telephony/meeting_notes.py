@@ -86,12 +86,11 @@ class NotesSession:
     turn doesn't open a later one. Tools run only when the turn the call came in names her (_asked_by_name); otherwise
     the model is told to say nothing.
 
-    **The notice when she joins.** notice_played: every human in the room heard the notice as they joined (notes were
-    asked for before anyone entered, this is the first start, and nobody's notice failed): she says only "<name> here,
-    taking notes." Otherwise (notes switched on mid-meeting, switched on again, or someone joined without hearing it)
-    the recording is played to the room first. While she is in, a joiner the dialplan couldn't play it to
-    (Meeting.notice_missed, set by the service) hears it from her too. When in doubt the line is played: an extra notice
-    is harmless, a missed one is not.
+    **The notice when she joins.** MeetingRegistry always has her play the recording to the room as she joins: that
+    everyone heard it from the dialplan as they joined can't be checked, so it is never relied on. (notice_played True,
+    which the registry doesn't pass, would have her say only "<name> here, taking notes." instead.) While she is in, a
+    joiner the dialplan couldn't play it to (Meeting.notice_missed, set by the service) hears it from her too. An extra
+    notice is harmless, a missed one is not.
 
     **Ending** (reason, as MeetingRecord.notes_ended_reason): "asked" (stop_notes, the dashboard's notes off or Drop),
     "limit" (limit_seconds after her session came up she says goodbye and leaves), "meeting_ended", "failed" (her leg
@@ -474,7 +473,8 @@ class NotesSession:
             return {"ok": False, "say": MEETING_NO_OUTSIDE}
         target = self._find(asked)
         if target is None:
-            return {"ok": False, "say": f"I can't find {asked or 'them'} on the staff list or in the departments."}
+            # Never what was asked for: a number spelled out in words would be read back aloud.
+            return {"ok": False, "say": "I can't find that person."}
         result = await self.registry.add(self.meeting.call_uuid, target, by=ADDED_BY, user_id=None)
         log.info("Call %s: Keeva was asked to add a %s: %s", self.meeting.call_uuid, target.kind, result)
         return {"ok": result == "added",

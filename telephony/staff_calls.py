@@ -1,11 +1,11 @@
 """Staff calling in from their extension: who they are, and the saved contacts they may ask Keevah to dial.
 
 The caller ID is only a hint (it can be faked from outside lines): it decides how the receptionist greets the
-caller, never what they may do. Dialling out also needs the person's PIN, which the backend checks. Starting a meeting
-by phone (#57) follows the same rule as dialling out: it is offered and accepted only on an exact caller ID (the
-extension itself, or it after a known prefix: `exact`), never on a number's last digits or the caller ID name. An exact
-caller ID can still be spoofed, so colleagues can be rung into a meeting by whoever fakes one; the PIN is still the only
-protection for outside numbers.
+caller, never what they may do. Dialling out takes any recognition, because the person's PIN, which the backend
+checks, gates it. Starting a meeting by phone (#57) is stricter than dialling out, because it rings colleagues without
+a PIN: it is offered and accepted only on an exact caller ID (the extension itself, or it after a known prefix:
+`exact`), never on a number's last digits or the caller ID name. An exact caller ID can still be spoofed, so
+colleagues can be rung into a meeting by whoever fakes one; the PIN is still the only protection for outside numbers.
 
 Phone systems send the same extension in many shapes: "1023", "<sip:1023@10.0.0.5>", '"John" <1023>',
 "PJSIP/1023-0000002a", "+971 4 234 1023", or with a ring group's prefix in front. Both sides are reduced to digits
