@@ -26,7 +26,7 @@ function Tile({ href, label, value, detail, attention }: {
       >
         <span className="text-sm text-muted-foreground">{label}</span>
         <span className="font-semibold text-foreground">{value}</span>
-        {detail && <span className="truncate text-sm text-muted-foreground">{detail}</span>}
+        {detail && <span className="text-sm text-muted-foreground">{detail}</span>}
       </Card>
     </a>
   );

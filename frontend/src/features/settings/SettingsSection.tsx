@@ -1,5 +1,6 @@
 import { useContext, type ReactNode } from "react";
 import { cn } from "cn";
+import { BOARD_CARD, BOARD_DESCRIPTION, BOARD_HEADER, BOARD_TIP, BOARD_TITLE } from "@/components/common/board-head";
 import { InfoTip } from "@/components/common/InfoTip";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageLabel } from "./page-label";
@@ -31,6 +32,7 @@ export function SettingsSection({
   const page = useContext(PageLabel);
   const headingId = `${id}-heading`;
   const tip = info ? <InfoTip label={title}>{info}</InfoTip> : null;
+  const headTip = info ? <InfoTip label={title} className={BOARD_TIP}>{info}</InfoTip> : null;
   if (sole) {
     // A one-card page has no page description, so the card's own stays in view: `info` too when it's all there is.
     const lead = description ?? info;
@@ -59,8 +61,8 @@ export function SettingsSection({
     );
   }
   return (
-    <Card id={id} role="region" aria-labelledby={headingId} className={cn("scroll-mt-20", className)}>
-      <SectionHeader headingId={headingId} title={title} description={description} tip={tip} action={action} />
+    <Card id={id} role="region" aria-labelledby={headingId} className={cn("scroll-mt-20", BOARD_CARD, className)}>
+      <SectionHeader headingId={headingId} title={title} description={description} tip={headTip} action={action} />
       <CardContent>{children}</CardContent>
     </Card>
   );
@@ -75,12 +77,12 @@ export function SectionHeader({ headingId, title, description, tip, action }: {
   action?: ReactNode;
 }) {
   return (
-    <CardHeader>
-      <CardTitle className="flex items-center gap-1">
+    <CardHeader className={BOARD_HEADER}>
+      <CardTitle className={cn("flex items-center gap-1", BOARD_TITLE)}>
         <h2 id={headingId}>{title}</h2>
         {tip}
       </CardTitle>
-      {description && <CardDescription className="max-w-[65ch]">{description}</CardDescription>}
+      {description && <CardDescription className={cn("max-w-[65ch]", BOARD_DESCRIPTION)}>{description}</CardDescription>}
       {action && <CardAction>{action}</CardAction>}
     </CardHeader>
   );
