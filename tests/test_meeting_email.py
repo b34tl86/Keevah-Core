@@ -243,3 +243,60 @@ def test_a_client_cannot_supply_the_recipient_through_ingest(client, tenant, out
         r = _ingest(client, tenant, meeting={**body, **extra})
         assert r.status_code == 422, extra
     assert outbox == []
+
+
+def phone(extension="1055"):
+    return {"via": "phone", "asked_by_extension": extension}
+
+
+def test_a_member_who_phones_gets_the_notes_at_their_account_email(db, tenant, admin_member, outbox):
+    make_member(db, tenant, ASKER, "staff", extension="1055")
+    log = make_meeting(db, tenant, **phone())
+    assert run(db, tenant, log) == "sent"
+    assert [m["to"] for m in outbox] == [ASKER]
+    assert f"/call-logs/{log.id}" in outbox[0]["text"]
+
+
+def test_another_tenants_member_with_the_same_extension_is_never_used(db, tenant, admin_member, outbox):
+    other = make_tenant(db, "Other Corp", "other")
+    make_member(db, other, "stranger@other.com", "staff", extension="1055")
+    log = make_meeting(db, tenant, **phone())
+    assert run(db, tenant, log) == "no_address"
+    assert outbox == []
+
+
+def test_two_members_with_the_same_extension_fall_through(db, tenant, admin_member, outbox):
+    make_member(db, tenant, "a@test.com", "staff", extension="1055")
+    make_member(db, tenant, "b@test.com", "staff", extension="1055")
+    log = make_meeting(db, tenant, **phone())
+    assert run(db, tenant, log) == "no_address"
+    assert outbox == []
+
+
+def test_two_members_fall_through_to_the_staff_list(db, tenant, admin_member, outbox):
+    make_member(db, tenant, "a@test.com", "staff", extension="1055")
+    make_member(db, tenant, "b@test.com", "staff", extension="1055")
+    tenant.staff_directory = [{"name": "Ana", "extension": "1055", "department": None, "email": "ana@test.com"}]
+    db.commit()
+    assert run(db, tenant, make_meeting(db, tenant, **phone())) == "sent"
+    assert [m["to"] for m in outbox] == ["ana@test.com"]
+
+
+@pytest.mark.parametrize("kind", ["membership_off", "not_accepted", "user_off"])
+def test_an_inactive_member_is_not_used(db, tenant, admin_member, outbox, kind):
+    make_member(db, tenant, ASKER, "staff", extension="1055", is_active=kind != "membership_off",
+                accepted=kind != "not_accepted")
+    if kind == "user_off":
+        from backend.models import User
+        db.query(User).filter_by(email=ASKER).update({"is_active": False})
+        db.commit()
+    assert run(db, tenant, make_meeting(db, tenant, **phone())) == "no_address"
+    assert outbox == []
+
+
+def test_a_member_who_is_also_on_the_staff_list_gets_the_member_path(db, tenant, admin_member, outbox):
+    make_member(db, tenant, ASKER, "staff", extension="1055")
+    tenant.staff_directory = [{"name": "Sam", "extension": "1055", "department": None, "email": ASKER}]
+    db.commit()
+    assert run(db, tenant, make_meeting(db, tenant, **phone())) == "sent"
+    assert [m["to"] for m in outbox] == [ASKER]

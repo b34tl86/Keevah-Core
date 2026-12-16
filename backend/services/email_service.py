@@ -647,6 +647,14 @@ def _meeting_recipient(db: Session, tenant: Tenant, meeting: dict) -> tuple[str 
     if meeting.get("via") == "phone":
         from backend.routers.call_logs import _StaffGate, _members  # call_logs imports this module
         extension = str(meeting.get("asked_by_extension") or "").strip()
+        if extension:  # a member's own extension first: exactly one active member of this organisation has it
+            emails = list(dict.fromkeys(db.scalars(
+                select(User.email).join(Membership, Membership.user_id == User.id)
+                .where(Membership.tenant_id == tenant.id, Membership.is_active.is_(True),
+                       Membership.accepted_at.is_not(None), User.is_active.is_(True),
+                       Membership.extension == extension, User.email.is_not(None), User.email != ""))))
+            if len(emails) == 1:
+                return emails[0], True, None
         found = [p for p in tenant.staff_directory or [] if isinstance(p, dict) and extension
                  and str(p.get("extension") or "").strip() == extension]
         if len(found) != 1:  # none, or an ambiguous extension: nobody to send to
