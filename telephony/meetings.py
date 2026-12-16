@@ -789,33 +789,47 @@ class MeetingRegistry:
 
     async def _add_notes(self, meeting: Meeting, record: dict, started: datetime) -> None:
         """A meeting with notes: what the room said joins the call's transcript, and the meeting's own summary and
-        action items replace the call's. A summariser that fails leaves the call's own, and the record goes on."""
-        earlier = [(t["speaker"], t["text"]) for t in record.get("transcripts") or []
-                   if isinstance(t, dict) and t.get("text")]
+        action items replace the call's. Whatever goes wrong here, the record is stored: it is left as it was."""
+        try:
+            changes = await self._notes_changes(meeting, record, started)
+        except Exception:
+            log.exception("Call %s: adding the meeting's notes failed; its record is stored without them",
+                          meeting.call_uuid)
+            return
+        record.update(changes)
+
+    async def _notes_changes(self, meeting: Meeting, record: dict, started: datetime) -> dict:
+        """What the notes change in the record: all of it or nothing. A summariser that fails leaves the call's own
+        summary, and the transcript with the room's words still goes in."""
+        entries = record.get("transcripts") if isinstance(record.get("transcripts"), list) else []
+        earlier = [("Receptionist" if t.get("speaker") == "ai" else "Caller", t["text"]) for t in entries
+                   if isinstance(t, dict) and isinstance(t.get("text"), str) and t["text"]]
         offset = max(0, int(((meeting.notes_started_at or started) - started).total_seconds() * 1000))
         # The ingest schema has a caller and an AI only: what the room said is the caller's side of the record.
-        room = [{"speaker": "caller", "text": text[:10000], "timestamp_ms": offset} for _, text in meeting.notes_transcript]
-        record["transcripts"] = [*(record.get("transcripts") or []), *room][:5000]
+        room = [{"speaker": "caller", "text": str(text)[:10000], "timestamp_ms": offset}
+                for _, text in meeting.notes_transcript]
+        changes = {"transcripts": [*entries, *room][:5000]}
         if self.meeting_summarizer is None:
-            return
-        transcript = [("Receptionist" if speaker == "ai" else "Caller", text) for speaker, text in earlier]
-        transcript += meeting.notes_transcript
+            return changes
+        transcript = [*earlier, *meeting.notes_transcript]
         attended = [p for p in meeting.record()["people"] if p["outcome"] == "joined" and p["kind"] != "keeva"]
+
+        async def summarise():
+            try:
+                config = await self.backend.get_config(meeting.tenant_id)
+            except Exception:  # the summary's language settings only; its defaults do
+                config = None
+            return await self.meeting_summarizer(transcript, attended, config if isinstance(config, dict) else {})
+
         try:
-            config = await self.backend.get_config(meeting.tenant_id)
-        except Exception:  # the summary's language settings only; its defaults do
-            config = None
-        try:
-            notes = await asyncio.wait_for(
-                self.meeting_summarizer(transcript, attended, config if isinstance(config, dict) else {}),
-                self.timing.summary_timeout)
-            summary, items = notes
+            summary, items = await asyncio.wait_for(summarise(), self.timing.summary_timeout)
         except Exception:
             log.exception("Call %s: the meeting's summary failed; its record is stored without one", meeting.call_uuid)
-            return
+            return changes
         if summary:
-            record["ai_summary"] = str(summary)[:20000]
-            record["action_items"] = [str(i).strip()[:500] for i in items or [] if str(i).strip()][:50] or None
+            changes["ai_summary"] = str(summary)[:20000]
+            changes["action_items"] = [str(i).strip()[:500] for i in items or [] if str(i).strip()][:50] or None
+        return changes
 
     def _dead_letter(self, meeting: Meeting, record: dict) -> None:
         if self.dead_letter_dir is None:

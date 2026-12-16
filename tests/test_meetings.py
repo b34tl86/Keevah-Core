@@ -665,14 +665,60 @@ async def test_summary_failure_still_ingests_the_row(tmp_path, caplog):
     meeting = await rig.open()
     with_notes(meeting, "We agreed to refund it.")
     assert await rig.registry.end(UUID, by="Sam Lee") == "ended"
-    rig.registry.call_finished(UUID, call_payload())
+    rig.registry.call_finished(UUID, call_payload(ai_summary="x"))
     with caplog.at_level(logging.ERROR):
         await until(lambda: rig.backend.ingested)
     ((_, payload),) = rig.backend.ingested
-    assert payload.get("ai_summary") is None and not payload.get("action_items")
+    assert payload["ai_summary"] == "x" and not payload.get("action_items")  # the call's own survives
     assert [t["text"] for t in payload["transcripts"]][-1] == "We agreed to refund it."  # the notes are kept
-    assert "summary" in caplog.text  # logged
+    assert f"Call {UUID}: the meeting's summary failed; its record is stored without one" in caplog.text
     assert_valid_ingest(payload)
+
+
+async def test_malformed_call_transcript_still_ingests_the_row(tmp_path, caplog):
+    from telephony.summary import Notes
+
+    rig = Rig(tmp_path, summarizer=Summariser(Notes("Refunded.", [])))
+    meeting = await rig.open()
+    with_notes(meeting, "We agreed to refund it.")
+    assert await rig.registry.end(UUID, by="Sam Lee") == "ended"
+    odd = [{"text": "no speaker", "timestamp_ms": 5}, {"speaker": "ai", "text": 7, "timestamp_ms": 6}, "junk"]
+    rig.registry.call_finished(UUID, call_payload(transcripts=odd))
+    with caplog.at_level(logging.ERROR):
+        await until(lambda: rig.backend.ingested)
+    ((_, payload),) = rig.backend.ingested
+    assert payload["kind"] == "meeting" and payload["ai_summary"] == "Refunded."
+    assert payload["transcripts"][:3] == odd and payload["transcripts"][3]["text"] == "We agreed to refund it."
+    ((transcript, _, _),) = rig.registry.meeting_summarizer.calls
+    assert transcript == [("Caller", "no speaker"), ("Room", "We agreed to refund it.")]
+
+
+async def test_notes_that_cannot_be_merged_leave_the_record_as_it_was(tmp_path, caplog):
+    rig = Rig(tmp_path, summarizer=Summariser(error=AssertionError("not reached")))
+    meeting = await rig.open()
+    with_notes(meeting)
+    meeting.notes_transcript.append(("Room",))  # not a (speaker, text) pair: unpacking it fails
+    assert await rig.registry.end(UUID, by="Sam Lee") == "ended"
+    rig.registry.call_finished(UUID, call_payload(ai_summary="x"))
+    with caplog.at_level(logging.ERROR):
+        await until(lambda: rig.backend.ingested)
+    ((_, payload),) = rig.backend.ingested
+    assert payload["transcripts"] == call_payload()["transcripts"] and payload["ai_summary"] == "x"
+    assert f"Call {UUID}: adding the meeting's notes failed; its record is stored without them" in caplog.text
+
+
+async def test_a_hung_config_fetch_cannot_hold_the_record_up(tmp_path):
+    class Hung(FakeBackend):
+        async def get_config(self, tenant_id, caller=None):
+            await asyncio.Event().wait()
+
+    rig = Rig(tmp_path, backend=Hung(), summarizer=Summariser(error=AssertionError("not reached")))
+    meeting = await rig.open()
+    with_notes(meeting, "We agreed to refund it.")
+    assert await rig.registry.end(UUID, by="Sam Lee") == "ended"
+    rig.registry.call_finished(UUID, call_payload())
+    await asyncio.wait_for(until(lambda: rig.backend.ingested), 5)  # FAST's summary_timeout is 0.3 s
+    assert rig.backend.ingested[0][1]["transcripts"][-1]["text"] == "We agreed to refund it."
 
 
 async def test_the_notes_transcript_survives_a_restart(tmp_path):
