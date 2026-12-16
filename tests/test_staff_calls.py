@@ -377,3 +377,26 @@ def test_anything_else_is_nobody(spoken):
     from telephony.staff_calls import resolve_target
 
     assert resolve_target(RESOLVE_CONFIG, spoken) is None
+
+
+# Only an exact caller ID may start a meeting (review I1): the extension itself, or it after a known prefix. A longer
+# number that merely ends in an extension's digits, or a caller ID name, greets them as a colleague and no more.
+LOOSE = [
+    ("+97142341023", "", {"staff_extension_length": 4}),  # last digits
+    ("+971509999999", "John Smith", {"staff_match_caller_name": True}),  # caller ID name only
+]
+
+
+@pytest.mark.parametrize(("number", "name", "rules"), LOOSE)
+def test_a_caller_recognised_only_loosely_is_never_offered_the_tool(number, name, rules):
+    config = {**CONFIG, "staff_directory": [JOHN], "meetings_enabled": True, **rules}
+    bridge = build_service().bridge_factory({**config, "caller_number": number, "caller_name": name})
+    assert "Hi John" in bridge.system_instruction  # still greeted as a colleague
+    assert "start_meeting" not in tool_names(bridge.tools) and "start_meeting" not in bridge.system_instruction
+
+
+def test_an_exact_or_prefixed_extension_is_offered_the_tool():
+    config = {**CONFIG, "staff_directory": [JOHN], "meetings_enabled": True, "staff_strip_prefixes": ["9714234"]}
+    for number in ("1023", "97142341023"):
+        bridge = build_service().bridge_factory({**config, "caller_number": number})
+        assert "start_meeting" in tool_names(bridge.tools)

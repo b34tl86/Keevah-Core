@@ -31,7 +31,7 @@ from telephony.gemini_audio_bridge import (
 from telephony.hours import office_note, office_status
 from telephony.rooms import AsteriskRooms
 from telephony.service import TelephonyService
-from telephony.staff_calls import match_call
+from telephony.staff_calls import exact, match_call
 from telephony.summary import Generator, gemini_generator, summarize_call, summarize_meeting
 from telephony.warm_transfer import AsteriskTransferer
 
@@ -81,11 +81,13 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
         # Someone on the staff list calling from their extension: greeted by name at any hour, and offered dialling out
         # when the organisation allows it (the PIN, checked by the backend, decides whether anything is dialled).
         # Worked out in code, by the same rules as Test recognition in the dashboard; the AI is told the result.
-        caller_staff = match_call(config, config.get("caller_number"), config.get("caller_name")).people
+        recognised = match_call(config, config.get("caller_number"), config.get("caller_name"))
+        caller_staff = recognised.people
         dial_out = bool(config.get("dial_out_enabled")) and bool(caller_staff)
         contacts = (config.get("contacts") or []) if dial_out else []
-        # ...and starting a meeting by phone (#57), with meetings on; the call checks who it is again before ringing.
-        meetings = bool(config.get("meetings_enabled")) and bool(caller_staff)
+        # ...and starting a meeting by phone (#57), with meetings on, but only on an exact caller ID (staff_calls.exact):
+        # never a number's last digits or the caller ID name. The call checks it again before ringing anyone.
+        meetings = bool(config.get("meetings_enabled")) and exact(recognised)
         knowledge = bool(config.get("has_knowledge"))
         booking = config.get("booking") or None  # appointment booking (issue #39), when the organisation set it up
         sales_department = pick_sales_department(departments)

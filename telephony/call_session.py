@@ -40,7 +40,7 @@ from telephony.gemini_audio_bridge import (
     is_transient_error,
 )
 from telephony.noise import NoiseSuppressor
-from telephony.staff_calls import Match, digits, find_contact, match_call, resolve_target
+from telephony.staff_calls import Match, digits, exact, find_contact, match_call, resolve_target
 from telephony.waiting import RING, WaitingAudio, WaitingPlayer, hold_tone_player, mix, transfer_class
 
 log = logging.getLogger(__name__)
@@ -62,6 +62,7 @@ MeetingByPhone = Literal["started", "needs_pin", "wrong_pin", "off", "unavailabl
 # What each person rung for a meeting by phone is said to have done, when they aren't in the room.
 MEETING_MISSED = {"no_answer": "didn't answer", "declined": "couldn't join"}
 UNREACHED = "couldn't be reached"
+MEETING_REQUESTS = 2  # meetings asked for on one call (refused ones included); more are refused, nobody rung
 # A caller returning a colleague's missed call (#58): only answered when the call has one.
 RETURN_CALL_TOOLS = frozenset({"confirm_return_call", "transfer_to_colleague_who_called"})
 # A caller ID that can be read out to a colleague: digits, with an optional leading +.
@@ -328,6 +329,7 @@ class CallSession:
         self._transferring = False
         self._pin_keys: asyncio.Queue[str] | None = None  # keypad keys while a dial-out PIN is being keyed in
         self._pin_failures = 0  # wrong dial-out PINs on this call; PIN_TRIES of them end dialling out
+        self._meeting_requests = 0  # start_meeting tries past its gate on this call (MEETING_REQUESTS at most)
         self._refused_hang_ups = 0
         self._caller_heard_at = 0.0  # last caller audio loud enough to be someone there
         self._out_levels: deque[tuple[float, int]] = deque()  # (sent at, RMS) of recent outbound frames
@@ -1438,8 +1440,9 @@ class CallSession:
                 await self._tell_ai(f"[System notice: {text}]")
 
         config = self.ctx.config
-        callers = self.ctx.recognition().people
-        if not callers:
+        recognised = self.ctx.recognition()
+        callers = recognised.people
+        if not exact(recognised):  # as dialling out: only an exact caller ID, never last digits or a caller ID name
             await say("Starting a meeting isn't available on this call. Say so in one sentence.")
             return "unavailable"
         if not config.get("meetings_enabled"):
@@ -1449,6 +1452,11 @@ class CallSession:
         if self.meetings is None or not self.ctx.channel or not self.ctx.trunk:
             await say("A meeting can't be started on this line. Apologise in one sentence and offer to help another way.")
             return "unavailable"
+        if self._meeting_requests >= MEETING_REQUESTS:
+            await say("Nobody was rung: they've already asked for a meeting twice on this call, which is as many as one "
+                      "call can. Say so in one sentence and suggest they call again.")
+            return "unavailable"
+        self._meeting_requests += 1
         if self._taking_over or self._transferring or self._asking is not None or self._end_reason \
                 or self.transferred_to or self.meeting_uuid:
             await say("A meeting can't be started right now. Say so in one sentence.")

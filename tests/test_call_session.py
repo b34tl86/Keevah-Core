@@ -2877,3 +2877,50 @@ async def test_notes_that_fail_still_start_the_meeting(tmp_path):
         assert meeting.notes_session is None and not meeting.notes
     finally:
         await registry.stop()
+
+
+@pytest.mark.parametrize(("caller_id", "caller_name", "rules"), [
+    ("+97142341023", "", {"staff_extension_length": 4}),  # a number that only ends in John's extension
+    ("+971509999999", "John Smith", {"staff_match_caller_name": True}),  # John by caller ID name alone
+])
+async def test_a_caller_recognised_only_loosely_is_refused(caller_id, caller_name, rules):
+    bridge = FakeBridge()
+    session, reader, rooms = build_phone_meeting(bridge=bridge, caller_id=caller_id)
+    session.ctx.caller_name = caller_name
+    session.ctx.config.update(rules)
+    call = await talking(session)
+    assert session.ctx.recognition().names == ["John Smith"]  # greeted as John all the same
+    bridge.tool("start_meeting", people=["Ahmed Hassan", "Sara Khan", "billing"], notes=False)
+    await until(lambda: bridge.tool_results)
+    assert "isn't available" in meeting_result(bridge)["instructions"]
+    assert await session.start_meeting_by_phone(["Ahmed Hassan"], False) == "unavailable"
+    assert rooms.rung == [] and session.meetings.meetings == {}
+    hang_up(reader)
+    await asyncio.wait_for(call, 3)
+
+
+async def test_an_extension_after_a_known_prefix_may_start_a_meeting(tmp_path):
+    bridge = FakeBridge()
+    session, reader, rooms = build_phone_meeting(bridge=bridge, store=tmp_path / "meetings", caller_id="97142341023")
+    session.ctx.config["staff_strip_prefixes"] = ["9714234"]
+    call = await talking(session)
+    bridge.tool("start_meeting", people=["Ahmed Hassan"], notes=False)
+    await asyncio.wait_for(call, 3)
+    try:
+        assert await session.became_meeting() and [r["dial"] for r in rooms.rung] == ["1031"]
+    finally:
+        await session.meetings.stop()
+
+
+async def test_a_third_request_on_one_call_is_refused():
+    """Two tries per call, refused ones included: a third rings nobody, whatever it asks for."""
+    bridge = FakeBridge()
+    session, reader, rooms = build_phone_meeting(bridge=bridge)
+    call = await talking(session)
+    assert await session.start_meeting_by_phone(["Zorro Blue"], False) == "unavailable"  # unknown: read back
+    assert await session.start_meeting_by_phone([f"Person {i}" for i in range(9)], False) == "unavailable"  # too many
+    assert await session.start_meeting_by_phone(["Ahmed Hassan"], False) == "unavailable"
+    assert any("twice on this call" in n for n in bridge.notes)
+    assert rooms.rung == [] and session.meetings.meetings == {}
+    hang_up(reader)
+    await asyncio.wait_for(call, 3)
