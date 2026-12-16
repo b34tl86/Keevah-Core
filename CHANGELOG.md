@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed — My account is more compact
+
+- My account uses two columns on a wide screen (one on a phone): Profile and Password on the left, Time zone, Two-step sign-in, Devices, Reports and Recent activity on the right. Every section is still its own full-width card in its column.
+- Recent activity shows the last three entries, with Show all activity for the rest.
+
 ## [1.27.0] - 2026-12-16
 
 Meetings: bring colleagues into a call, and let Keeva take notes.

@@ -72,16 +72,22 @@ export function AccountPage() {
         </div>
       </Card>
 
-      <ProfileSection />
-      <ExtensionSection />
-      <AlertsSection />
-      <TimeZoneSection />
-
-      <PasswordSection />
-      <TwoStepSection />
-      <DevicesSection />
-      <ReportEmailsSection />
-      <ActivitySection />
+      {/* Two columns on a wide screen, one on a phone; each column is a stack of full-width cards. */}
+      <div className="grid items-start gap-6 lg:grid-cols-2">
+        <div className="space-y-6">
+          <ProfileSection />
+          <ExtensionSection />
+          <AlertsSection />
+          <PasswordSection />
+        </div>
+        <div className="space-y-6">
+          <TimeZoneSection />
+          <TwoStepSection />
+          <DevicesSection />
+          <ReportEmailsSection />
+          <ActivitySection />
+        </div>
+      </div>
     </div>
   );
 }

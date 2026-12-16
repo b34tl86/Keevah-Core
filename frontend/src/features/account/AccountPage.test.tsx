@@ -566,6 +566,33 @@ describe("AccountPage", () => {
       expect(within(rows[2]!).getByText("Blocked")).toBeInTheDocument();
     });
 
+    it("shows the last three and keeps the rest behind Show all activity", async () => {
+      const many: ActivityEntry[] = [5, 4, 3, 2, 1].map((n) => ({
+        id: n,
+        at: `2026-10-2${n}T08:00:00`,
+        action: "auth.login",
+        outcome: "success",
+        summary: `Signed in ${n}`,
+        ip: null,
+        device: null,
+      }));
+      mockAccount({ entries: many });
+      const { user } = await renderAccount();
+      const list = await screen.findByRole("list", { name: "Recent activity" });
+      expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+      await user.click(screen.getByRole("button", { name: "Show all activity" }));
+      expect(within(list).getAllByRole("listitem")).toHaveLength(5);
+      await user.click(screen.getByRole("button", { name: "Show fewer" }));
+      expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+    });
+
+    it("has no Show all activity button when there are three or fewer", async () => {
+      mockAccount();
+      await renderAccount();
+      await screen.findByRole("list", { name: "Recent activity" });
+      expect(screen.queryByRole("button", { name: "Show all activity" })).not.toBeInTheDocument();
+    });
+
     it("says when there's nothing yet", async () => {
       mockAccount({ entries: [] });
       await renderAccount();
