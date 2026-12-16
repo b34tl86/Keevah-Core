@@ -123,6 +123,7 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
             greeting=opening_turn(caller_staff, says_notice=says_notice),
             hold_caller_until_first_turn=says_notice,
             language=LanguageTracker(),  # the call's language, told to the model on every connection
+            calm_vad=cfg.calm_vad,
         )
 
     def consult_bridge_factory(consult: ConsultContext) -> GeminiLiveBridge:

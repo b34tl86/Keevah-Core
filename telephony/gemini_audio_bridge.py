@@ -800,7 +800,7 @@ class GeminiLiveBridge:
                  resume_pause: float = 0.5, max_resumes: int = 6, greeting: str = GREETING_PROMPT,
                  hold_caller_until_first_turn: bool = False, first_turn_timeout: float = FIRST_TURN_TIMEOUT,
                  mark_reply_ends: bool = False, mark_turns: bool = False,
-                 language: LanguageTracker | None = None) -> None:
+                 language: LanguageTracker | None = None, calm_vad: bool = True) -> None:
         """greeting: the user turn that starts the conversation. hold_caller_until_first_turn: send no caller audio
         until the AI's first turn is complete (at most first_turn_timeout seconds), so Gemini's voice detection can't
         cut it short; used when that turn is the AI notice, said by the AI because its recording is missing.
@@ -811,7 +811,8 @@ class GeminiLiveBridge:
         ToolCall carries the number of turns ended before it (meeting notes, telephony/meeting_notes.py).
         language: the call's LanguageTracker (live calls only). The instruction is then told the call's language on every
         connection and resume (`system_instruction` is the base, without it), and both transcripts feed the tracker at
-        each turn's end. None (the consult and meeting bridges): exactly the behaviour without it."""
+        each turn's end. None (the consult and meeting bridges): exactly the behaviour without it.
+        calm_vad: with a language, ask Gemini for the calmer voice detection above (KEEVAH_CALM_VAD turns it off)."""
         self._connect = connect
         self.model = model
         self.system_instruction = system_instruction
@@ -828,6 +829,7 @@ class GeminiLiveBridge:
         self._mark_reply_ends = mark_reply_ends
         self._mark_turns = mark_turns
         self.language = language
+        self._calm_vad = calm_vad
         self._observed = 0  # entries (of _entries) already given to the language tracker
         # With mark_turns, one per INTERRUPTED or TURN_DONE queued: how much of the caller's transcript there was then
         # (the length of "\n".join of the caller's texts in transcripts), so a listener can place the turn's end in it.
@@ -872,6 +874,12 @@ class GeminiLiveBridge:
         }
         if self.voice:
             config["speech_config"] = _speech_config(self.voice)
+        if self.language is not None and self._calm_vad:
+            config["realtime_input_config"] = {"automatic_activity_detection": {
+                "start_of_speech_sensitivity": START_OF_SPEECH_SENSITIVITY,
+                "prefix_padding_ms": PREFIX_PADDING_MS,
+                "silence_duration_ms": SILENCE_DURATION_MS,
+            }}
         return config
 
     async def connect(self, greet: bool = True) -> None:
