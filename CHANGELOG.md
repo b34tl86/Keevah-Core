@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.27.0] - 2026-12-16
+
+Meetings: bring colleagues into a call, and let Keeva take notes.
+
 ### Added
 - **Meetings on Keevah's line.** While Keeva is on a call, staff press **Add someone** on Live calls to bring in a colleague, a department or, for people allowed, an outside UAE number. The person's own phone rings first, then each added person is asked and told who is calling before they join, and a voicemail or phone menu counts as no answer. The call becomes a meeting: staff can drop someone, leave, or end it, and it ends by itself when one person is left. It shows in Call logs as a Meeting, with a Meetings filter. Turn it on under Settings → Receptionist → Meetings, which also sets the most people in a meeting (3 to 10, 6 by default); it needs "Let staff send live calls to the fallback" on, and outside numbers need Dial out on. Two new permissions, Start meetings (Owners, Admins, Managers and Receptionists) and Add outside numbers to meetings (Owners, Admins and Managers), can be given to one person under Members → Extra access. Each step is in the audit log. Keeva taking notes and starting a meeting by phone are described below. (#57)
 - **Upgrade note for meetings: copy `[keevah-meeting]` into `extensions.conf` and give the manager user `reporting`.** Meetings are off until an admin switches them on, so this can be done first. Copy the `[keevah-meeting]` context from `asterisk/extensions.conf.example`, check that `asterisk -rx "module show like confbridge"` lists `app_confbridge.so` as Running, and add `reporting` to the `[keevah]` user's `write` line in `manager.conf` (`write = call,originate,system,reporting`). Then run `dialplan reload` and `manager reload`. `scripts/install.sh` refreshes the `manager.conf` write line for a file it wrote; it never touches `extensions.conf`. Until `[keevah-meeting]` is there, a person Keevah rings into a meeting hears nothing and counts as no answer. Without `reporting`, Keevah can't see who is in the room.
