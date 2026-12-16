@@ -55,6 +55,7 @@ from backend.services.calendar import booking as calendar_booking
 from backend.services.email_service import (
     send_call_summary_job,
     send_department_notes_job,
+    send_meeting_notes_job,
     send_return_call_message_job,
 )
 from backend.services.knowledge import providers
@@ -281,6 +282,8 @@ def ingest(
         background_tasks.add_task(send_call_summary_job, tenant_id, log.id, db.get_bind())
         if (log.return_call or {}).get("outcome") == "message":
             background_tasks.add_task(send_return_call_message_job, tenant_id, log.id, db.get_bind())
+        if log.kind == "meeting" and (log.meeting or {}).get("notes"):
+            background_tasks.add_task(send_meeting_notes_job, tenant_id, log.id, db.get_bind())
         due = dict.fromkeys((a["department"], a.get("person")) for a in log.transfer_attempts or []
                             if a.get("notes_due") and a.get("department"))
         for department, person in due:

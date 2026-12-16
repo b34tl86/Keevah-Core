@@ -114,13 +114,13 @@ def test_ingest_audits_a_meeting_that_ended_by_itself(client, db, tenant):
 
 def test_record_carries_via_and_notes_fields(client, admin_client, db, tenant):
     meeting = _meeting(via="phone", asked_by_extension="1001", notes=True, notes_started_at="2026-12-08T10:01:00",
-                       notes_ended_reason="asked", email="sent")
+                       notes_ended_reason="asked", email="sent")  # the server decides it, below
     meeting["people"].append({"label": "Keeva", "kind": "keeva", "outcome": "joined",
                               "joined_at": "2026-12-08T10:01:00", "left_at": "2026-12-08T10:08:00"})
     _ingest(client, tenant, kind="meeting", meeting=meeting)
     row = db.scalars(select(CallLog)).one()
     detail = admin_client.get(f"/api/call-logs/{row.id}").json()["meeting"]
     assert detail["via"] == "phone" and detail["asked_by_extension"] == "1001" and detail["notes"] is True
-    assert detail["notes_ended_reason"] == "asked" and detail["email"] == "sent"
+    assert detail["notes_ended_reason"] == "asked" and detail["email"] == "no_address"  # no one to send to: the job set it
     assert detail["people"][2]["kind"] == "keeva"
     _ingest(client, tenant, expect=422, kind="meeting", meeting=_meeting(email="maybe"))
