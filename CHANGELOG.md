@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [1.28.0] - 2026-12-16
 
+My account answers "is my account safe?" first, and Keeva keeps the language of the call.
+
 ### Changed — My account answers "is my account safe?" first
 
 - My account opens with three tiles: whether two-step sign-in is on (highlighted when it's off), how many devices are signed in, and your last sign-in. Each links to the section that changes it.
