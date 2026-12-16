@@ -9,15 +9,18 @@ import { Button } from "@/components/ui/button";
 import { can } from "@/lib/capabilities";
 import { errorMessage } from "@/lib/errors";
 import type { LiveCall } from "@/types/api";
-import { addToMeeting, liveCallOptionsQuery, type AddResult, type MeetingWho } from "./api";
+import { addToMeeting, liveCallOptionsQuery, type AddResult, type MeetingAdd } from "./api";
 
 const AddSomeoneDialog = lazy(() => import("./AddSomeoneDialog"));
 
-function announce({ result, label }: AddResult) {
+const NOTES_FAILED = "Keeva couldn't join. The meeting carries on.";
+
+function announce({ result, label, notes }: AddResult) {
   if (result === "added") toast.success(`${label} joined.`);
   else if (result === "no_answer") toast.info(`${label} didn't answer.`);
   else if (result === "declined") toast.info(`${label} said no.`);
   else toast.info("Your phone didn't answer, so nobody was added. Keeva is still with the caller.");
+  if (notes === "failed") toast.error(NOTES_FAILED);
 }
 
 /** Shown when the organisation has meetings on and allows live transfers, and this person may start meetings.
@@ -32,7 +35,7 @@ export function AddSomeone({ call, full = false }: { call: LiveCall; full?: bool
   const adding = useIsMutating({ mutationKey: ["meeting-add", call.call_uuid] }) > 0;
   const add = useMutation({
     mutationKey: ["meeting-add", call.call_uuid],
-    mutationFn: (who: MeetingWho) => addToMeeting(call, who),
+    mutationFn: (who: MeetingAdd) => addToMeeting(call, who),
     meta: { handlesErrors: true },
     onSuccess: (result) => {
       announce(result);

@@ -8,7 +8,7 @@ import { formatTime } from "@/lib/format";
 import { errorMessage } from "@/lib/errors";
 import type { LiveCall, LivePerson } from "@/types/api";
 import { AddSomeone } from "./AddSomeone";
-import { dropFromMeeting, endMeeting, leaveMeeting, liveCallOptionsQuery } from "./api";
+import { dropFromMeeting, endMeeting, leaveMeeting, liveCallOptionsQuery, setMeetingNotes } from "./api";
 
 function stateText(person: LivePerson) {
   switch (person.state) {
@@ -25,6 +25,39 @@ function stateText(person: LivePerson) {
     default:
       return "Couldn't connect";
   }
+}
+
+/** Keeva taking notes in the room (#57): a switch, and a line saying so. */
+function NotesSwitch({ call, on, canAct }: { call: LiveCall; on: boolean; canAct: boolean }) {
+  const toggle = useMutation({
+    mutationFn: (next: boolean) => setMeetingNotes(call, next),
+    meta: { handlesErrors: true },
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  const joining = toggle.isPending && !on;
+  const text = on ? "Keeva is taking notes" : joining ? "Keeva is joining…" : "Keeva isn't taking notes";
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2">
+      <p role="status" className="text-sm">
+        {text}
+      </p>
+      {canAct && (
+        <button
+          type="button"
+          role="switch"
+          aria-checked={on}
+          aria-label="Take notes"
+          disabled={toggle.isPending}
+          onClick={() => toggle.mutate(!on)}
+          className="relative inline-flex min-h-11 w-12 shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50"
+        >
+          <span aria-hidden="true" className={`flex h-6 w-11 items-center rounded-full border p-0.5 transition-colors ${on ? "border-primary bg-primary" : "bg-input/50"}`}>
+            <span className={`size-4 rounded-full bg-background shadow transition-transform motion-reduce:transition-none ${on ? "translate-x-5" : ""}`} />
+          </span>
+        </button>
+      )}
+    </div>
+  );
 }
 
 export function MeetingPanel({ call }: { call: LiveCall }) {
@@ -85,6 +118,7 @@ export function MeetingPanel({ call }: { call: LiveCall }) {
           );
         })}
       </ul>
+      <NotesSwitch call={call} on={meeting.notes === true} canAct={canAct} />
       <div className="grid gap-3 sm:flex sm:flex-wrap sm:items-start">
         <AddSomeone call={call} full={live >= meeting.max_people} />
         {canAct && <Button type="button" variant="destructive" className="min-h-11 w-full sm:w-auto" disabled={act.isPending} onClick={() => void end()}>

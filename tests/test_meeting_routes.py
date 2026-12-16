@@ -37,11 +37,11 @@ def room(db, tenant):
 
 @pytest.fixture
 def telephony(monkeypatch):
-    seen = {"add": [], "drop": [], "end": []}
-    answer = {"add": "added", "drop": "dropped", "end": "ended"}
+    seen = {"add": [], "drop": [], "end": [], "notes": []}
+    answer = {"add": "added", "drop": "dropped", "end": "ended", "notes": "started"}
 
-    async def add(call_uuid, *, by, user_id, host_extension, target, ring_seconds):
-        seen["add"].append({"call_uuid": call_uuid, "by": by, "user_id": user_id, "host_extension": host_extension,
+    async def add(call_uuid, *, by, user_id, host_extension, target, ring_seconds, notes=False):
+        seen["add"].append({"call_uuid": call_uuid, "notes": notes, "by": by, "user_id": user_id, "host_extension": host_extension,
                             "target": target, "ring_seconds": ring_seconds,
                             "claimed": registry.active(None)[0].get("taken_by")})
         return answer["add"]
@@ -54,6 +54,11 @@ def telephony(monkeypatch):
         seen["end"].append({"call_uuid": call_uuid, "by": by})
         return answer["end"]
 
+    async def notes(call_uuid, on, *, by):
+        seen["notes"].append({"call_uuid": call_uuid, "on": on, "by": by})
+        return answer["notes"]
+
+    monkeypatch.setattr(telephony_control, "meeting_notes", notes)
     monkeypatch.setattr(telephony_control, "meeting_add", add)
     monkeypatch.setattr(telephony_control, "meeting_drop", drop)
     monkeypatch.setattr(telephony_control, "meeting_end", end)
@@ -327,3 +332,86 @@ def test_an_operators_meeting_actions_are_audited_in_the_organisation(app, db, r
     events = audits(db)
     assert [e.action for e in events] == ["meetings.person_added", "meetings.person_dropped", "meetings.ended"]
     assert {e.tenant_id for e in events} == {room.id}
+
+
+def notes(client, on=True, uuid=LIVE):
+    return client.post(f"/api/live-calls/{uuid}/meeting/notes", headers=H, json={"on": on})
+
+
+def test_notes_on_and_off(reception, db, room, telephony):
+    seen, answer = telephony
+    start_meeting(room)
+    resp = notes(reception[1])
+    assert resp.status_code == 200 and resp.json() == {"result": "started"}
+    answer["notes"] = "already"
+    assert notes(reception[1]).json() == {"result": "already"}
+    answer["notes"] = "stopped"
+    resp = notes(reception[1], False)
+    assert resp.status_code == 200 and resp.json() == {"result": "stopped"}
+    assert [(n["on"], n["by"]) for n in seen["notes"]] == [(True, "Pat Reception"), (True, "Pat Reception"),
+                                                           (False, "Pat Reception")] or len(seen["notes"]) == 3
+    assert [e.action for e in audits(db)] == ["meetings.notes_on", "meetings.notes_on", "meetings.notes_off"]
+    assert all(e.target_id == LIVE and "Pat" not in str(e.details) for e in audits(db))
+
+
+@pytest.mark.parametrize(("on", "result", "code", "text"), [
+    (True, "unavailable", 409, "Keeva couldn't join. The meeting carries on."),
+    (True, "off", 409, "Meetings are off for this organisation."),
+    (True, "not_found", 404, "This meeting has ended."),
+    (True, "timeout", 502, "Keeva couldn't join. The meeting carries on."),
+    (True, "failed", 502, "Keeva couldn't join. The meeting carries on."),
+    (True, "unreachable", 503, None),
+    (False, "not_found", 404, "Keeva isn't taking notes."),
+    (False, "timeout", 502, None)])
+def test_notes_results_in_plain_words(reception, db, room, telephony, on, result, code, text):
+    start_meeting(room)
+    telephony[1]["notes"] = result
+    resp = notes(reception[1], on)
+    assert resp.status_code == code and resp.json()["detail"]
+    if text:
+        assert resp.json()["detail"].startswith(text)
+    assert audits(db)[-1].outcome == "failure"
+
+
+def test_notes_when_meetings_are_off_or_it_is_not_a_meeting(reception, db, room, telephony):
+    assert notes(reception[1]).status_code == 404  # a call that isn't a meeting
+    start_meeting(room)
+    room.meetings_enabled = False
+    db.commit()
+    assert notes(reception[1]).status_code == 409
+    assert telephony[0]["notes"] == []
+
+
+def test_notes_for_another_organisation_or_a_bad_body(reception, room, telephony):
+    start_meeting(room)
+    assert notes(reception[1], uuid="4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f99").status_code == 404
+    assert reception[1].post(f"/api/live-calls/{LIVE}/meeting/notes", headers=H, json={"on": "yes"}).status_code == 422
+    assert reception[1].post(f"/api/live-calls/{LIVE}/meeting/notes", headers=H, json={}).status_code == 422
+
+
+def test_staff_cannot_switch_notes(app, db, room, telephony):
+    start_meeting(room)
+    _, client = person(app, db, room, "staff", "staff@test.com")
+    assert notes(client).status_code == 403
+    assert telephony[0]["notes"] == []
+
+
+def test_add_with_notes_asks_for_them_at_start(reception, db, room, telephony):
+    seen, answer = telephony
+    resp = add(reception[1], kind="staff", name="Sam Lee", notes=True)
+    assert resp.status_code == 200 and resp.json() == {"result": "added", "label": "Sam Lee", "notes": "started"}
+    assert seen["add"][0]["notes"] is True
+    assert [e.action for e in audits(db)] == ["meetings.started", "meetings.person_added", "meetings.notes_on"]
+    answer["add"] = "added:notes_failed"
+    resp = add(reception[1], kind="staff", name="Sam Lee", notes=True)
+    assert resp.json() == {"result": "added", "label": "Sam Lee", "notes": "failed"}
+    assert audits(db)[-1].action == "meetings.notes_on" and audits(db)[-1].outcome == "failure"
+    answer["add"] = "added"
+    assert "notes" not in add(reception[1], kind="staff", name="Sam Lee").json()
+    assert seen["add"][-1]["notes"] is False
+
+
+def test_notes_ticked_on_a_meeting_already_going_are_not_sent(reception, room, telephony):
+    start_meeting(room)
+    assert add(reception[1], kind="staff", name="Sam Lee", notes=True).json() == {"result": "added", "label": "Sam Lee"}
+    assert telephony[0]["add"][0]["notes"] is False

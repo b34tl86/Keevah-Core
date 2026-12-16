@@ -127,6 +127,7 @@ class LiveMeeting(BaseModel):
     started_at: JsonDatetime
     max_people: int
     people: Annotated[list[LivePerson], Field(max_length=20)]
+    notes: bool = False  # Keeva is in the room taking notes
 
 
 class LiveCallUpdate(BaseModel):

@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Spinner } from "@/components/ui/spinner";
 import type { LiveCall } from "@/types/api";
-import { meetingChoicesQuery, type MeetingWho } from "./api";
+import { meetingChoicesQuery, type MeetingAdd, type MeetingWho } from "./api";
 
 type Kind = MeetingWho["kind"];
 
@@ -31,7 +31,7 @@ export default function AddSomeoneDialog({
   meeting: boolean;
   /** An add for this call is in flight; it lives outside this dialog, so closing doesn't stop it. */
   pending: boolean;
-  onAdd: (who: MeetingWho) => void;
+  onAdd: (who: MeetingAdd) => void;
   onClose: () => void;
 }) {
   const id = useId();
@@ -40,6 +40,7 @@ export default function AddSomeoneDialog({
   const [name, setName] = useState("");
   const [department, setDepartment] = useState("");
   const [number, setNumber] = useState("");
+  const [notes, setNotes] = useState(false);
 
   const data = choices.data;
   const kinds = KINDS.filter((k) => k.kind !== "outside" || data?.outside);
@@ -48,7 +49,7 @@ export default function AddSomeoneDialog({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (who && !pending) onAdd(who);
+    if (who && !pending) onAdd(notes && !meeting ? { ...who, notes: true } : who);
   };
 
   return (
@@ -116,6 +117,12 @@ export default function AddSomeoneDialog({
                   disabled={pending}
                 />
               </Field>
+            )}
+            {!meeting && (
+              <label className="flex min-h-11 items-center gap-2 text-sm">
+                <input type="checkbox" checked={notes} disabled={pending} onChange={(e) => setNotes(e.target.checked)} />
+                Take notes
+              </label>
             )}
             <p role="status" aria-live="polite" className="text-xs text-muted-foreground">
               {pending

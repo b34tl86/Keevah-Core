@@ -726,6 +726,15 @@ async def test_no_notice_recording_refuses_notes_on(tmp_path, caplog):
         await rig.registry.stop()
 
 
+async def test_the_live_card_says_whether_keeva_is_taking_notes(rig):
+    meeting = await rig.open()
+    assert meeting.live()["notes"] is False
+    meeting.notes_requested = True  # asked for, not taking them yet
+    assert meeting.live()["notes"] is False
+    meeting.notes_session = object()
+    assert meeting.live()["notes"] is True
+
+
 async def test_notes_on_twice_is_already(rig):
     meeting, session, bridge, writer, _ = await started(rig)
     assert await rig.registry.notes_on(UUID, by="Sam Lee") == "already"

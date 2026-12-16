@@ -115,7 +115,8 @@ async def test_ring_adds_a_person_who_says_yes(rig):
                                                           ("Ahmed Saleh", "in")]
     assert all(set(p) == LIVE_PERSON_KEYS and re.fullmatch(r"[0-9a-f]{8}", p["id"]) for p in people)
     assert people[1]["user_id"] == 5 and people[0]["kind"] == "caller" and people[1]["kind"] == "staff"
-    assert set(post["meeting"]) == {"asked_by", "started_at", "max_people", "people"}
+    assert set(post["meeting"]) == {"asked_by", "started_at", "max_people", "people", "notes"}
+    assert post["meeting"]["notes"] is False
     assert post["meeting"]["asked_by"] == "Sam Lee" and post["meeting"]["max_people"] == 6
     json.dumps(post)  # posted as JSON
 

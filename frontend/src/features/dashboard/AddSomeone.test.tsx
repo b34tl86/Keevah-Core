@@ -90,6 +90,27 @@ describe("Add someone", () => {
     expect(await screen.findByText("Sara Ali joined.")).toBeInTheDocument();
   });
 
+  it("asks for notes at the start when Take notes is ticked, and says if Keeva couldn't join", async () => {
+    const posted = mockApi({}, {}, [200, { result: "added", label: "Sara Ali", notes: "failed" }]);
+    const { user } = renderDialog();
+    await user.click(await screen.findByRole("button", { name: "Add someone" }));
+    await user.selectOptions(await screen.findByLabelText("Which colleague"), "Sara Ali");
+    await user.click(screen.getByRole("checkbox", { name: "Take notes" }));
+    await user.click(screen.getByRole("button", { name: "Call them in" }));
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]!.body).toEqual({ kind: "staff", name: "Sara Ali", notes: true });
+    expect(await screen.findByText("Sara Ali joined.")).toBeInTheDocument();
+    expect(await screen.findByText("Keeva couldn't join. The meeting carries on.")).toBeInTheDocument();
+  });
+
+  it("offers no Take notes once the call is already a meeting", async () => {
+    mockApi();
+    const { user } = renderPage(<LiveCallDialog call={{ ...CALL, status: "meeting", meeting: { max_people: 6, people: [] } }} open onOpenChange={() => {}} />, { me: me() });
+    await user.click(await screen.findByRole("button", { name: "Add someone" }));
+    await screen.findByLabelText("Which colleague");
+    expect(screen.queryByRole("checkbox", { name: "Take notes" })).not.toBeInTheDocument();
+  });
+
   it("says when they didn't answer", async () => {
     mockApi({}, {}, [200, { result: "no_answer", label: "Sara Ali" }]);
     const { user } = renderDialog();

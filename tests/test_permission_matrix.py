@@ -119,6 +119,8 @@ ROWS: list[Row] = [
         params={"person_id": "person_id"}),
     Row("POST", "/api/live-calls/{call_uuid}/meeting/leave", outsider({**MEETERS, "manager_limited": HIDDEN}, HIDDEN)),
     Row("POST", "/api/live-calls/{call_uuid}/meeting/end", outsider({**MEETERS, "manager_limited": HIDDEN}, HIDDEN)),
+    Row("POST", "/api/live-calls/{call_uuid}/meeting/notes", outsider({**MEETERS, "manager_limited": HIDDEN}, HIDDEN),
+        body={"on": True}),
     Row("GET", "/api/live-calls/context", outsider(EVERYONE, HIDDEN)),
     Row("POST", "/api/live-calls/{call_uuid}/send-on", outsider({**TAKERS, "manager_limited": HIDDEN}, HIDDEN), body={"extension": "305"}),  # as the fallback; a body, so it gets past validation
     Row("GET", "/api/events/calls", outsider(EVERYONE, HIDDEN)),

@@ -360,7 +360,7 @@ class TelephonyService:
         becomes one, with the presser's own phone (host_extension; without it "no_extension"). The registry's word for
         the person added, or the call's ("host_no_answer", "busy", "off", "unavailable"), "ended" (the call ended
         meanwhile) or "not_found"."""
-        call_uuid, by, user_id = cmd["call_uuid"], cmd["by"], cmd["user_id"]
+        call_uuid, by, user_id, notes = cmd["call_uuid"], cmd["by"], cmd["user_id"], cmd.get("notes", False)
         given = cmd["target"]
         target = Target(given["kind"], given["dial"], given["label"], given.get("number"))
         if self.meetings is not None and call_uuid in self.meetings.meetings:
@@ -371,7 +371,7 @@ class TelephonyService:
         if not cmd.get("host_extension"):
             return "no_extension"
         # The call's own task, which the call ending cancels: moving the caller into the room ends the call.
-        task = session.start_meeting_task(cmd["host_extension"], by=by, user_id=user_id)
+        task = session.start_meeting_task(cmd["host_extension"], by=by, user_id=user_id, notes=notes)
         await asyncio.wait({task})
         if task.cancelled():
             started = "started" if await session.became_meeting() else "ended"
@@ -382,13 +382,34 @@ class TelephonyService:
             started = task.result()
         if started != "started":
             return started
-        return await self.meetings.add(call_uuid, target, by=by, user_id=user_id)
+        # The room is open. Keeva joins as the note-taker while the person is rung; if she can't, the meeting carries on
+        # and the answer says so.
+        taking = asyncio.create_task(self.meetings.notes_on(call_uuid, by=by), name="meeting-notes") if notes else None
+        try:
+            result = await self.meetings.add(call_uuid, target, by=by, user_id=user_id)
+        finally:
+            if taking is not None:
+                await asyncio.wait({taking})
+        if taking is None:
+            return result
+        if not taking.cancelled() and taking.exception() is None and taking.result() in ("started", "already"):
+            return result
+        meeting = self.meetings.meetings.get(call_uuid)
+        if meeting is not None and meeting.notes_session is None:
+            meeting.notes_requested = False  # nobody is taking notes: joiners from now on hear no notice
+        return f"{result}:notes_failed"
 
     async def meeting_drop(self, cmd: dict) -> str:
         """Drop someone from the call's meeting, or Leave it (their own person): the registry's word, or "not_found"."""
         if self.meetings is None:
             return "not_found"
         return await self.meetings.drop(cmd["call_uuid"], cmd["person_id"], by=cmd["by"], user_id=cmd["user_id"])
+
+    async def meeting_notes(self, cmd: dict) -> str:
+        """Keeva takes notes (on) or stops: the registry's word. Without meetings here: "unavailable" or "not_found"."""
+        if cmd["on"]:
+            return await self.meetings.notes_on(cmd["call_uuid"], by=cmd["by"]) if self.meetings else "unavailable"
+        return await self.meetings.notes_off(cmd["call_uuid"], by=cmd["by"]) if self.meetings else "not_found"
 
     async def meeting_end(self, cmd: dict) -> str:
         """End meeting: "ended", or "not_found"."""
@@ -627,6 +648,7 @@ class TelephonyService:
                     "meeting_add": self.meeting_add,
                     "meeting_drop": self.meeting_drop,
                     "meeting_end": self.meeting_end,
+                    "meeting_notes": self.meeting_notes,
                 }))
             except OSError:
                 log.exception("Couldn't listen for the dashboard's call commands on port %s; staff can't take live "

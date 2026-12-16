@@ -174,17 +174,23 @@ export const meetingChoicesQuery = (tenantId: number) =>
 /** The backend may wait up to twice the ring time plus a couple of minutes for a person to answer. */
 const ADD_TIMEOUT_MS = 400_000;
 const ACT_TIMEOUT_MS = 30_000;
+/** Keeva's leg and her Live session have to come up before the backend answers (up to a minute). */
+const NOTES_TIMEOUT_MS = 70_000;
 
 export type MeetingWho = { kind: "staff"; name: string } | { kind: "department"; department: string } | { kind: "outside"; number: string };
+/** Take notes, ticked in Add someone: sent only when ticked (and a call that isn't a meeting yet). */
+export type MeetingAdd = MeetingWho & { notes?: true };
 
 export interface AddResult {
   result: "added" | "no_answer" | "declined" | "host_no_answer";
   label: string;
+  /** Present when Take notes was ticked. */
+  notes?: "started" | "failed";
 }
 
 const meetingPath = (call: Pick<LiveCall, "call_uuid">, rest: string) => `/api/live-calls/${encodeURIComponent(call.call_uuid)}/meeting/${rest}`;
 
-export const addToMeeting = (call: Pick<LiveCall, "call_uuid" | "tenant_id">, who: MeetingWho) =>
+export const addToMeeting = (call: Pick<LiveCall, "call_uuid" | "tenant_id">, who: MeetingAdd) =>
   request<AddResult>(meetingPath(call, "people"), { method: "POST", body: who, query: { tenant_id: call.tenant_id }, timeoutMs: ADD_TIMEOUT_MS });
 
 export const dropFromMeeting = (call: Pick<LiveCall, "call_uuid" | "tenant_id">, personId: string) =>
@@ -199,3 +205,6 @@ export const leaveMeeting = (call: Pick<LiveCall, "call_uuid" | "tenant_id">) =>
 
 export const endMeeting = (call: Pick<LiveCall, "call_uuid" | "tenant_id">) =>
   request<{ result: string }>(meetingPath(call, "end"), { method: "POST", query: { tenant_id: call.tenant_id }, timeoutMs: ACT_TIMEOUT_MS });
+
+export const setMeetingNotes = (call: Pick<LiveCall, "call_uuid" | "tenant_id">, on: boolean) =>
+  request<{ result: string }>(meetingPath(call, "notes"), { method: "POST", body: { on }, query: { tenant_id: call.tenant_id }, timeoutMs: NOTES_TIMEOUT_MS });

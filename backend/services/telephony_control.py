@@ -17,6 +17,8 @@ EXTRA_SECONDS = 30
 
 
 MEETING_WAIT_SECONDS = 20
+# Keeva joining the room as the note-taker: her leg and her Live session have to come up (telephony/meetings.py).
+MEETING_NOTES_WAIT_SECONDS = 60
 # Adding someone rings their phone for ring_seconds, and may first have to ring the host's own phone as well.
 MEETING_ADD_EXTRA_SECONDS = 120
 
@@ -51,9 +53,9 @@ async def put_through(call_uuid: str, extension: str, *, by: str, reason: str, r
 
 
 async def meeting_add(call_uuid: str, *, by: str, user_id: int, host_extension: str | None, target: dict,
-                      ring_seconds: int) -> str:
+                      ring_seconds: int, notes: bool = False) -> str:
     return await send({"action": "meeting_add", "call_uuid": call_uuid, "by": by, "user_id": user_id,
-                       "host_extension": host_extension, "target": target},
+                       "host_extension": host_extension, "target": target, "notes": notes},
                       wait_seconds=2 * ring_seconds + MEETING_ADD_EXTRA_SECONDS)
 
 
@@ -65,3 +67,9 @@ async def meeting_drop(call_uuid: str, person_id: str, *, by: str, user_id: int)
 async def meeting_end(call_uuid: str, *, by: str) -> str:
     return await send({"action": "meeting_end", "call_uuid": call_uuid, "by": by},
                       wait_seconds=MEETING_WAIT_SECONDS)
+
+
+async def meeting_notes(call_uuid: str, on: bool, *, by: str) -> str:
+    """Keeva takes notes ("started", "already", "off", "unavailable") or stops ("stopped", "not_found")."""
+    return await send({"action": "meeting_notes", "call_uuid": call_uuid, "on": on, "by": by},
+                      wait_seconds=MEETING_NOTES_WAIT_SECONDS if on else MEETING_WAIT_SECONDS)

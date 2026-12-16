@@ -32,7 +32,7 @@ from tests.test_call_session import (
 )
 
 GUEST = {"kind": "staff", "dial": "1002", "label": "Ahmed Saleh"}
-HANDLERS = {"put_through", "meeting_add", "meeting_drop", "meeting_end"}
+HANDLERS = {"put_through", "meeting_add", "meeting_drop", "meeting_end", "meeting_notes"}
 
 
 def make_service(tmp_path, rooms=None):
@@ -164,6 +164,95 @@ async def test_drop_and_end_go_to_the_meeting(tmp_path, monkeypatch):
                                        "by": "Sam Lee", "user_id": 5}) == "dropped"
     assert await service.meeting_end({"action": "meeting_end", "call_uuid": UUID, "by": "Sam Lee"}) == "ended"
     assert seen == [("drop", UUID, "0a1b2c3d", "Sam Lee", 5), ("end", UUID, "Sam Lee")]
+
+
+async def test_notes_on_and_off_go_to_the_meeting(tmp_path, monkeypatch):
+    service, _, _ = make_service(tmp_path)
+    seen = []
+
+    async def on(call_uuid, *, by):
+        seen.append(("on", call_uuid, by))
+        return "unavailable"
+
+    async def off(call_uuid, *, by, reason="asked"):
+        seen.append(("off", call_uuid, by))
+        return "stopped"
+
+    monkeypatch.setattr(service.meetings, "notes_on", on)
+    monkeypatch.setattr(service.meetings, "notes_off", off)
+    assert await service.meeting_notes({"action": "meeting_notes", "call_uuid": UUID, "on": True, "by": "Sam"}) \
+        == "unavailable"
+    assert await service.meeting_notes({"action": "meeting_notes", "call_uuid": UUID, "on": False, "by": "Sam"}) \
+        == "stopped"
+    assert seen == [("on", UUID, "Sam"), ("off", UUID, "Sam")]
+
+    bare = TelephonyService(FakeBackend(), None, FakeTransferer(), summarizer, timing=FAST)
+    assert await bare.meeting_notes({"action": "meeting_notes", "call_uuid": UUID, "on": True, "by": "Sam"}) \
+        == "unavailable"
+    assert await bare.meeting_notes({"action": "meeting_notes", "call_uuid": UUID, "on": False, "by": "Sam"}) \
+        == "not_found"
+
+
+async def _notes_at_start(tmp_path, monkeypatch, outcome):
+    """A call Keeva is handling becomes a meeting with notes asked for. Returns what was seen, and the result."""
+    service, rooms, _ = make_service(tmp_path, MovingRooms())
+    handling, reader = keeva_call(service)
+    rooms.reader = reader
+    await until(lambda: UUID in service.sessions)
+    await until(lambda: any(t.get_name() == "silence" for t in service.sessions[UUID]._tasks))
+    seen = {"requested_at_ring": [], "notes_on": []}
+    real_ring = service.meetings.ring
+
+    async def ring(meeting, *args, **kwargs):
+        seen["requested_at_ring"].append(meeting.notes_requested)  # before the presser and the guest hear anything
+        return await real_ring(meeting, *args, **kwargs)
+
+    async def notes_on(call_uuid, *, by):
+        meeting = service.meetings.meetings[call_uuid]
+        seen["notes_on"].append((call_uuid, by, meeting.opened))
+        return outcome
+
+    monkeypatch.setattr(service.meetings, "ring", ring)
+    monkeypatch.setattr(service.meetings, "notes_on", notes_on)
+    try:
+        result = await asyncio.wait_for(service.meeting_add(add(notes=True)), 5)
+        await asyncio.wait_for(handling, 3)
+        return seen, result, service.meetings.meetings[UUID]
+    finally:
+        await service.meetings.stop()
+
+
+async def test_notes_asked_for_at_start_are_requested_before_anyone_rings_then_switched_on(tmp_path, monkeypatch):
+    seen, result, meeting = await _notes_at_start(tmp_path, monkeypatch, "started")
+    assert result == "added"
+    assert seen["requested_at_ring"] == [True, True]  # the presser, then the guest
+    assert seen["notes_on"] == [(UUID, "Sam Lee", True)]  # once the room is open
+    assert meeting.notes_requested is True
+
+
+async def test_notes_that_do_not_start_are_said_so_and_the_notice_stops(tmp_path, monkeypatch):
+    seen, result, meeting = await _notes_at_start(tmp_path, monkeypatch, "unavailable")
+    assert result == "added:notes_failed"
+    assert meeting.notes_requested is False and meeting.notes_session is None
+
+
+async def test_notes_are_not_asked_for_unless_ticked(tmp_path, monkeypatch):
+    service, rooms, _ = make_service(tmp_path)
+    called = []
+
+    async def notes_on(call_uuid, *, by):
+        called.append(call_uuid)
+        return "started"
+
+    async def adding(call_uuid, target, *, by, user_id):
+        return "added"
+
+    monkeypatch.setattr(service.meetings, "notes_on", notes_on)
+    monkeypatch.setattr(service.meetings, "add", adding)
+    service.meetings.meetings[UUID] = SimpleNamespace(call_uuid=UUID)
+    assert await service.meeting_add(add(notes=True)) == "added"  # already a meeting: the switch is the way
+    assert await service.meeting_add(add()) == "added"
+    assert called == []
 
 
 async def test_start_resumes_meetings_and_answers_all_four_commands(tmp_path, monkeypatch):

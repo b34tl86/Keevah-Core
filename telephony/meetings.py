@@ -169,6 +169,7 @@ class Meeting:
     def live(self) -> dict:
         """The live card's meeting (backend LiveMeeting)."""
         return {"asked_by": self.asked_by, "started_at": _iso(self.started_at), "max_people": self.max_people,
+                "notes": self.notes_session is not None,
                 "people": [{"id": p.id, "label": p.label, "kind": p.kind, "state": p.state,
                             "joined_at": _iso(p.joined_at), "user_id": p.user_id} for p in self.people]}
 

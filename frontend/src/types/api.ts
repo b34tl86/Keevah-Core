@@ -118,6 +118,8 @@ export interface LiveMeeting {
   started_at?: string | null;
   max_people: number;
   people: LivePerson[];
+  /** Keeva is in the room taking notes. */
+  notes?: boolean;
 }
 
 export interface LiveCall {

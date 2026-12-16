@@ -27,7 +27,7 @@ REASONS = frozenset({"fallback", "taken", "sent"})
 _PERSON_ID = re.compile(r"^[0-9a-f]{8}$")
 _NUMBER = re.compile(r"^\+[0-9]{8,15}$")
 TARGET_KINDS = frozenset({"staff", "department", "outside"})
-OK_RESULTS = frozenset({"put_through", "added", "dropped", "ended"})
+OK_RESULTS = frozenset({"put_through", "added", "dropped", "ended", "started", "already", "stopped"})
 
 # A validated command -> result word
 Handler = Callable[[dict], Awaitable[str]]
@@ -78,12 +78,12 @@ def _target(target: object) -> dict | None:
 
 def _meeting_add(data: dict) -> dict | None:
     call_uuid, by, user_id, target = _call_uuid(data), _by(data), _user_id(data), _target(data.get("target"))
-    host = data.get("host_extension")
-    if not call_uuid or not by or not user_id or not target \
+    host, notes = data.get("host_extension"), data.get("notes", False)
+    if not call_uuid or not by or not user_id or not target or not isinstance(notes, bool) \
             or not (host is None or (isinstance(host, str) and _EXTENSION.match(host))):
         return None
     return {"action": "meeting_add", "call_uuid": call_uuid, "by": by, "user_id": user_id,
-            "host_extension": host, "target": target}
+            "host_extension": host, "target": target, "notes": notes}
 
 
 def _meeting_drop(data: dict) -> dict | None:
@@ -100,8 +100,15 @@ def _meeting_end(data: dict) -> dict | None:
     return {"action": "meeting_end", "call_uuid": call_uuid, "by": by}
 
 
+def _meeting_notes(data: dict) -> dict | None:
+    call_uuid, by, on = _call_uuid(data), _by(data), data.get("on")
+    if not call_uuid or not by or not isinstance(on, bool):
+        return None
+    return {"action": "meeting_notes", "call_uuid": call_uuid, "on": on, "by": by}
+
+
 _VALIDATORS = {"put_through": _put_through, "meeting_add": _meeting_add, "meeting_drop": _meeting_drop,
-               "meeting_end": _meeting_end}
+               "meeting_end": _meeting_end, "meeting_notes": _meeting_notes}
 
 
 def parse_command(raw: bytes, secret: str) -> tuple[dict | None, str | None]:
@@ -141,7 +148,7 @@ async def serve_control(port: int, secret: str, handlers: dict[str, Handler], ho
             log.exception("Control command failed")
             result = "failed"
         try:
-            writer.write(json.dumps({"ok": result in OK_RESULTS, "result": result}).encode() + b"\n")
+            writer.write(json.dumps({"ok": result.partition(":")[0] in OK_RESULTS, "result": result}).encode() + b"\n")
             await writer.drain()
         except OSError:
             pass

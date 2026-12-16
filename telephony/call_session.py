@@ -1274,22 +1274,23 @@ class CallSession:
 
     # ------------------------------------------------------------ the call becoming a meeting (#57)
 
-    def start_meeting_task(self, host_extension: str, *, by: str, user_id: int) -> asyncio.Task:
+    def start_meeting_task(self, host_extension: str, *, by: str, user_id: int, notes: bool = False) -> asyncio.Task:
         """start_meeting_on_request as the call's own task, so the call ending cancels it, and never whoever asked for
         it. The caller's move into the room ends the call too: after a cancellation, became_meeting() says whether the
         call became a meeting."""
-        task = asyncio.create_task(self.start_meeting_on_request(host_extension, by=by, user_id=user_id),
+        task = asyncio.create_task(self.start_meeting_on_request(host_extension, by=by, user_id=user_id, notes=notes),
                                    name="meeting")
         self._side_tasks.add(task)
         task.add_done_callback(self._side_tasks.discard)
         return task
 
-    async def start_meeting_on_request(self, host_extension: str, *, by: str, user_id: int) -> str:
+    async def start_meeting_on_request(self, host_extension: str, *, by: str, user_id: int, notes: bool = False) -> str:
         """Someone on the dashboard pressed Add someone: this call becomes a meeting (telephony/meetings.py). Keeva says
         she's bringing a colleague in and the caller waits while the presser's own phone (host_extension) rings, where
         answering is the yes that puts them in the meeting's room. Only once they're seen there is the caller moved in,
         which ends this call's audio, and the meeting then records the call. Anything else leaves the caller with Keeva
-        and no meeting behind. `by` and `user_id` are who pressed it. Run it as start_meeting_task: the call ending
+        and no meeting behind. `by` and `user_id` are who pressed it. `notes`: they ticked Take notes, so the meeting is
+        marked as having notes asked for before anyone is rung: the presser and whoever joins hear the notice. Run it as start_meeting_task: the call ending
         cancels whatever task runs it.
 
         Returns "started", "host_no_answer", "busy" (Keeva is already putting the caller through, or the call is
@@ -1319,6 +1320,7 @@ class CallSession:
             settings = {k: self.ctx.config.get(k) for k in CONSULT_SETTINGS if self.ctx.config.get(k) is not None}
             try:
                 meeting = self.meetings.create(self.ctx, asked_by=by, user_id=user_id, brief=brief, settings=settings)
+                meeting.notes_requested = notes  # before ring() and admit_caller(): the notice plays to everyone
                 rung = await self.meetings.ring(meeting, Target("host", host_extension, by), by=by, user_id=user_id,
                                                 direct=True)
             except Exception:

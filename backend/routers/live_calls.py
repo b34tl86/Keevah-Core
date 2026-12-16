@@ -8,7 +8,7 @@ from datetime import timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, StrictBool, StringConstraints
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -283,6 +283,8 @@ MEETING_FAILURES = {
     "unreachable": FAILURES["unreachable"],
 }
 MEETING_FAILED = (status.HTTP_502_BAD_GATEWAY, "That didn't work. Try again in a moment.")
+NOTES_FAILED = "Keeva couldn't join. The meeting carries on."
+NOT_TAKING_NOTES = "Keeva isn't taking notes."
 
 
 def _meeting_failure(result: str, *, was_meeting: bool = True, max_people: int = 0, gone: str = MEETING_ENDED) -> None:
@@ -325,6 +327,7 @@ class MeetingPerson(BaseModel):
     name: Annotated[str, StringConstraints(max_length=80)] | None = None
     department: Annotated[str, StringConstraints(max_length=50)] | None = None
     number: Annotated[str, StringConstraints(max_length=40)] | None = None
+    notes: bool = False  # Take notes: Keeva joins the room as note-taker when this call becomes a meeting
 
 
 def _target(tenant: Tenant, body: MeetingPerson) -> dict:
@@ -377,6 +380,7 @@ async def meeting_add(
     who = _who(scope)
     host_extension = None
     claimed = False
+    notes = body.notes and not was_meeting  # a meeting already going has its switch
     if not was_meeting:
         membership = _membership(db, scope, tenant.id)
         host_extension = (membership.extension or "").strip() if membership is not None else ""
@@ -391,10 +395,11 @@ async def meeting_add(
     try:
         result = await telephony_control.meeting_add(
             call_uuid, by=who, user_id=scope.user.id, host_extension=host_extension, target=target,
-            ring_seconds=tenant.ring_seconds or 25)
+            ring_seconds=tenant.ring_seconds or 25, notes=notes)
     finally:
         if claimed:
             registry.release(call_uuid)
+    result, _, note = result.partition(":")  # "added:notes_failed": the person was added, Keeva couldn't join
     ok = result in ("added", "no_answer", "declined", "host_no_answer")
     if ok and not was_meeting and result != "host_no_answer":
         _audit(db, scope, tenant, "meetings.started", request=request, target_type="call",
@@ -403,8 +408,15 @@ async def meeting_add(
         outcome="success" if result in ("added", "no_answer", "declined") else "failure",
         details={"kind": target["kind"], "label": target["label"], "result": result})
     db.commit()
+    if ok and notes and result != "host_no_answer":
+        _audit(db, scope, tenant, "meetings.notes_on", request=request, target_type="call", target_id=call_uuid,
+               outcome="failure" if note else "success", details={"result": "failed" if note else "started"})
+        db.commit()
     if ok:
-        return {"result": result, "label": target["label"]}
+        answer = {"result": result, "label": target["label"]}
+        if notes and result != "host_no_answer":
+            answer["notes"] = "failed" if note else "started"
+        return answer
     _meeting_failure(result, was_meeting=was_meeting, max_people=tenant.meetings_max_people)
 
 
@@ -463,6 +475,42 @@ async def meeting_end(
     db.commit()
     if result == "ended":
         return {"result": "ended"}
+    _meeting_failure(result)
+
+
+class MeetingNotes(BaseModel):
+    model_config = STRICT_INPUT
+
+    on: StrictBool
+
+
+@router.post("/{call_uuid}/meeting/notes")
+@limiter.limit(TAKE_OVER_LIMIT)
+async def meeting_notes(
+    call_uuid: str, body: MeetingNotes, request: Request, db: Session = Depends(get_db),
+    scope: OrgScope = Depends(org_scope(Cap.CALLS_MEETINGS, allow_platform=True)),
+):
+    """Keeva takes notes in the meeting (on) or stops (off). {"result": "started" | "already" | "stopped"}. Starting
+    waits for her to join the room (up to a minute); 409 "Keeva couldn't join" when she can't, and the meeting carries
+    on."""
+    live, tenant = _meeting_call(db, scope, call_uuid)
+    _meeting_card(live)
+    result = await telephony_control.meeting_notes(call_uuid, body.on, by=_who(scope))
+    good = ("started", "already") if body.on else ("stopped",)
+    _audit(db, scope, tenant, "meetings.notes_on" if body.on else "meetings.notes_off", request=request,
+           target_type="call", target_id=call_uuid, outcome="success" if result in good else "failure",
+           details={"result": result})
+    db.commit()
+    if result in good:
+        return {"result": result}
+    if result == "not_found":
+        raise HTTPException(status.HTTP_404_NOT_FOUND, MEETING_ENDED if body.on else NOT_TAKING_NOTES)
+    if result == "off":
+        raise HTTPException(status.HTTP_409_CONFLICT, MEETINGS_OFF)
+    if body.on and result == "unavailable":
+        raise HTTPException(status.HTTP_409_CONFLICT, NOTES_FAILED)
+    if body.on and result in ("timeout", "failed"):
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, NOTES_FAILED)
     _meeting_failure(result)
 
 

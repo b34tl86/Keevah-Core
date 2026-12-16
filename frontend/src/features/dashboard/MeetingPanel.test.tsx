@@ -12,14 +12,14 @@ const PEOPLE: LivePerson[] = [
   { id: "b2", label: "Sara Ali", kind: "staff", state: "ringing", joined_at: null, user_id: 9 },
 ];
 
-const meeting = (people: LivePerson[] = PEOPLE, max_people = 6): LiveCall => ({
+const meeting = (people: LivePerson[] = PEOPLE, max_people = 6, notes = false): LiveCall => ({
   call_uuid: "4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f60",
   tenant_id: 7,
   caller_id: "+971501234567",
   caller_name: "Jane Doe",
   status: "meeting",
   started_at: "2026-11-09T10:00:00",
-  meeting: { asked_by: "Rae Reception", started_at: "2026-11-09T10:42:00", max_people, people },
+  meeting: { asked_by: "Rae Reception", started_at: "2026-11-09T10:42:00", max_people, people, notes },
 });
 
 const OPTIONS: LiveCallOptions = {
@@ -35,7 +35,7 @@ const OPTIONS: LiveCallOptions = {
   destinations: [],
 };
 
-function mockApi(options: Partial<LiveCallOptions> = {}) {
+function mockApi(options: Partial<LiveCallOptions> = {}, notesAnswer?: [number, object]) {
   const calls: Array<{ method: string; url: URL }> = [];
   const record =
     (method: string, body: object) =>
@@ -49,6 +49,11 @@ function mockApi(options: Partial<LiveCallOptions> = {}) {
     http.delete("/api/live-calls/:uuid/meeting/people/:id", record("DELETE", { result: "dropped" })),
     http.post("/api/live-calls/:uuid/meeting/leave", record("LEAVE", { result: "left" })),
     http.post("/api/live-calls/:uuid/meeting/end", record("END", { result: "ended" })),
+    http.post("/api/live-calls/:uuid/meeting/notes", async ({ request }) => {
+      const body = (await request.json()) as { on: boolean };
+      calls.push({ method: body.on ? "NOTES_ON" : "NOTES_OFF", url: new URL(request.url) });
+      return notesAnswer ? HttpResponse.json(notesAnswer[1], { status: notesAnswer[0] }) : HttpResponse.json({ result: body.on ? "started" : "stopped" });
+    }),
   );
   return calls;
 }
@@ -133,6 +138,46 @@ describe("Meeting panel", () => {
     await screen.findByRole("list", { name: "People in the meeting" });
     await new Promise((resolve) => setTimeout(resolve, 80));
     for (const name of [/^Drop /, "Leave", "End meeting"]) expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+  });
+
+  it("switches notes on with a switch, and says so when Keeva is taking them", async () => {
+    const calls = mockApi();
+    const { user } = renderDialog(meeting());
+    const toggle = await screen.findByRole("switch", { name: "Take notes" });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(toggle).toHaveClass("min-h-11");
+    expect(screen.queryByText("Keeva is taking notes")).not.toBeInTheDocument();
+    await user.click(toggle);
+    await waitFor(() => expect(calls.map((c) => c.method)).toEqual(["NOTES_ON"]));
+    expect(calls[0]!.url.pathname).toMatch(/\/meeting\/notes$/);
+    expect(calls[0]!.url.searchParams.get("tenant_id")).toBe("7");
+  });
+
+  it("shows Keeva is taking notes, and switches them off", async () => {
+    const calls = mockApi();
+    const { user } = renderDialog(meeting(PEOPLE, 6, true));
+    expect(await screen.findByText("Keeva is taking notes")).toBeInTheDocument();
+    const toggle = await screen.findByRole("switch", { name: "Take notes" });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    await user.click(toggle);
+    await waitFor(() => expect(calls.map((c) => c.method)).toEqual(["NOTES_OFF"]));
+  });
+
+  it("says Keeva couldn't join when starting notes fails, and the meeting carries on", async () => {
+    mockApi({}, [409, { detail: "Keeva couldn't join. The meeting carries on." }]);
+    const { user } = renderDialog(meeting());
+    await user.click(await screen.findByRole("switch", { name: "Take notes" }));
+    expect(await screen.findByText("Keeva couldn't join. The meeting carries on.")).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Take notes" })).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByRole("button", { name: "End meeting" })).toBeInTheDocument();
+  });
+
+  it("is only a line to read without the meetings permission", async () => {
+    mockApi({ can_meet: false });
+    renderDialog(meeting(PEOPLE, 6, true));
+    expect(await screen.findByText("Keeva is taking notes")).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
   });
 
   it("has no Take call or Send to fallback", async () => {
