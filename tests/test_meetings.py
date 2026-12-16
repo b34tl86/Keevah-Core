@@ -49,7 +49,7 @@ def call_payload(**extra):
 
 
 class Rig:
-    def __init__(self, tmp_path, *, backend=None, rooms=None, poll=0.01, heartbeat=600):
+    def __init__(self, tmp_path, *, backend=None, rooms=None, poll=0.01, heartbeat=600, summarizer=None):
         self.tmp_path = tmp_path
         self.consults = FakeConsults()
         self.rooms = rooms or FakeRooms()
@@ -58,7 +58,7 @@ class Rig:
         self.store = tmp_path / "meetings"
         self.registry = MeetingRegistry(self.rooms, self.consults, self.backend, timing=FAST, store_dir=self.store,
                                         poll_seconds=poll, heartbeat_seconds=heartbeat,
-                                        dead_letter_dir=tmp_path / "failed_ingest")
+                                        dead_letter_dir=tmp_path / "failed_ingest", meeting_summarizer=summarizer)
 
     def create(self, **kwargs) -> Meeting:
         return self.registry.create(context(**kwargs), asked_by="Sam Lee", user_id=5, brief=BRIEF, settings=SETTINGS)
@@ -600,6 +600,99 @@ async def test_the_record_is_valid_whatever_was_said(rig):
                                 asked_by="x" * 200, user_id=None, brief={}, settings={})
     assert named.people[0].label == "ACME RECEPTION" and named.people[0].number == "+15550001111"
     assert len(named.asked_by) == 80
+
+
+# ------------------------------------------------------------------ the summary of a meeting with notes (#57)
+
+
+def with_notes(meeting, *lines):
+    """What Keeva heard in the room, kept when her notes ended (MeetingRegistry._notes_ended)."""
+    meeting.notes, meeting.notes_started_at, meeting.notes_ended_reason = True, meeting.started_at, "meeting_ended"
+    meeting.notes_transcript.extend(("Room", line) for line in lines)
+
+
+class Summariser:
+    def __init__(self, notes=None, error=None):
+        self.calls, self.notes, self.error = [], notes, error
+
+    async def __call__(self, transcript, people, config):
+        self.calls.append((transcript, people, config))
+        if self.error:
+            raise self.error
+        return self.notes
+
+
+async def test_a_meeting_with_notes_ingests_a_summary_and_action_items(tmp_path):
+    from telephony.summary import Notes
+
+    summariser = Summariser(Notes("Refund agreed for invoice 4401.", ["Ahmed: refund invoice 4401"]))
+    rig = Rig(tmp_path, summarizer=summariser)
+    meeting = await rig.open()
+    with_notes(meeting, "Ahmed, can you refund it?", "Yes, I will.")
+    assert await rig.registry.end(UUID, by="Sam Lee") == "ended"
+    rig.registry.call_finished(UUID, call_payload(ai_summary="Caller asked about an invoice."))
+    await until(lambda: rig.backend.ingested)
+    ((_, payload),) = rig.backend.ingested
+    assert payload["ai_summary"] == "Refund agreed for invoice 4401."
+    assert payload["action_items"] == ["Ahmed: refund invoice 4401"]
+    assert payload["transcripts"][0] == call_payload()["transcripts"][0]
+    assert [t["text"] for t in payload["transcripts"][1:]] == ["Ahmed, can you refund it?", "Yes, I will."]
+    assert all(t["speaker"] == "caller" and t["timestamp_ms"] >= 0 for t in payload["transcripts"])
+    ((transcript, people, _),) = summariser.calls
+    assert transcript == [("Caller", "It's about invoice 4401."), ("Room", "Ahmed, can you refund it?"),
+                          ("Room", "Yes, I will.")]
+    assert [p["label"] for p in people] == ["John Doe", "Sam Lee"]  # who joined; Keeva isn't an attendee
+    assert payload["meeting"]["notes"] is True
+    assert_valid_ingest(payload)
+
+
+async def test_a_meeting_without_notes_ingests_as_before(tmp_path):
+    summariser = Summariser(error=AssertionError("no notes: nothing to summarise"))
+    rig = Rig(tmp_path, summarizer=summariser)
+    await rig.open()
+    assert await rig.registry.end(UUID, by="Sam Lee") == "ended"
+    rig.registry.call_finished(UUID, call_payload(ai_summary="Disputed invoice."))
+    await until(lambda: rig.backend.ingested)
+    ((_, payload),) = rig.backend.ingested
+    assert summariser.calls == []
+    assert payload["ai_summary"] == "Disputed invoice." and "action_items" not in payload
+    assert payload["transcripts"] == call_payload()["transcripts"] and payload["meeting"]["notes"] is False
+    assert_valid_ingest(payload)
+
+
+async def test_summary_failure_still_ingests_the_row(tmp_path, caplog):
+    rig = Rig(tmp_path, summarizer=Summariser(error=RuntimeError("model down")))
+    meeting = await rig.open()
+    with_notes(meeting, "We agreed to refund it.")
+    assert await rig.registry.end(UUID, by="Sam Lee") == "ended"
+    rig.registry.call_finished(UUID, call_payload())
+    with caplog.at_level(logging.ERROR):
+        await until(lambda: rig.backend.ingested)
+    ((_, payload),) = rig.backend.ingested
+    assert payload.get("ai_summary") is None and not payload.get("action_items")
+    assert [t["text"] for t in payload["transcripts"]][-1] == "We agreed to refund it."  # the notes are kept
+    assert "summary" in caplog.text  # logged
+    assert_valid_ingest(payload)
+
+
+async def test_the_notes_transcript_survives_a_restart(tmp_path):
+    from telephony.summary import Notes
+
+    first = Rig(tmp_path)
+    meeting = await first.open()
+    with_notes(meeting, "We agreed to refund it.")
+    first.registry._save(meeting)
+    first.registry.call_finished(UUID, call_payload())
+    await first.registry.stop()
+    second = Rig(tmp_path, rooms=first.rooms, poll=60, summarizer=Summariser(Notes("Refunded.", [])))
+    try:
+        assert await second.registry.resume() == 1
+        assert second.registry.meetings[UUID].notes_transcript == [("Room", "We agreed to refund it.")]
+        assert await second.registry.end(UUID, by="Sam Lee") == "ended"
+        await until(lambda: second.backend.ingested)
+        assert second.backend.ingested[0][1]["ai_summary"] == "Refunded."
+    finally:
+        await second.registry.stop()
 
 
 # ------------------------------------------------------------------ the state file and restarts

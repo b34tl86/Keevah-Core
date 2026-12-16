@@ -24,7 +24,7 @@ import re
 import secrets
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -69,7 +69,8 @@ class TelephonyService:
                  notice_dir: Path | None = None, waiting_dir: Path | None = None,
                  consult_bridge_factory: Callable[[ConsultContext], object] | None = None,
                  rooms: Rooms | None = None, meetings_dir: Path | None = None,
-                 notes_bridge_factory: Callable[[dict], object] | None = None) -> None:
+                 notes_bridge_factory: Callable[[dict], object] | None = None,
+                 meeting_summarizer: Callable[..., Awaitable[object]] | None = None) -> None:
         """bridge_factory gets the call's settings plus caller_number, caller_name and notice_played (False: the AI
         must say the notice). notice_dir: where the backend keeps the AI notice recordings (AI_NOTICE_DIR), and the
         spoken waiting messages; waiting_dir: its waiting audio uploads (WAITING_AUDIO_DIR).
@@ -77,7 +78,8 @@ class TelephonyService:
         rooms: Asterisk's ConfBridge rooms (telephony/rooms.py), for meetings (none: no call can become one).
         meetings_dir: each meeting's state, so a restart carries it on (none: a restart loses the meetings).
         notes_bridge_factory: Keeva's Live session as a meeting's note-taker, from the organisation's settings (none:
-        notes can't be switched on)."""
+        notes can't be switched on). meeting_summarizer: the summary and action items of a meeting with notes (none:
+        its record has none)."""
         self.backend = backend
         self.bridge_factory = bridge_factory
         self.transferer = transferer
@@ -97,7 +99,8 @@ class TelephonyService:
         # take is kept with the calls'.
         self.meetings = MeetingRegistry(rooms, self, backend, timing=timing, store_dir=meetings_dir,
                                         dead_letter_dir=dead_letter_dir, notice_dir=notice_dir,
-                                        notes_bridge=notes_bridge_factory) if rooms is not None else None
+                                        notes_bridge=notes_bridge_factory,
+                                        meeting_summarizer=meeting_summarizer) if rooms is not None else None
         self.pending: dict[str, CallContext] = {}
         self._registered_at: dict[str, float] = {}
         self._hung_up: dict[str, float] = {}  # calls the AI ended on purpose, until the dialplan asks

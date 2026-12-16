@@ -32,7 +32,7 @@ from telephony.hours import office_note, office_status
 from telephony.rooms import AsteriskRooms
 from telephony.service import TelephonyService
 from telephony.staff_calls import match_call
-from telephony.summary import Generator, gemini_generator, summarize_call
+from telephony.summary import Generator, gemini_generator, summarize_call, summarize_meeting
 from telephony.warm_transfer import AsteriskTransferer
 
 log = logging.getLogger("telephony")
@@ -145,17 +145,26 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
     # One client per key and model pair, reused across calls.
     generators: dict[tuple[str, str, str | None], Generator] = {}
 
-    async def summarizer(transcripts: list[dict], info: dict, config: dict | None = None):
-        config = config or {}
+    def summary_generator(config: dict) -> Generator:
         models = (config.get("summary_model") or cfg.gemini_summary_model,
                   config.get("summary_fallback_model") if config.get("summary_model")
                   else cfg.gemini_summary_fallback_model or None)
         key = (api_key(config), *models)
         if key not in generators:
             generators[key] = gemini_generator(*key)
-        return await summarize_call(generators[key], transcripts, info,
+        return generators[key]
+
+    async def summarizer(transcripts: list[dict], info: dict, config: dict | None = None):
+        config = config or {}
+        return await summarize_call(summary_generator(config), transcripts, info,
                                     departments=sorted(config.get("department_extensions") or {}),
                                     english=config.get("english_summaries", True) is not False)
+
+    async def meeting_summarizer(transcript: list[tuple[str, str]], people: list[dict], config: dict | None = None):
+        # A meeting with notes (#57): the same models and language setting as a call's summary.
+        config = config or {}
+        return await summarize_meeting(summary_generator(config), transcript, people,
+                                       english=config.get("english_summaries", True) is not False)
 
     return TelephonyService(
         BackendClient(cfg.backend_url, cfg.internal_api_secret), bridge_factory, transferer, summarizer,
@@ -163,6 +172,7 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
         waiting_dir=Path(cfg.waiting_audio_dir),
         consult_bridge_factory=consult_bridge_factory,
         rooms=rooms, meetings_dir=Path(cfg.log_dir) / "meetings", notes_bridge_factory=notes_bridge_factory,
+        meeting_summarizer=meeting_summarizer,
     )
 
 

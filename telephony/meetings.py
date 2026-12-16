@@ -22,7 +22,7 @@ import re
 import secrets
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -150,7 +150,7 @@ class Meeting:
     # This process only:
     notes_session: NotesSession | None = field(init=False, repr=False, default=None)  # Keeva in the room now
     # What the room said while Keeva took notes, every session's: ("Room", text), never a person's name (one mixed
-    # stream). For the meeting's summary and transcript (Task 6); not in the state file, so a restart loses it.
+    # stream). For the meeting's summary and transcript; in the state file once a notes session has ended.
     notes_transcript: list[tuple[str, str]] = field(init=False, repr=False, default_factory=list)
     lock: asyncio.Lock = field(init=False, repr=False, default_factory=asyncio.Lock)  # the people limit
     # Person id -> the task ringing and asking them: Drop stops one, End and discard all of them.
@@ -192,13 +192,18 @@ class Meeting:
                 "call_payload": self.call_payload, "ring_seconds": self.ring_seconds, "via": self.via,
                 "asked_by_extension": self.asked_by_extension, "notes_requested": self.notes_requested,
                 "notes": self.notes, "notes_started_at": _iso(self.notes_started_at),
-                "notes_ended_reason": self.notes_ended_reason, "notice_missed": self.notice_missed}
+                "notes_ended_reason": self.notes_ended_reason, "notice_missed": self.notice_missed,
+                "notes_transcript": [list(line) for line in self.notes_transcript]}
 
     @classmethod
     def from_dict(cls, data: dict) -> Meeting:
-        return cls(**{**data, "started_at": _when(data["started_at"]), "ended_at": _when(data.get("ended_at")),
-                      "notes_started_at": _when(data.get("notes_started_at")),
-                      "people": [Person.from_dict(p) for p in data["people"]]})
+        data = dict(data)
+        transcript = data.pop("notes_transcript", None)  # not an init field; absent from an older state file
+        meeting = cls(**{**data, "started_at": _when(data["started_at"]), "ended_at": _when(data.get("ended_at")),
+                         "notes_started_at": _when(data.get("notes_started_at")),
+                         "people": [Person.from_dict(p) for p in data["people"]]})
+        meeting.notes_transcript = [(str(s), str(t)) for s, t in transcript or []]
+        return meeting
 
 
 def _seen(person: Person, members: list[RoomMember]) -> bool:
@@ -247,13 +252,17 @@ class MeetingRegistry:
     def __init__(self, rooms: Rooms, consults: Consults, backend: Backend, *, timing: Timing,
                  store_dir: Path | None, poll_seconds: float = 2.0, heartbeat_seconds: float = 600,
                  dead_letter_dir: Path | None = None, notice_dir: Path | None = None,
-                 notes_bridge: Callable[[dict], Any] | None = None) -> None:
+                 notes_bridge: Callable[[dict], Any] | None = None,
+                 meeting_summarizer: Callable[..., Awaitable[Any]] | None = None) -> None:
         """consults: the service's consult registry. store_dir: the state files (None: none, a restart loses the
         meetings). dead_letter_dir: where a record the backend didn't take is kept for replay (CallSession's).
         heartbeat_seconds: a quiet meeting is posted this often, so the dashboard (which drops a card it hasn't heard
         of in 2 hours) keeps it. notice_dir: the AI notice recordings, the meeting notice's among them.
-        notes_bridge: Keeva's Live session for a meeting, from the organisation's settings (None: no notes)."""
+        notes_bridge: Keeva's Live session for a meeting, from the organisation's settings (None: no notes).
+        meeting_summarizer: (transcript, people, config) -> Notes, the summary and action items of a meeting with
+        notes (None: the record has none)."""
         self.notice_dir = notice_dir
+        self.meeting_summarizer = meeting_summarizer
         self.notes_bridge = notes_bridge
         self.rooms = rooms
         self.consults = consults
@@ -760,6 +769,8 @@ class MeetingRegistry:
             started = meeting.started_at
         record = {**payload, "kind": "meeting", "meeting": meeting.record(), "ended_at": _iso(ended),
                   "duration_seconds": max(0, int((ended - started).total_seconds()))}
+        if meeting.notes_transcript:
+            await self._add_notes(meeting, record, started)
         try:
             stored = await self.backend.ingest(meeting.tenant_id, record)
         except Exception:
@@ -775,6 +786,36 @@ class MeetingRegistry:
             del self.meetings[meeting.call_uuid]
         log.info("Call %s: meeting recorded (%s, %d people asked in)", meeting.call_uuid, meeting.end_reason,
                  len(meeting.people))
+
+    async def _add_notes(self, meeting: Meeting, record: dict, started: datetime) -> None:
+        """A meeting with notes: what the room said joins the call's transcript, and the meeting's own summary and
+        action items replace the call's. A summariser that fails leaves the call's own, and the record goes on."""
+        earlier = [(t["speaker"], t["text"]) for t in record.get("transcripts") or []
+                   if isinstance(t, dict) and t.get("text")]
+        offset = max(0, int(((meeting.notes_started_at or started) - started).total_seconds() * 1000))
+        # The ingest schema has a caller and an AI only: what the room said is the caller's side of the record.
+        room = [{"speaker": "caller", "text": text[:10000], "timestamp_ms": offset} for _, text in meeting.notes_transcript]
+        record["transcripts"] = [*(record.get("transcripts") or []), *room][:5000]
+        if self.meeting_summarizer is None:
+            return
+        transcript = [("Receptionist" if speaker == "ai" else "Caller", text) for speaker, text in earlier]
+        transcript += meeting.notes_transcript
+        attended = [p for p in meeting.record()["people"] if p["outcome"] == "joined" and p["kind"] != "keeva"]
+        try:
+            config = await self.backend.get_config(meeting.tenant_id)
+        except Exception:  # the summary's language settings only; its defaults do
+            config = None
+        try:
+            notes = await asyncio.wait_for(
+                self.meeting_summarizer(transcript, attended, config if isinstance(config, dict) else {}),
+                self.timing.summary_timeout)
+            summary, items = notes
+        except Exception:
+            log.exception("Call %s: the meeting's summary failed; its record is stored without one", meeting.call_uuid)
+            return
+        if summary:
+            record["ai_summary"] = str(summary)[:20000]
+            record["action_items"] = [str(i).strip()[:500] for i in items or [] if str(i).strip()][:50] or None
 
     def _dead_letter(self, meeting: Meeting, record: dict) -> None:
         if self.dead_letter_dir is None:
