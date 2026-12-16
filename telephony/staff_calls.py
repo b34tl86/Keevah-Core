@@ -149,3 +149,73 @@ def find_contact(contacts: list[dict] | None, name: str | None) -> dict | None:
     wanted = " ".join((name or "").split()).lower()
     return next((c for c in contacts or [] if " ".join(c.get("name", "").split()).lower() == wanted), None) \
         if wanted else None
+
+
+# Someone a member of staff asked Keeva to bring into a meeting by phone (#57): what they said, as a number when it is
+# only digits once "extension"/"number" and a number's usual separators are taken out.
+_SAID_AS_NUMBER = re.compile(r"(?i)\b(?:extension|ext|number|no)\b\.?|[\s\-().]")
+_A_NUMBER = re.compile(r"\+?[0-9]{1,20}")
+_DIALLABLE = re.compile(r"[0-9]{1,15}")  # an extension as the dialplan takes it (telephony/control.py's _EXTENSION)
+
+
+def resolve_target(config: dict | None, spoken: str | None):
+    """Who `spoken` names, as a telephony.meetings.Target to ring, or None when it names nobody for certain (unknown, or
+    two people with that first name): the receptionist reads it back and rings nobody. In this order: an extension on
+    the staff list or a department's, then a UAE mobile or landline (an "outside" Target whose dial carries the
+    organisation's outside-line prefix); else a staff name (in full, or a first name only one person has), a department
+    (as listed, or with spaces for underscores) or a saved contact. What was said never becomes the dial itself: an
+    extension comes from the organisation's own settings, an outside number from uae_number's E.164. Whether an outside
+    number may be rung at all (dialling out, the PIN) is the caller's to check."""
+    # Imported here: backend.services.phone_numbers imports this module, and telephony.meetings the Gemini bridge.
+    from backend.services.phone_numbers import dial_string, national, uae_number
+    from telephony.meetings import Target
+
+    config = config or {}
+    said = " ".join(str(spoken or "").split())[:80]
+    if not said:
+        return None
+    staff = [p for p in config.get("staff_directory") or [] if isinstance(p, dict) and p.get("name")]
+    departments = {k: str(v).strip() for k, v in (config.get("department_extensions") or {}).items() if v}
+
+    def person(p: dict):
+        extension = str(p.get("extension") or "").strip()
+        return Target("staff", extension, " ".join(p["name"].split())[:80]) if _DIALLABLE.fullmatch(extension) else None
+
+    def department(key: str):
+        return Target("department", departments[key], key.replace("_", " ")[:80]) \
+            if _DIALLABLE.fullmatch(departments[key]) else None
+
+    def outside(text: str, label: str | None = None):
+        number = uae_number(text)
+        if number is None:
+            return None
+        return Target("outside", dial_string(number, str(config.get("outside_line_prefix") or "")),
+                      label or national(number), number)
+
+    compact = _SAID_AS_NUMBER.sub("", said)
+    if _A_NUMBER.fullmatch(compact):
+        wanted = digits(compact)
+        on_list = [p for p in staff if str(p.get("extension") or "").strip() == wanted]
+        if len(on_list) == 1:
+            return person(on_list[0])
+        if on_list:  # a shared extension: it rings whoever answers it
+            return Target("staff", wanted, f"extension {wanted}") if _DIALLABLE.fullmatch(wanted) else None
+        if key := next((k for k, v in departments.items() if v == wanted), None):
+            return department(key)
+        return outside(compact)
+    key = _name_key(said)
+    if not key:
+        return None
+    found = [p for p in staff if _name_key(p["name"]) == key]
+    if not found:
+        found = [p for p in staff if (_name_key(p["name"]).split() or [""])[0] == key]
+    if len(found) == 1:
+        return person(found[0])
+    if found:
+        return None  # two people with that name: ask which
+    if name := next((k for k in departments if _name_key(k) == key), None):
+        return department(name)
+    contact = find_contact(config.get("contacts"), said)
+    if contact is not None:
+        return outside(str(contact.get("number") or ""), " ".join(str(contact.get("name") or "").split())[:80] or None)
+    return None

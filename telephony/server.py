@@ -84,6 +84,8 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
         caller_staff = match_call(config, config.get("caller_number"), config.get("caller_name")).people
         dial_out = bool(config.get("dial_out_enabled")) and bool(caller_staff)
         contacts = (config.get("contacts") or []) if dial_out else []
+        # ...and starting a meeting by phone (#57), with meetings on; the call checks who it is again before ringing.
+        meetings = bool(config.get("meetings_enabled")) and bool(caller_staff)
         knowledge = bool(config.get("has_knowledge"))
         booking = config.get("booking") or None  # appointment booking (issue #39), when the organisation set it up
         sales_department = pick_sales_department(departments)
@@ -108,10 +110,11 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
                                      notice_played=notice_played, notice_text=notice_text, staff=staff,
                                      caller_staff=caller_staff, dial_out=dial_out, frustration=frustration,
                                      returning_caller=config.get("returning_caller"), booking=booking,
-                                     note_departments=note_departments, return_call=return_call),
+                                     note_departments=note_departments, return_call=return_call,
+                                     meetings=meetings),
             build_tools(departments, knowledge=knowledge, staff=staff, caller_staff=caller_staff, dial_out=dial_out,
                         contacts=contacts, frustration=frustration, booking=booking,
-                        note_departments=note_departments, return_call=bool(return_call)),
+                        note_departments=note_departments, return_call=bool(return_call), meetings=meetings),
             voice=config.get("ai_voice") or "Aoede",
             # A colleague's greeting is the opening turn itself, so it never depends on the AI following a rule.
             greeting=opening_turn(caller_staff, says_notice=says_notice),

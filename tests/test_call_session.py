@@ -2593,3 +2593,287 @@ async def test_busy_while_taking_over(tmp_path):
     await asyncio.wait_for(call, 3)
     await asyncio.wait({starting}, timeout=1)
     assert starting.done() and session.meetings.meetings == {}
+
+
+# ------------------------------------------------------------------ a member of staff starts a meeting by phone (#57)
+
+
+PHONE_STAFF = [{"name": "John Smith", "extension": "1023", "department": "billing"},
+               {"name": "Ahmed Hassan", "extension": "1031", "department": "sales"},
+               {"name": "Sara Khan", "extension": "1032", "department": None}]
+RIGHT_PIN = "731946"
+
+
+class PinBackend(FakeBackend):
+    """Plays the backend's /internal/dial-out: checks the PIN (RIGHT_PIN) and says what to dial. events: what happened,
+    in order, shared with the rooms (a "verify" per check)."""
+
+    def __init__(self, events=None):
+        super().__init__()
+        self.requests, self.events = [], events if events is not None else []
+
+    async def dial_out(self, request):
+        self.requests.append(dict(request))
+        self.events.append("verify")
+        if request["pin"] != RIGHT_PIN:
+            return {"ok": False, "reason": "wrong_pin"}
+        return {"ok": True, "dial": "9" + "0" + request["number"].removeprefix("+971"), "number": request["number"],
+                "contact": None}
+
+
+def build_phone_meeting(rooms=None, *, enabled=True, store=None, caller_id="1023", events=None, **kwargs):
+    """A call from John Smith's extension (1023) on a line that can hold meetings, with dialling out on."""
+    events = events if events is not None else []
+    rooms = rooms if rooms is not None else MovingRooms()
+    ring_in = rooms.ring_in
+
+    async def ringing(*args, **kw):
+        events.append("ring")
+        return await ring_in(*args, **kw)
+
+    rooms.ring_in = ringing
+    session, reader, rooms = build_meeting(rooms, enabled=enabled, store=store,
+                                           backend=kwargs.pop("backend", None) or PinBackend(events), **kwargs)
+    session.ctx.caller_id = caller_id
+    session.ctx.config.update({"staff_directory": PHONE_STAFF, "dial_out_enabled": True, "outside_line_prefix": "9"})
+    return session, reader, rooms
+
+
+def key_in(reader, keys: str):
+    for key in keys:
+        press(reader, key.encode())
+
+
+def meeting_result(bridge):
+    return next(r for n, r in bridge.tool_results if n == "start_meeting")
+
+
+async def test_a_staff_caller_starts_a_meeting_with_two_colleagues(tmp_path):
+    """John asks Keeva for a meeting with two colleagues: both are rung and asked (who's calling: John), he hears the
+    waiting audio meanwhile, and once they're in the room he's moved there too. The meeting says it was asked for by
+    phone, by John from 1023, with no dashboard user; no PIN for colleagues."""
+    bridge = FakeBridge()
+    session, reader, rooms = build_phone_meeting(bridge=bridge, store=tmp_path / "meetings")
+    registry = session.meetings
+    call = await talking(session)
+    bridge.tool("start_meeting", people=["Ahmed Hassan", "sara"], notes=False)
+    payload = await asyncio.wait_for(call, 3)
+    try:
+        assert await session.became_meeting()
+        assert sorted(r["dial"] for r in rooms.rung) == ["1031", "1032"]
+        assert {r["label"] for r in rooms.rung} == {"John Smith"}  # the colleagues are told who is calling
+        assert rooms.moved == [(CHANNEL, room_name(UUID))]
+        assert "ringing Ahmed Hassan and Sara Khan" in meeting_result(bridge)["instructions"]
+        meeting = registry.meetings[UUID]
+        assert meeting.via == "phone" and meeting.asked_by == "John Smith" and meeting.asked_by_user_id is None
+        assert meeting.asked_by_extension == "1023" and meeting.notes_requested is False
+        assert sorted((p.label, p.state) for p in meeting.people if p.kind == "staff") == [("Ahmed Hassan", "in"),
+                                                                                           ("Sara Khan", "in")]
+        assert payload["end_reason"] == "meeting" and session.backend.ingested == []
+        assert session.backend.requests == []
+    finally:
+        await registry.stop()
+
+
+async def test_someone_who_doesnt_answer_is_reported_back(tmp_path):
+    bridge = FakeBridge()
+    session, reader, rooms = build_phone_meeting(MovingRooms(answer={"1032": False}), bridge=bridge,
+                                                 store=tmp_path / "meetings")
+    call = await talking(session)
+    bridge.tool("start_meeting", people=["Ahmed Hassan", "Sara Khan"], notes=False)
+    await asyncio.wait_for(call, 3)
+    try:
+        assert any("Sara Khan didn't answer." in n for n in bridge.notes)
+        assert not any("Ahmed Hassan didn't" in n for n in bridge.notes)
+        meeting = session.meetings.meetings[UUID]
+        assert [(p.label, p.state) for p in meeting.people if p.kind == "staff"] == [("Ahmed Hassan", "in"),
+                                                                                     ("Sara Khan", "no_answer")] \
+            or [(p.label, p.state) for p in meeting.people if p.kind == "staff"] == [("Sara Khan", "no_answer"),
+                                                                                     ("Ahmed Hassan", "in")]
+        assert rooms.moved == [(CHANNEL, room_name(UUID))]
+    finally:
+        await session.meetings.stop()
+
+
+async def test_nobody_answering_leaves_the_caller_with_keeva(tmp_path):
+    bridge = FakeBridge()
+    store = tmp_path / "meetings"
+    session, reader, rooms = build_phone_meeting(MovingRooms(answer={"1031": False, "1032": False}), bridge=bridge,
+                                                 store=store)
+    call = await talking(session)
+    result = await asyncio.wait_for(session.start_meeting_by_phone(["Ahmed Hassan", "Sara Khan"], False), 3)
+    assert result == "nobody_answered"
+    assert any("Ahmed Hassan didn't answer. Sara Khan didn't answer." in n for n in bridge.notes)
+    assert len(rooms.rung) == 2 and rooms.moved == [] and session.meetings.meetings == {} and not any(store.glob("*"))
+    assert not session._transferring and not session._hold and session.meeting_uuid is None
+    hang_up(reader)
+    payload = await asyncio.wait_for(call, 3)
+    assert session.backend.ingested == [(7, payload)] and "kind" not in payload
+
+
+async def test_an_outside_number_needs_the_pin(tmp_path, monkeypatch):
+    """Nothing is rung until the PIN keyed in on the keypad has been checked; none keyed in: "needs_pin"."""
+    import telephony.call_session as call_session_module
+
+    monkeypatch.setattr(call_session_module, "PIN_WAIT_SECONDS", 0.2)
+    bridge, events = FakeBridge(), []
+    session, reader, rooms = build_phone_meeting(bridge=bridge, store=tmp_path / "meetings", events=events)
+    backend = session.backend
+    call = await talking(session)
+    assert await asyncio.wait_for(session.start_meeting_by_phone(["050 123 4567"], False), 3) == "needs_pin"
+    assert any("key in their dial-out PIN" in n for n in bridge.notes)
+    assert any("No PIN was keyed in" in n for n in bridge.notes)
+    assert rooms.rung == [] and backend.requests == [] and session.meetings.meetings == {}
+
+    bridge.tool("start_meeting", people=["050 123 4567"], notes=False)
+    await until(lambda: bridge.tool_results)
+    assert "key in their dial-out PIN" in meeting_result(bridge)["instructions"]
+    assert rooms.rung == []
+    key_in(reader, RIGHT_PIN + "#")
+    await asyncio.wait_for(call, 3)
+    try:
+        assert backend.requests == [{"tenant_id": 7, "call_uuid": UUID, "staff": "John Smith", "pin": RIGHT_PIN,
+                                     "number": "+971501234567", "name": None}]
+        assert events == ["verify", "ring"]  # rung only once the PIN was right
+        assert rooms.rung[0]["dial"] == "90501234567"
+        (outside,) = [p for p in session.meetings.meetings[UUID].people if p.kind == "outside"]
+        assert outside.number == "+971501234567" and outside.label == "050 123 4567" and outside.state == "in"
+    finally:
+        await session.meetings.stop()
+
+
+async def test_a_wrong_pin_twice_ends_the_request(tmp_path):
+    bridge = FakeBridge()
+    session, reader, rooms = build_phone_meeting(bridge=bridge, store=tmp_path / "meetings")
+    backend = session.backend
+    call = await talking(session)
+    task = asyncio.create_task(session.start_meeting_by_phone(["0501234567", "Ahmed Hassan"], False))
+    await until(lambda: any("key in their dial-out PIN" in n for n in bridge.notes))
+    key_in(reader, "1111#")
+    await until(lambda: any("wasn't right" in n for n in bridge.notes))
+    key_in(reader, "2222#")
+    assert await asyncio.wait_for(task, 3) == "wrong_pin"
+    assert any("wrong again" in n for n in bridge.notes)
+    assert [r["pin"] for r in backend.requests] == ["1111", "2222"]
+    assert rooms.rung == [] and session.meetings.meetings == {}
+    # Asked again on the same call: refused before any PIN.
+    assert await session.start_meeting_by_phone(["0501234567"], False) == "wrong_pin"
+    assert len(backend.requests) == 2 and rooms.rung == []
+    hang_up(reader)
+    await asyncio.wait_for(call, 3)
+
+
+async def test_the_pin_is_not_in_the_transcript_or_the_state_file(tmp_path, caplog):
+    """The PIN is keyed in, checked by the backend and forgotten: it's nowhere in what Keeva heard or was told, the
+    transcript, the summary, the logs, the live card, the meeting's state file or its record."""
+    caplog.set_level(logging.DEBUG)
+    summarised = []
+
+    async def summarize(transcripts, info, config=None):
+        summarised.append(json.dumps([transcripts, info]))
+        return "John started a meeting.", []
+
+    bridge = FakeBridge()
+    bridge.transcripts = [{"speaker": "caller", "text": "Get Ahmed and 050 123 4567 on a call.", "timestamp_ms": 900}]
+    store = tmp_path / "meetings"
+    session, reader, rooms = build_phone_meeting(bridge=bridge, store=store, summarize=summarize)
+    registry, backend = session.meetings, session.backend
+    call = await talking(session)
+    bridge.tool("start_meeting", people=["Ahmed Hassan", "050 123 4567"], notes=False)
+    await until(lambda: bridge.tool_results)
+    key_in(reader, RIGHT_PIN + "#")
+    payload = await asyncio.wait_for(call, 3)
+    try:
+        assert backend.requests[0]["pin"] == RIGHT_PIN  # it was keyed in, and checked
+        meeting = registry.meetings[UUID]
+        state = decrypt_value((store / f"{UUID}.meeting.enc").read_text(encoding="utf-8"))
+        seen = [state, json.dumps(meeting.to_dict(), default=str), json.dumps(meeting.record()),
+                json.dumps(payload), json.dumps(bridge.notes), json.dumps(bridge.tool_results),
+                json.dumps(bridge.transcripts), json.dumps(backend.live), caplog.text, *summarised]
+        await registry.end(UUID, by="John Smith")
+        await until(lambda: backend.ingested)
+        seen.append(json.dumps(backend.ingested))
+        assert summarised and all(RIGHT_PIN not in text for text in seen)
+    finally:
+        await registry.stop()
+
+
+async def test_meetings_off_refuses_politely():
+    bridge = FakeBridge()
+    session, reader, rooms = build_phone_meeting(enabled=False, bridge=bridge)
+    call = await talking(session)
+    bridge.tool("start_meeting", people=["Ahmed Hassan"], notes=False)
+    await until(lambda: bridge.tool_results)
+    assert "aren't switched on" in meeting_result(bridge)["instructions"]
+    assert await session.start_meeting_by_phone(["Ahmed Hassan"], False) == "off"
+    assert rooms.rung == [] and session.meetings.meetings == {}
+    hang_up(reader)
+    await asyncio.wait_for(call, 3)
+
+
+async def test_a_caller_who_isnt_staff_is_refused_even_if_the_tool_is_called():
+    """Defence in depth: the tool is never offered to a caller who isn't recognised staff, and refuses them anyway."""
+    bridge = FakeBridge()
+    session, reader, rooms = build_phone_meeting(bridge=bridge, caller_id="+15550001111")
+    call = await talking(session)
+    bridge.tool("start_meeting", people=["Ahmed Hassan", "050 123 4567"], notes=True)
+    await until(lambda: bridge.tool_results)
+    assert "isn't available" in meeting_result(bridge)["instructions"]
+    assert await session.start_meeting_by_phone(["Ahmed Hassan"], False) == "unavailable"
+    assert rooms.rung == [] and session.meetings.meetings == {} and session.backend.requests == []
+    hang_up(reader)
+    await asyncio.wait_for(call, 3)
+
+
+async def test_too_many_people_are_refused():
+    bridge = FakeBridge()
+    session, reader, rooms = build_phone_meeting(bridge=bridge)
+    call = await talking(session)
+    # The meeting's people cap is 6 by default: John and at most five more.
+    bridge.tool("start_meeting", people=["Ahmed Hassan", "Sara Khan", "billing", "0501234567", "0507654321",
+                                         "0509999999"], notes=False)
+    await until(lambda: bridge.tool_results)
+    assert "at most 5" in meeting_result(bridge)["instructions"]
+    assert rooms.rung == [] and session.meetings.meetings == {} and session.backend.requests == []
+    hang_up(reader)
+    await asyncio.wait_for(call, 3)
+
+
+async def test_an_unknown_person_is_read_back_and_nobody_is_rung():
+    bridge = FakeBridge()
+    session, reader, rooms = build_phone_meeting(bridge=bridge)
+    call = await talking(session)
+    bridge.tool("start_meeting", people=["Ahmed Hassan", "Zorro Blue"], notes=False)
+    await until(lambda: bridge.tool_results)
+    instructions = meeting_result(bridge)["instructions"]
+    assert '"Zorro Blue"' in instructions and "Don't guess" in instructions
+    assert rooms.rung == [] and session.meetings.meetings == {}
+    hang_up(reader)
+    await asyncio.wait_for(call, 3)
+
+
+async def test_notes_that_fail_still_start_the_meeting(tmp_path):
+    """Notes asked for: the meeting is marked before anyone is rung (they hear the notice as they join). Keeva can't
+    take them here (no Live session for notes): the meeting goes on, and nobody joining from then on hears the notice."""
+    bridge = FakeBridge()
+    session, reader, rooms = build_phone_meeting(bridge=bridge, store=tmp_path / "meetings")
+    registry = session.meetings
+    marked = []
+    ring_in = rooms.ring_in
+
+    async def ringing(*args, **kw):
+        marked.append(registry.meetings[UUID].notes_requested)
+        return await ring_in(*args, **kw)
+
+    rooms.ring_in = ringing
+    call = await talking(session)
+    bridge.tool("start_meeting", people=["Ahmed Hassan"], notes=True)
+    await asyncio.wait_for(call, 3)
+    try:
+        assert marked == [True] and await session.became_meeting()
+        meeting = registry.meetings[UUID]
+        assert meeting.opened and meeting.ended_at is None
+        await until(lambda: not meeting.notes_requested)
+        assert meeting.notes_session is None and not meeting.notes
+    finally:
+        await registry.stop()

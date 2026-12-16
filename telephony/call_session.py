@@ -11,7 +11,7 @@ from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
 from backend.services.crypto import encrypt_value
 from backend.services.phone_numbers import national, uae_number
@@ -30,7 +30,7 @@ from telephony.consult import ACCEPTED, DECLINED, NO_ANSWER, ConsultContext, Con
 from telephony import frustration
 from telephony.guard import extraction_attempt
 from telephony.hours import office_status
-from telephony.meetings import Meeting, MeetingRegistry, Target
+from telephony.meetings import MAX_ATTEMPTS, Meeting, MeetingRegistry, Target, _max_people
 from telephony.gemini_audio_bridge import (
     INTENTS,
     INTERRUPTED,
@@ -40,7 +40,7 @@ from telephony.gemini_audio_bridge import (
     is_transient_error,
 )
 from telephony.noise import NoiseSuppressor
-from telephony.staff_calls import Match, find_contact, match_call
+from telephony.staff_calls import Match, digits, find_contact, match_call, resolve_target
 from telephony.waiting import RING, WaitingAudio, WaitingPlayer, hold_tone_player, mix, transfer_class
 
 log = logging.getLogger(__name__)
@@ -56,7 +56,12 @@ CONSULT_SETTINGS = ("tenant_name", "receptionist_name", "ai_voice", "live_model"
 HANG_UP_REASONS = frozenset({"end_call", "no_input", "max_duration"})
 # The tools that move or end the call: refused while someone on the dashboard is putting the call through.
 TAKEOVER_BLOCKS = frozenset({"request_warm_transfer", "transfer_to_person", "dial_out", "end_call",
-                             "flag_needs_attention", "transfer_to_colleague_who_called"})
+                             "flag_needs_attention", "transfer_to_colleague_who_called", "start_meeting"})
+# A member of staff starting a meeting by phone (#57): what came of it (start_meeting_by_phone).
+MeetingByPhone = Literal["started", "needs_pin", "wrong_pin", "off", "unavailable", "nobody_answered"]
+# What each person rung for a meeting by phone is said to have done, when they aren't in the room.
+MEETING_MISSED = {"no_answer": "didn't answer", "declined": "couldn't join"}
+UNREACHED = "couldn't be reached"
 # A caller returning a colleague's missed call (#58): only answered when the call has one.
 RETURN_CALL_TOOLS = frozenset({"confirm_return_call", "transfer_to_colleague_who_called"})
 # A caller ID that can be read out to a colleague: digits, with an optional leading +.
@@ -222,6 +227,12 @@ def _loop_frame(pattern: bytes, position: int) -> tuple[bytes, int]:
 def _said(department: str) -> str:
     """A department as Keeva says it, and as the dashboard shows it: "customer_service" is "customer service"."""
     return department.replace("_", " ")
+
+
+def _and(names) -> str:
+    """Names as said in a sentence: Ahmed; Ahmed and Sara; Ahmed, Sara and billing."""
+    names = list(names)
+    return ", ".join(names[:-1]) + f" and {names[-1]}" if len(names) > 1 else "".join(names)
 
 
 def _question_key(text: str | None) -> str:
@@ -722,6 +733,7 @@ class CallSession:
             "flag_needs_attention": self._on_needs_attention,
             "confirm_return_call": self._on_confirm_return_call,
             "transfer_to_colleague_who_called": self._on_transfer,
+            "start_meeting": self._on_start_meeting,
             **dict.fromkeys(BOOKING_ACTIONS, self._on_booking),
         }
         while True:
@@ -1361,13 +1373,16 @@ class CallSession:
                 self._taking_over = False
                 self._transferring = False
 
-    async def _admit(self, meeting: Meeting) -> bool:
+    async def _admit(self, meeting: Meeting, *, notes_by: str | None = None) -> bool:
         """The caller's move into the meeting's room. Once they may have left Keeva (moved, or their audio to Keeva
         closed with the move unconfirmed) the call is a meeting, whether or not they're seen in the room yet. Only a
         caller certainly still with Keeva makes it fail: the meeting is forgotten (the presser's leg hung up) and the
-        call is Keeva's again."""
+        call is Keeva's again. notes_by: a meeting started by phone with notes asked for: once it's open, Keeva joins
+        as the note-taker in a task of the registry's (this call ends with the move)."""
         try:
             if await self.meetings.admit_caller(meeting, left_keeva=lambda: self._audio_ended):
+                if notes_by is not None:
+                    self._notes_once_open(meeting, notes_by)
                 return True
         except Exception:
             log.exception("Call %s: moving the caller into the meeting failed", self.ctx.call_uuid)
@@ -1385,6 +1400,239 @@ class CallSession:
         if self._admitting is not None:
             await asyncio.wait({self._admitting})
         return self.meeting_uuid is not None
+
+    # ------------------------------------------------------------ a member of staff starting a meeting by phone (#57)
+
+    async def _on_start_meeting(self, call: ToolCall) -> bool:
+        people = call.args.get("people")
+        if isinstance(people, str):
+            people = [people]
+        said = [p for p in people if isinstance(p, str)] if isinstance(people, list) else []
+        result = await self.start_meeting_by_phone(said, call.args.get("notes") is True,
+                                                   staff=call.args.get("staff"), call=call)
+        return result == "started"  # the caller has left Keeva for the room
+
+    async def start_meeting_by_phone(self, people: list[str], notes: bool = False, *, staff: str | None = None,
+                                     call: ToolCall | None = None) -> MeetingByPhone:
+        """A member of staff on their extension asked Keeva for a meeting with `people`: each an extension, a colleague's
+        name, a department or an outside UAE number, as they said it (telephony/staff_calls.py resolve_target). Only a
+        caller the staff list recognises (the greeting's match, never what they say) on a line with meetings on; anyone
+        said that can't be found is read back and nobody is rung. Outside numbers need dialling out on and the caller's
+        PIN, keyed in on the keypad and checked by the backend's dial-out check before anything is rung (it never
+        reaches Keeva, the log or the meeting). Then everyone is rung and asked at once while the caller hears the
+        waiting audio; whoever didn't answer is named to them, and once the rings are over the caller is moved into the
+        room with whoever said yes. `notes`: Keeva takes notes, marked before anyone is rung so everyone hears the
+        notice; notes that fail never stop the meeting. `staff`: which of the people sharing the extension is calling.
+        `call`: the tool call, answered with the first instructions (later ones are notices).
+
+        Returns "started", "needs_pin" (no PIN keyed in), "wrong_pin" (twice on this call), "off" (meetings are off for
+        the organisation), "unavailable" (not staff, this line can't, nobody named for certain, too many people, or the
+        room didn't work) or "nobody_answered"."""
+
+        async def say(text: str) -> None:
+            nonlocal call
+            if call is not None:
+                asked, call = call, None
+                await self.bridge.send_tool_result(asked, {"instructions": text})
+            else:
+                await self._tell_ai(f"[System notice: {text}]")
+
+        config = self.ctx.config
+        callers = self.ctx.recognition().people
+        if not callers:
+            await say("Starting a meeting isn't available on this call. Say so in one sentence.")
+            return "unavailable"
+        if not config.get("meetings_enabled"):
+            await say("Meetings aren't switched on for their organisation, so nobody was rung. Say so politely in one "
+                      "sentence.")
+            return "off"
+        if self.meetings is None or not self.ctx.channel or not self.ctx.trunk:
+            await say("A meeting can't be started on this line. Apologise in one sentence and offer to help another way.")
+            return "unavailable"
+        if self._taking_over or self._transferring or self._asking is not None or self._end_reason \
+                or self.transferred_to or self.meeting_uuid:
+            await say("A meeting can't be started right now. Say so in one sentence.")
+            return "unavailable"
+        names = [p["name"] for p in callers]
+        who = _clean(staff, 50)
+        if who not in names:
+            if len(names) > 1:
+                await say(f"Ask which of them is calling: {' or '.join(names)}. Then call start_meeting again, with "
+                          "their name as staff.")
+                return "unavailable"
+            who = names[0]
+        own = digits(next(p for p in callers if p["name"] == who).get("extension")) or None
+        room = _max_people(config) - 1  # the meeting's people cap counts the caller
+        said = [s for s in (_clean(p, 80) for p in people[:MAX_ATTEMPTS + 1]) if s]
+        if len(people) > room or len(said) > room:
+            await say(f"Nobody was rung: a meeting can have at most {room} people besides them. Tell them so in one "
+                      f"sentence and ask who to bring in, at most {room}.")
+            return "unavailable"
+        targets: list[Target] = []
+        unknown: list[str] = []
+        for spoken in said:
+            target = resolve_target(config, spoken)
+            if target is None:
+                unknown.append(spoken)
+            elif target.kind != "outside" and target.dial == own:
+                continue  # their own phone: they're the caller
+            elif all(t.dial != target.dial for t in targets):
+                targets.append(target)
+        if unknown:
+            heard = ", ".join(f'"{u}"' for u in unknown)
+            await say(f"Nobody was rung: {heard} isn't a colleague, a department or a UAE number you can find. Read "
+                      f"back what you heard ({heard}) in one sentence and ask them to say it again. Don't guess who "
+                      "they meant.")
+            return "unavailable"
+        if not targets:
+            await say("Ask them who to bring into the meeting, then call start_meeting again.")
+            return "unavailable"
+        if any(t.kind == "outside" for t in targets):
+            if not config.get("dial_out_enabled"):
+                await say("Nobody was rung: outside numbers can't be rung because dialling out isn't switched on for "
+                          "their organisation. Say so in one sentence; colleagues and departments can still be brought "
+                          "in.")
+                return "unavailable"
+            if self._pin_failures >= PIN_TRIES:
+                await say("Nobody was rung: their PIN was wrong twice on this call, so outside numbers can't be rung "
+                          "for the rest of it. Say so in one sentence and offer to help another way.")
+                return "wrong_pin"
+            self._transferring = True  # keying in a PIN is quiet, not silence
+            self._pin_keys = asyncio.Queue()
+            try:
+                checked = await self._meeting_pin(who, targets, say)
+            finally:
+                self._pin_keys = None
+                self._transferring = False
+            if isinstance(checked, str):
+                return checked
+            targets = checked
+        return await self._ring_for_meeting(who, own, targets, notes, say)
+
+    async def _meeting_pin(self, staff: str, targets: list[Target],
+                           say: Callable[[str], Awaitable[None]]) -> list[Target] | str:
+        """The caller's PIN, keyed in and checked with the backend's dial-out check for each outside number (which says
+        what to dial, with the outside-line prefix, and audits it). The targets with their dial strings, or what to
+        return: "needs_pin", "wrong_pin" or "unavailable". The PIN is never logged, said or kept."""
+        await say("Ask them in one short sentence to key in their dial-out PIN on the phone's keypad and press hash, "
+                  "then stop speaking and wait. Never ask them to say it aloud.")
+        while True:
+            pin = await self._collect_pin()
+            if pin is None:
+                await say("No PIN was keyed in, so nobody was rung. Ask whether they'd like to try again.")
+                return "needs_pin"
+            checked: list[Target] = []
+            for target in targets:
+                if target.kind != "outside":
+                    checked.append(target)
+                    continue
+                answer = await self.backend.dial_out({"tenant_id": self.ctx.tenant_id, "call_uuid": self.ctx.call_uuid,
+                                                      "staff": staff, "pin": pin, "number": target.number,
+                                                      "name": None})
+                if answer is None:
+                    await say("Starting the meeting isn't working right now, so nobody was rung. Apologise and offer "
+                              "to help another way.")
+                    return "unavailable"
+                dial, number = answer.get("dial"), answer.get("number")
+                if answer.get("ok") and isinstance(dial, str) and dial.isdigit() and number == target.number:
+                    checked.append(Target("outside", dial, target.label, number))
+                    continue
+                if answer.get("reason") == "wrong_pin":
+                    self._pin_failures += 1
+                    if self._pin_failures < PIN_TRIES:
+                        await say("That PIN wasn't right. Ask them to key it in again and press hash, then stop "
+                                  "speaking.")
+                        break
+                    await say("The PIN was wrong again, so nobody was rung and outside numbers are off for the rest of "
+                              "this call. Say so briefly and offer to help another way.")
+                    return "wrong_pin"
+                why = DIAL_OUT_REFUSALS.get(answer.get("reason"), "it couldn't be dialled")
+                await say(f"Nobody was rung: {why}. Tell them in one sentence and offer to help another way.")
+                return "unavailable"
+            else:
+                return checked
+
+    async def _ring_for_meeting(self, who: str, own: str | None, targets: list[Target], notes: bool,
+                                say: Callable[[str], Awaitable[None]]) -> MeetingByPhone:
+        """start_meeting_by_phone's meeting: everyone rung at once while the caller waits, then the caller moved in."""
+        self._transferring = True  # the caller waits quietly while it rings; that isn't silence
+        meeting = None
+        try:
+            await self._live(status="transferring")
+            await say(f"Tell them in one short sentence that you're ringing {_and(t.label for t in targets)} now and "
+                      "will put them into the meeting once they've answered, then stop speaking. Don't call any tools.")
+            await self._drain(wait_for_speech=True)
+            await self._start_waiting(None)
+            # Who the colleagues asked in are told is calling: the member of staff, never a number.
+            brief = {"caller_name": who, "saved_name": None, "number": None, "caller_company": None,
+                     "reason": "a meeting"}
+            settings = {k: self.ctx.config.get(k) for k in CONSULT_SETTINGS if self.ctx.config.get(k) is not None}
+            try:
+                meeting = self.meetings.create(self.ctx, asked_by=who, user_id=None, brief=brief, settings=settings)
+                meeting.via, meeting.asked_by_extension = "phone", own
+                meeting.notes_requested = notes  # before ring() and admit_caller(): the notice plays to everyone
+                outcomes = await asyncio.gather(*(self.meetings.ring(meeting, t, by=who, user_id=None, direct=False)
+                                                  for t in targets), return_exceptions=True)
+            except Exception:
+                log.exception("Call %s: ringing people for a meeting by phone failed", self.ctx.call_uuid)
+                outcomes = ["failed"] * len(targets)
+            for target, outcome in zip(targets, outcomes):
+                if isinstance(outcome, BaseException):
+                    log.error("Call %s: ringing a %s for a meeting failed (%s)", self.ctx.call_uuid, target.kind,
+                              type(outcome).__name__)
+            missed = " ".join(f"{t.label} {MEETING_MISSED.get(o, UNREACHED)}."
+                              for t, o in zip(targets, outcomes) if o != "added")
+            if all(o != "added" for o in outcomes):
+                if meeting is not None:
+                    await self._forget_meeting()
+                self._hold = True  # the caller is still waiting until she speaks
+                await self._live(status="in_progress")
+                notified = time.monotonic()
+                await self._tell_ai(f"[System notice: {missed} So there's no meeting, and they're still with you. Tell "
+                                    "them in one sentence and offer to help another way.]")
+                await self._until_the_ai_speaks(notified)
+                return "nobody_answered" if meeting is not None else "unavailable"
+            if missed:
+                notified = time.monotonic()
+                await self._tell_ai(f"[System notice: {missed} Tell them that in one short sentence, and that you're "
+                                    "putting them into the meeting now, then stop speaking. Don't call any tools.]")
+                await self._until_the_ai_speaks(notified)
+                await self._drain(wait_for_speech=False)
+            # Asterisk closes this call's audio as it moves the caller in, ending the call and this task with it, so the
+            # move is a task of its own (_finish waits for it); notes start from there once the room is open.
+            self.meeting_uuid = self.ctx.call_uuid
+            self._admitting = asyncio.create_task(self._admit(meeting, notes_by=who if notes else None),
+                                                  name="meeting-admit")
+            if await asyncio.shield(self._admitting):
+                log.info("Call %s: %s started a meeting by phone with %d people", self.ctx.call_uuid, who,
+                         len(targets))
+                return "started"
+            self._hold = True
+            await self._live(status="in_progress")
+            notified = time.monotonic()
+            await self._tell_ai("[System notice: the meeting couldn't be started, so they're still with you. Apologise "
+                                "briefly and offer to help another way.]")
+            await self._until_the_ai_speaks(notified)
+            return "unavailable"
+        except asyncio.CancelledError:
+            # The call is ending (they hung up or pressed 0, the AI dropped out, the service is stopping): before the
+            # caller's move, every ring stops and the meeting is forgotten; once they're on their way, _admit decides.
+            if meeting is not None and self.meeting_uuid is None:
+                await self._forget_meeting()
+            raise
+        finally:
+            self._hold = False
+            if self.meeting_uuid is None:  # still Keeva's call, as it was
+                self._transferring = False
+
+    def _notes_once_open(self, meeting: Meeting, by: str) -> None:
+        """Keeva joins a meeting started by phone as the note-taker. Never stops the meeting: if this fails, nobody
+        joining from now on hears the notice."""
+        try:
+            self.meetings.notes_on_task(meeting.call_uuid, by=by)
+        except Exception:
+            log.exception("Call %s: Keeva's notes couldn't be started; the meeting carries on", self.ctx.call_uuid)
+            meeting.notes_requested = False
 
     def _record_attempt(self, department: str | None, style: str, outcome: str, notes_due: bool,
                         person: str | None = None, *, dialled: str | None = None, contact: str | None = None,

@@ -588,6 +588,24 @@ class MeetingRegistry:
         log.info("Call %s: Keeva is taking notes (asked by %s)", call_uuid, _short(by))
         return "started"
 
+    def notes_on_task(self, call_uuid: str, *, by: str) -> asyncio.Task:
+        """notes_on as the registry's own task, for a meeting started by phone: the call that asked for it ends as its
+        caller moves into the room. Notes that don't start leave the meeting going, and nobody joining from then on
+        hears the notice (notes_requested back off at once)."""
+        async def take() -> NotesOn:
+            try:
+                result = await self.notes_on(call_uuid, by=by)
+            except Exception:
+                log.exception("Call %s: Keeva's notes failed to start; the meeting carries on", call_uuid)
+                result = "unavailable"
+            meeting = self.meetings.get(call_uuid)
+            if result not in ("started", "already") and meeting is not None and meeting.notes_session is None:
+                meeting.notes_requested = False
+                self._save(meeting)
+            return result
+
+        return self._spawn(take(), "meeting-notes")
+
     async def notes_off(self, call_uuid: str, *, by: str, reason: str = "asked") -> str:
         """Keeva stops taking notes and her leg hangs up; the meeting carries on. "stopped", or "not_found" when she
         isn't taking notes there. reason: how the record says notes ended (NOTES_ENDINGS; anything else is "asked")."""

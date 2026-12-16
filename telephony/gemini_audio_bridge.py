@@ -236,7 +236,7 @@ def build_system_instruction(persona: str, tenant_name: str, departments: dict[s
                              caller_staff: list[dict] | None = None, dial_out: bool = False,
                              frustration: bool = False, returning_caller: dict | None = None,
                              booking: dict | None = None, note_departments: Sequence[str] = (),
-                             return_call: dict | None = None, meeting: bool = False) -> str:
+                             return_call: dict | None = None, meeting: bool = False, meetings: bool = False) -> str:
     """press_zero: the line has a fallback extension, so a caller who presses 0 reaches a member of staff.
 
     meeting: Keeva in a meeting's room as the note-taker (#57, telephony/meeting_notes.py): the meeting instruction
@@ -308,7 +308,7 @@ def build_system_instruction(persona: str, tenant_name: str, departments: dict[s
     if note_departments:  # at any hour: what the call was about, for reports, whether or not it can be transferred
         routing += (f"\n- When you know which department the call is about ({', '.join(sorted(note_departments))}), "
                     "include it as `department` when you call `collect_caller_info` or `leave_voicemail_note`.")
-    colleague = _colleague_lines(tenant_name, caller_number, caller_staff or [], dial_out)
+    colleague = _colleague_lines(tenant_name, caller_number, caller_staff or [], dial_out, meetings)
     if frustration:
         colleague += FRUSTRATION_RULE
     # A colleague on their extension is greeted as one, never as a returning caller or one returning a call.
@@ -426,11 +426,29 @@ def build_meeting_tools() -> list[dict]:
     ]}]
 
 
-def _colleague_lines(tenant_name: str, caller_number: str | None, caller_staff: list[dict], dial_out: bool) -> str:
+def _colleague_lines(tenant_name: str, caller_number: str | None, caller_staff: list[dict], dial_out: bool,
+                     meetings: bool = False) -> str:
     """A member of staff calling from their extension: greeted by name, and, when the organisation allows it, offered
-    dialling out. The caller ID only decides the greeting; dialling out also needs the PIN the tool asks for."""
+    dialling out, and starting a meeting (#57). The caller ID only decides the greeting; dialling out, and an outside
+    number in a meeting, also need the PIN the tool asks for."""
     if not caller_staff:
         return ""
+    lines = _colleague_dial_lines(tenant_name, caller_number, caller_staff, dial_out)
+    if not meetings:
+        return lines
+    which = " Once you know which of them is calling, pass their name as `staff`." if len(caller_staff) > 1 else ""
+    return lines + (
+        "\n- They can ask you to start a phone meeting: you ring the colleagues, departments or outside numbers they "
+        "name and bring them together with them on this call. Call `start_meeting` with each person as they said it (a "
+        "colleague's name, a department, an extension or a UAE number) and whether they asked you to take notes."
+        f"{which} Never guess who they meant: if the tool says it can't find someone, read back what you heard and ask "
+        "again. Don't ask for their PIN yourself: for an outside number the tool asks them to key it in on the phone's "
+        "keypad, and you never hear it. Then do what the tool's result and the notices that follow tell you.")
+
+
+def _colleague_dial_lines(tenant_name: str, caller_number: str | None, caller_staff: list[dict],
+                          dial_out: bool) -> str:
+    """_colleague_lines' greeting and dialling out, exactly as they were before meetings."""
     # Their extension as listed: the caller ID may have come with a prefix or as a full number (staff_calls.match).
     listed = {"".join(ch for ch in p.get("extension") or "" if ch.isdigit()) for p in caller_staff}
     extension = listed.pop() if len(listed) == 1 else "".join(ch for ch in caller_number or "" if ch.isdigit())
@@ -477,6 +495,27 @@ def _dial_out_tool(caller_staff: list[dict], contacts: list[dict]) -> dict:
         "description": ("Dial an outside UAE number, or a saved contact, for the member of staff on the line. It asks "
                         "them to key in their dial-out PIN first; nothing is dialled without it."),
         "parameters": {"type": "object", "properties": properties},
+    }
+
+
+def _start_meeting_tool(caller_staff: list[dict]) -> dict:
+    """A member of staff starting a meeting by phone (#57). People as they were said: the call resolves them, and
+    nothing in here is ever dialled as it stands. Never a PIN: that is keyed in on the keypad."""
+    properties: dict = {
+        "people": {"type": "array", "items": {"type": "string"},
+                   "description": ("Who to bring into the meeting, each as they said it: a colleague's name, a "
+                                   "department, an extension or a UAE mobile or landline number")},
+        "notes": {"type": "boolean", "description": "True when they asked you to take notes in the meeting"},
+    }
+    if len(caller_staff) > 1:
+        properties["staff"] = {"type": "string", "enum": sorted(p["name"] for p in caller_staff),
+                               "description": "Which of the people on this extension is calling"}
+    return {
+        "name": "start_meeting",
+        "description": ("Start a phone meeting for the member of staff on the line: ring the people they name and bring "
+                        "them together on this call. Outside numbers need their dial-out PIN, which the tool asks "
+                        "them to key in."),
+        "parameters": {"type": "object", "properties": properties, "required": ["people"]},
     }
 
 
@@ -614,7 +653,7 @@ def build_tools(departments: dict[str, str], *, knowledge: bool = False, staff: 
                 caller_staff: list[dict] | None = None, dial_out: bool = False,
                 contacts: list[dict] | None = None, frustration: bool = False,
                 booking: dict | None = None, note_departments: Sequence[str] = (),
-                return_call: bool = False) -> list[dict]:
+                return_call: bool = False, meetings: bool = False) -> list[dict]:
     """note_departments: the organisation's departments at any hour, offered as `department` on collect_caller_info and
     leave_voicemail_note; `departments` are only those the call can be transferred to right now.
 
@@ -689,6 +728,8 @@ def build_tools(departments: dict[str, str], *, knowledge: bool = False, staff: 
         })
     if dial_out and caller_staff:
         declarations.insert(len(declarations) - 1, _dial_out_tool(caller_staff, contacts or []))
+    if meetings and caller_staff:  # a member of staff on their extension, with meetings on (#57)
+        declarations.insert(len(declarations) - 1, _start_meeting_tool(caller_staff))
     if frustration:
         declarations.insert(len(declarations) - 1, _attention_tool(departments))
     if return_call:
