@@ -1013,7 +1013,8 @@ class GeminiLiveBridge:
                 turns={"role": "user", "parts": [{"text": f"Continue in {name}."}]}, turn_complete=False)
             log.info("language_correction sent language=%s", language)
         except Exception:  # noqa: BLE001 - a hint the call can do without
-            log.debug("The language hint was not accepted", exc_info=True)
+            self._corrections = MAX_CORRECTIONS  # not accepted by the model: stop trying for the rest of the call
+            log.info("language_correction refused language=%s", language)
 
     async def wait_closed(self) -> None:
         await self._closed.wait()
