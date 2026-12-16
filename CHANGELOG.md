@@ -15,6 +15,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Meetings in Call logs show the notes.** The Meeting section says when Keeva took notes and why she stopped, and what happened to the email in a plain sentence, such as "Notes emailed to the person who asked" or "No email sent: the email server isn't encrypted". (#57)
 - **Upgrade note for Keeva in the room: add the `keeva` exten and the notice lines to `[keevah-meeting]`.** If you copied `[keevah-meeting]` before this release, add the `keeva` exten (`NoOp`, `AudioSocket(${KEEVAH_NOTES_UUID},127.0.0.1:9092)`, `Hangup()`) at the end, and the two notice lines (`AGI(agi://127.0.0.1:4573/meeting-notice,${KEEVAH_MEETING_ROOM})` and `TryExec(AudioSocket(${KEEVAH_NOTICE_UUID},127.0.0.1:9092))`) at the top of the `join` exten. Then run `dialplan reload`. Without them Keeva can't join a room and joiners don't hear the notice.
 
+### Changed
+- **My account has one layout.** A jump bar at the top takes you to Profile, Time zone, Password, Two-step, Devices, Reports and Activity. Every section is a full-width card like Time zone, with narrow fields and the button under them, so Password and Two-step no longer sit side by side. Signed-in devices and Recent activity read as clean rows.
+
 ## [1.26.2] - 2026-12-15
 
 The Reception buttons stop repeating the extension.

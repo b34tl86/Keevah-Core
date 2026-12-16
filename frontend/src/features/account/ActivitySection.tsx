@@ -32,12 +32,15 @@ export function ActivitySection() {
             // Only a failed or blocked attempt is marked, in a word as well as a colour.
             const outcome = entry.outcome === "success" ? null : OUTCOMES[entry.outcome];
             return (
-              <li key={entry.id} className="py-3 text-sm first:pt-0 last:pb-0">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <li
+                key={entry.id}
+                className="flex flex-col gap-1 py-3 text-sm first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
+              >
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                   <span className="font-medium">{entry.summary}</span>
                   {outcome && <ToneBadge tone={outcome.tone}>{outcome.label}</ToneBadge>}
                 </div>
-                <div className="text-muted-foreground">
+                <div className="shrink-0 text-xs text-muted-foreground tabular-nums sm:text-right sm:text-sm">
                   <time dateTime={entry.at}>{formatDateTime(entry.at)}</time>
                   {entry.device && ` · ${entry.device}`}
                   {entry.ip && ` · ${entry.ip}`}
