@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Button } from "@/components/ui/button";
 import { ToneBadge } from "@/components/common/badges";
 import { Section } from "@/components/common/Section";
 import { ErrorState } from "@/components/common/states";
@@ -7,7 +9,11 @@ import { OUTCOMES } from "@/features/audit/describe";
 import { formatDateTime } from "@/lib/format";
 import { activityQuery } from "./api";
 
+/** The last few entries show; the rest sit behind "Show all activity". */
+const PREVIEW = 3;
+
 export function ActivitySection() {
+  const [all, setAll] = useState(false);
   const activity = useQuery(activityQuery());
 
   return (
@@ -28,7 +34,7 @@ export function ActivitySection() {
         <p className="text-sm text-muted-foreground">No activity yet.</p>
       ) : (
         <ul aria-label="Recent activity" className="divide-y">
-          {activity.data.map((entry) => {
+          {(all ? activity.data : activity.data.slice(0, PREVIEW)).map((entry) => {
             // Only a failed or blocked attempt is marked, in a word as well as a colour.
             const outcome = entry.outcome === "success" ? null : OUTCOMES[entry.outcome];
             return (
@@ -49,6 +55,11 @@ export function ActivitySection() {
             );
           })}
         </ul>
+      )}
+      {activity.data && activity.data.length > PREVIEW && (
+        <Button type="button" variant="link" className="mt-2 h-auto px-0" onClick={() => setAll((v) => !v)}>
+          {all ? "Show fewer" : "Show all activity"}
+        </Button>
       )}
     </Section>
   );

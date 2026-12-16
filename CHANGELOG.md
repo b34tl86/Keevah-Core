@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.28.0] - 2026-12-16
+
+My account answers "is my account safe?" first, and Keeva keeps the language of the call.
+
+### Changed — My account answers "is my account safe?" first
+
+- My account opens with three tiles: whether two-step sign-in is on (highlighted when it's off), how many devices are signed in, and your last sign-in. Each links to the section that changes it.
+- Below them the page is two columns on a wide screen (one on a phone): Profile, extension, alerts, time zone and reports on the left; Password, Two-step sign-in, Devices and Recent activity on the right.
+- Recent activity shows the last three entries, with Show all activity for the rest.
+
+### Changed — Keeva keeps the language of the call
+
+- Keeva greets in English. If the caller speaks another language (Arabic, Russian, Hindi, Tagalog and others) for two full sentences, the call switches to it and stays there, including right after an interruption. A single word, a name or line noise no longer changes the language. If she slips anyway, she is quietly reminded of the call language (at most 3 times a call).
+- Line noise and one-word interjections cut her off less. Set `KEEVAH_CALM_VAD=0` to go back to the old interruption sensitivity.
+- Not yet checked on a real call: these settings were chosen without a live-model test.
+
 ## [1.27.0] - 2026-12-16
 
 Meetings: bring colleagues into a call, and let Keeva take notes.

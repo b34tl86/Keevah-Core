@@ -94,10 +94,10 @@ describe("AccountPage", () => {
       "Profile",
       "Your extension",
       "Live call alerts",
+      "Reports emailed to me",
       "Password",
       "Two-step sign-in",
       "Signed-in devices",
-      "Reports emailed to me",
       "Recent activity",
     ]);
     const profile = screen.getByRole("region", { name: "Profile" });
@@ -118,6 +118,32 @@ describe("AccountPage", () => {
     expect(screen.getByRole("button", { name: "Sign out other devices" })).toBeEnabled();
     expect(screen.queryByText(/7 days/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Device names aren't recorded/)).not.toBeInTheDocument();
+  });
+
+  describe("summary", () => {
+    it("answers at a glance and links to the section that changes each thing", async () => {
+      mockAccount();
+      await renderAccount();
+      const twoStep = screen.getByRole("link", { name: /Two-step sign-in/ });
+      expect(twoStep).toHaveAttribute("href", "#two-step");
+      expect(await within(twoStep).findByText("Off")).toBeInTheDocument();
+      expect(within(twoStep).getByText(/stolen password/)).toBeInTheDocument();
+      const devicesTile = screen.getByRole("link", { name: /Signed-in devices/ });
+      expect(devicesTile).toHaveAttribute("href", "#devices");
+      expect(await within(devicesTile).findByText("3 devices")).toBeInTheDocument();
+      expect(within(devicesTile).getByText("Firefox on macOS")).toBeInTheDocument();
+      const last = screen.getByRole("link", { name: /Last sign-in/ });
+      expect(last).toHaveAttribute("href", "#activity");
+      expect(await within(last).findByText("23 Oct 2026, 08:00")).toBeInTheDocument();
+    });
+
+    it("says On, without a warning, when two-step sign-in is on", async () => {
+      mockAccount({ twoStep: { ...twoStepOff, enabled: true } });
+      await renderAccount();
+      const tile = screen.getByRole("link", { name: /Two-step sign-in/ });
+      expect(await within(tile).findByText("On")).toBeInTheDocument();
+      expect(within(tile).queryByText(/stolen password/)).not.toBeInTheDocument();
+    });
   });
 
   describe("extension", () => {
@@ -564,6 +590,33 @@ describe("AccountPage", () => {
       expect(within(rows[1]!).getByText("Failed")).toBeInTheDocument();
       expect(rows[1]).toHaveTextContent("22 Oct 2026, 21:14 · 198.51.100.4");
       expect(within(rows[2]!).getByText("Blocked")).toBeInTheDocument();
+    });
+
+    it("shows the last three and keeps the rest behind Show all activity", async () => {
+      const many: ActivityEntry[] = [5, 4, 3, 2, 1].map((n) => ({
+        id: n,
+        at: `2026-10-2${n}T08:00:00`,
+        action: "auth.login",
+        outcome: "success",
+        summary: `Signed in ${n}`,
+        ip: null,
+        device: null,
+      }));
+      mockAccount({ entries: many });
+      const { user } = await renderAccount();
+      const list = await screen.findByRole("list", { name: "Recent activity" });
+      expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+      await user.click(screen.getByRole("button", { name: "Show all activity" }));
+      expect(within(list).getAllByRole("listitem")).toHaveLength(5);
+      await user.click(screen.getByRole("button", { name: "Show fewer" }));
+      expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+    });
+
+    it("has no Show all activity button when there are three or fewer", async () => {
+      mockAccount();
+      await renderAccount();
+      await screen.findByRole("list", { name: "Recent activity" });
+      expect(screen.queryByRole("button", { name: "Show all activity" })).not.toBeInTheDocument();
     });
 
     it("says when there's nothing yet", async () => {

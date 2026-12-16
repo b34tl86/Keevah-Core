@@ -20,6 +20,7 @@ from telephony.gemini_audio_bridge import (
     is_transient_error,
     synthesize_announcement,
 )
+from telephony.language import LanguageTracker
 from telephony.summary import summarize_call
 
 
@@ -43,6 +44,7 @@ class FakeSession:
         self.turns = list(turns)
         self.end_when_exhausted = end_when_exhausted
         self.sent_audio, self.tool_responses, self.client_content = [], [], []
+        self.client_turn_complete = []
 
     async def send_realtime_input(self, *, audio=None, **_):
         self.sent_audio.append(audio)
@@ -52,6 +54,7 @@ class FakeSession:
 
     async def send_client_content(self, *, turns=None, turn_complete=True):
         self.client_content.append(turns)
+        self.client_turn_complete.append(turn_complete)
 
     async def receive(self):
         if not self.turns:
@@ -988,3 +991,182 @@ def test_keeva_can_name_the_department_at_any_hour():
 def test_keeva_is_told_to_name_the_department_only_when_there_are_departments():
     assert "include it as `department`" in build_system_instruction("x", "Acme", {}, note_departments=["billing"])
     assert "include it as `department`" not in build_system_instruction("x", "Acme", {"billing": "1001"})
+
+
+# ---- the call language (docs/superpowers/plans/2026-12-16-language-consistency.md, Tasks 3-5) ----
+
+ARABIC = "مرحبا، أريد أن أحجز موعدا غدا"
+ARABIC_2 = "هل يمكنني الحديث مع المحاسب من فضلك"
+ENGLISH_AI = "Of course, I can help you with that appointment today."
+
+
+def heard(text: str):
+    return content_msg(input_transcription=types.Transcription(text=text))
+
+
+def said(text: str):
+    return content_msg(output_transcription=types.Transcription(text=text))
+
+
+async def settle():
+    for _ in range(20):
+        await asyncio.sleep(0)
+
+
+def test_the_instruction_names_the_call_language_and_survives_an_interruption():
+    text = build_system_instruction("x", "Acme", {}, call_language="ar")
+    assert "This call is in Arabic." in text
+    assert "right after the caller interrupts you" in text
+    assert "two full sentences" in text
+
+
+def test_without_a_call_language_the_instruction_is_unchanged():
+    base = build_system_instruction("x", "Acme", {})
+    assert build_system_instruction("x", "Acme", {}, call_language=None) == base
+    assert "This call is in" not in base
+
+
+def test_a_code_without_a_name_sets_no_language_line():
+    assert build_system_instruction("x", "Acme", {}, call_language="xx") == build_system_instruction("x", "Acme", {})
+
+
+async def test_a_bridge_with_a_language_says_the_call_language_on_connect():
+    bridge = await make_bridge(FakeSession([]), language=LanguageTracker())
+    ((_, config),) = bridge._connect.calls
+    assert config["system_instruction"].startswith("SYSTEM")
+    assert "This call is in English." in config["system_instruction"]
+    await bridge.close()
+
+
+async def test_a_resumed_connection_is_given_the_established_language():
+    tracker = LanguageTracker()
+    first = FakeSession([[handle_msg("h1"), heard(ARABIC), content_msg(turn_complete=True),
+                          heard(ARABIC_2), content_msg(turn_complete=True)], [go_away_msg()]])
+    second = FakeSession([[audio_msg(b"\x02\x00")]])
+    connect = connector_for_sessions(first, second)
+    bridge = await resumable_bridge(connect, language=tracker)
+    assert await asyncio.wait_for(bridge.recv_audio(), 1) == b"\x02\x00"
+    assert "This call is in English." in connect.calls[0]["system_instruction"]
+    assert "This call is in Arabic." in connect.calls[1]["system_instruction"]
+    await bridge.close()
+
+
+async def test_the_tracker_is_fed_by_both_transcripts():
+    tracker = LanguageTracker()
+    session = FakeSession([[heard(ARABIC), content_msg(turn_complete=True), said(ENGLISH_AI),
+                            content_msg(turn_complete=True), heard(ARABIC_2), content_msg(turn_complete=True)]])
+    bridge = await make_bridge(session, language=tracker)
+    await settle()
+    assert tracker.established == "ar", "two full Arabic caller turns switch the call"
+    assert tracker.flips == 0, "the AI's English came while the caller had just spoken Arabic"
+    await bridge.close()
+
+
+async def test_the_ai_transcript_reaches_the_tracker():
+    tracker = LanguageTracker()
+    session = FakeSession([[heard(ARABIC), content_msg(turn_complete=True), heard(ARABIC_2),
+                            content_msg(turn_complete=True), said(ENGLISH_AI), content_msg(turn_complete=True)]])
+    bridge = await make_bridge(session, language=tracker)
+    await settle()
+    assert tracker.established == "ar"
+    await bridge.close()
+
+
+async def test_a_turn_counts_once_however_many_fragments_it_has():
+    tracker = LanguageTracker()
+    session = FakeSession([[heard(ARABIC[:10]), heard(ARABIC[10:]), content_msg(turn_complete=True)]])
+    bridge = await make_bridge(session, language=tracker)
+    await settle()
+    assert tracker.established == "en", "one turn, however many fragments, is not a switch"
+    await bridge.close()
+
+
+async def test_other_bridges_are_unchanged():
+    bridge = await make_bridge(FakeSession([]))
+    assert bridge.language is None
+    ((_, config),) = bridge._connect.calls
+    assert config["system_instruction"] == "SYSTEM" and "realtime_input_config" not in config
+    await bridge.close()
+
+
+async def test_the_connection_asks_for_calmer_activity_detection():
+    from telephony.gemini_audio_bridge import PREFIX_PADDING_MS, SILENCE_DURATION_MS, START_OF_SPEECH_SENSITIVITY
+    bridge = await make_bridge(FakeSession([]), language=LanguageTracker())
+    ((_, config),) = bridge._connect.calls
+    assert config["realtime_input_config"] == {"automatic_activity_detection": {
+        "start_of_speech_sensitivity": START_OF_SPEECH_SENSITIVITY,
+        "prefix_padding_ms": PREFIX_PADDING_MS, "silence_duration_ms": SILENCE_DURATION_MS}}
+    types.LiveConnectConfig.model_validate(config["realtime_input_config"] and {
+        "realtime_input_config": config["realtime_input_config"]})  # the SDK accepts the shape
+    await bridge.close()
+
+
+async def test_calmer_detection_is_absent_for_bridges_without_a_language_and_when_switched_off():
+    plain = await make_bridge(FakeSession([]))
+    off = await make_bridge(FakeSession([]), language=LanguageTracker(), calm_vad=False)
+    assert "realtime_input_config" not in plain._connect.calls[0][1]
+    assert "realtime_input_config" not in off._connect.calls[0][1]
+    await plain.close()
+    await off.close()
+
+
+ENGLISH = "I would like to book an appointment for tomorrow please"
+HINT = {"role": "user", "parts": [{"text": "Continue in English."}]}
+
+
+async def test_a_flip_sends_one_correction_naming_the_call_language():
+    session = FakeSession([[heard(ENGLISH), content_msg(turn_complete=True), said(ARABIC_2),
+                            content_msg(turn_complete=True)]])
+    bridge = await make_bridge(session, language=LanguageTracker())
+    await settle()
+    assert session.client_content[1:] == [HINT], "one hint after the greeting"
+    await bridge.close()
+
+
+async def test_corrections_are_rate_limited():
+    now = [100.0]
+    session = FakeSession([])
+    bridge = await make_bridge(session, language=LanguageTracker())
+    bridge._clock = lambda: now[0]
+    for _ in range(3):  # three at once: only the first goes
+        await bridge.correct_language("en")
+    assert len(session.client_content) == 2
+    for _ in range(5):  # ten seconds apart: three per call in all
+        now[0] += 10.5
+        await bridge.correct_language("en")
+    assert len(session.client_content) == 1 + 3
+    await bridge.close()
+
+
+async def test_no_correction_when_the_caller_really_switched():
+    session = FakeSession([[heard(ARABIC), content_msg(turn_complete=True), heard(ARABIC_2),
+                            content_msg(turn_complete=True), said(ARABIC), content_msg(turn_complete=True)]])
+    bridge = await make_bridge(session, language=LanguageTracker())
+    await settle()
+    assert len(session.client_content) == 1, "only the greeting"
+    await bridge.close()
+
+
+async def test_a_correction_never_makes_her_speak_unprompted():
+    session = FakeSession([[heard(ENGLISH), content_msg(turn_complete=True), said(ARABIC_2),
+                            content_msg(turn_complete=True)]])
+    bridge = await make_bridge(session, language=LanguageTracker())
+    await settle()
+    assert session.client_content[1:] == [HINT]
+    assert session.client_turn_complete[1:] == [False], "the hint must not start a turn"
+    assert bridge._audio.empty() and not session.sent_audio
+    await bridge.close()
+
+
+async def test_no_correction_while_she_is_speaking_or_without_a_language():
+    busy = FakeSession([[audio_msg(b"\x01\x00")]])
+    bridge = await make_bridge(busy, language=LanguageTracker())
+    await settle()
+    await bridge.correct_language("en")
+    assert len(busy.client_content) == 1, "mid-speech"
+    await bridge.close()
+    plain_session = FakeSession([])
+    plain = await make_bridge(plain_session)
+    await plain.correct_language("en")
+    assert len(plain_session.client_content) == 1, "no language, no hint"
+    await plain.close()

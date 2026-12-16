@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Literal
 
 from cryptography.fernet import Fernet
-from pydantic import Field, field_validator, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 log = logging.getLogger(__name__)
@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     gemini_summary_model: str = "gemini-3.5-flash"
     # Tried when the summary model is busy, retired or slow; empty means retry the main model.
     gemini_summary_fallback_model: str = "gemini-3.1-flash-lite"
+
+    # Calmer voice detection on live calls (telephony.gemini_audio_bridge): fewer cut-offs from line noise. KEEVAH_CALM_VAD=0
+    # (or false) turns it off if a real call shows it hurts.
+    calm_vad: bool = Field(True, validation_alias=AliasChoices("KEEVAH_CALM_VAD", "calm_vad"))
 
     # Embeddings for the knowledge base; chunks remember the model (and size) that made them, so a change re-embeds.
     gemini_embedding_model: str = "gemini-embedding-001"

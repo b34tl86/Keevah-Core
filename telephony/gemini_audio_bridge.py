@@ -16,6 +16,7 @@ from typing import Any
 from google.genai import types
 
 from backend.services.wording import possessive
+from telephony.language import LanguageTracker
 
 log = logging.getLogger(__name__)
 
@@ -224,6 +225,34 @@ def _return_call_lines(return_call: dict | None) -> str:
     return "".join(lines)
 
 
+LANGUAGE_NAMES = {
+    "en": "English", "ar": "Arabic", "ru": "Russian", "hi": "Hindi", "tl": "Tagalog", "fr": "French", "es": "Spanish",
+    "ur": "Urdu", "fa": "Persian", "zh": "Chinese", "ml": "Malayalam", "ta": "Tamil", "te": "Telugu", "bn": "Bengali",
+    "th": "Thai", "ko": "Korean",
+}
+
+
+def call_language_rule(code: str | None) -> str:
+    """The call-language lines of the instruction; empty for no code or a code with no name (never forced)."""
+    name = LANGUAGE_NAMES.get(code or "")
+    if not name:
+        return ""
+    return (f"This call is in {name}. Keep every answer in {name} for the rest of the call, including right after the "
+            "caller interrupts you. A single word, a short phrase, an interruption, background noise, or a name or "
+            "number in another language never changes the language of the call. Change language only when the "
+            "caller speaks two full sentences in another language, or asks you to.")
+
+
+# Gemini's voice detection, made a little calmer for live calls (only with a language tracker, and KEEVAH_CALM_VAD on).
+# Values chosen conservatively; they are NOT measured on a real call (the probe needed a Live-capable key). They are
+# checked in the real-call check of the language plan (Task 7). Names follow the Live API's activity detection.
+START_OF_SPEECH_SENSITIVITY = "START_SENSITIVITY_LOW"  # a modestly less sensitive start of speech
+CORRECTION_GAP = 10.0  # seconds between two "Continue in ..." hints
+MAX_CORRECTIONS = 3  # per call
+PREFIX_PADDING_MS = 100  # speech must last this long before it counts as speech
+SILENCE_DURATION_MS = 500  # this much silence ends the caller's turn
+
+
 def _speech_config(voice: str) -> dict:
     return {"voice_config": {"prebuilt_voice_config": {"voice_name": voice}}}
 
@@ -236,7 +265,8 @@ def build_system_instruction(persona: str, tenant_name: str, departments: dict[s
                              caller_staff: list[dict] | None = None, dial_out: bool = False,
                              frustration: bool = False, returning_caller: dict | None = None,
                              booking: dict | None = None, note_departments: Sequence[str] = (),
-                             return_call: dict | None = None, meeting: bool = False, meetings: bool = False) -> str:
+                             return_call: dict | None = None, meeting: bool = False, meetings: bool = False,
+                             call_language: str | None = None) -> str:
     """press_zero: the line has a fallback extension, so a caller who presses 0 reaches a member of staff.
 
     meeting: Keeva in a meeting's room as the note-taker (#57, telephony/meeting_notes.py): the meeting instruction
@@ -257,6 +287,8 @@ def build_system_instruction(persona: str, tenant_name: str, departments: dict[s
     The AI notice: notice_played means its recording opened the call, so the AI greets briefly without repeating
     it; otherwise notice_text (the recording is missing) makes the notice the AI's first words. With neither, the
     instruction is exactly what it was before the notice existed."""
+    language_rule = call_language_rule(call_language)
+    language_rule = f" {language_rule}" if language_rule else ""
     if meeting:
         return _meeting_instruction(tenant_name, receptionist_name, departments, staff or [])
     name = _plain_name(receptionist_name)
@@ -346,7 +378,7 @@ def build_system_instruction(persona: str, tenant_name: str, departments: dict[s
 
 ## Live call rules (always follow these)
 - You are answering a live phone call for {tenant_name}.{identity} Sound like a friendly, experienced receptionist, not a form: warm, relaxed and brief, usually one or two short sentences per turn.
-- Speak English, unless the instructions above say otherwise. Switch to another language only if the caller clearly speaks a full sentence in it or asks you to. Phone audio is often noisy: if you cannot make out what the caller said, ask them in English to repeat it. Never change language because of noise or a few unclear words.
+- Speak English, unless the instructions above say otherwise. Switch to another language only if the caller clearly speaks a full sentence in it or asks you to. Phone audio is often noisy: if you cannot make out what the caller said, ask them in English to repeat it. Never change language because of noise or a few unclear words.{language_rule}
 - {opening} Then let the caller explain in their own words before you ask for anything.
 - Ask one question at a time and wait for the answer. Never ask for several details in one sentence.
 - Only ask for what you still need. If the caller has already given their name, company or reason, don't ask again; use what they told you.
@@ -769,7 +801,8 @@ class GeminiLiveBridge:
                  voice: str | None = None, *, resume_attempts: int = 2, resume_timeout: float = 5.0,
                  resume_pause: float = 0.5, max_resumes: int = 6, greeting: str = GREETING_PROMPT,
                  hold_caller_until_first_turn: bool = False, first_turn_timeout: float = FIRST_TURN_TIMEOUT,
-                 mark_reply_ends: bool = False, mark_turns: bool = False) -> None:
+                 mark_reply_ends: bool = False, mark_turns: bool = False,
+                 language: LanguageTracker | None = None, calm_vad: bool = True) -> None:
         """greeting: the user turn that starts the conversation. hold_caller_until_first_turn: send no caller audio
         until the AI's first turn is complete (at most first_turn_timeout seconds), so Gemini's voice detection can't
         cut it short; used when that turn is the AI notice, said by the AI because its recording is missing.
@@ -777,7 +810,11 @@ class GeminiLiveBridge:
         generation_complete, or turn_complete), for a listener that holds the AI's words until a reply is whole.
         mark_turns: recv_audio() also returns TURN_DONE at each turn's end (turn_complete), except for an interrupted
         turn, which ended at INTERRUPTED; turn_ends places each turn's end in the caller's transcript, and each
-        ToolCall carries the number of turns ended before it (meeting notes, telephony/meeting_notes.py)."""
+        ToolCall carries the number of turns ended before it (meeting notes, telephony/meeting_notes.py).
+        language: the call's LanguageTracker (live calls only). The instruction is then told the call's language on every
+        connection and resume (`system_instruction` is the base, without it), and both transcripts feed the tracker at
+        each turn's end. None (the consult and meeting bridges): exactly the behaviour without it.
+        calm_vad: with a language, ask Gemini for the calmer voice detection above (KEEVAH_CALM_VAD turns it off)."""
         self._connect = connect
         self.model = model
         self.system_instruction = system_instruction
@@ -793,6 +830,13 @@ class GeminiLiveBridge:
         self._first_turn_timeout = first_turn_timeout
         self._mark_reply_ends = mark_reply_ends
         self._mark_turns = mark_turns
+        self.language = language
+        self._calm_vad = calm_vad
+        self._clock = time.monotonic
+        self._corrections = 0
+        self._last_correction = float("-inf")
+        self._tasks: set[asyncio.Task] = set()
+        self._observed = 0  # entries (of _entries) already given to the language tracker
         # With mark_turns, one per INTERRUPTED or TURN_DONE queued: how much of the caller's transcript there was then
         # (the length of "\n".join of the caller's texts in transcripts), so a listener can place the turn's end in it.
         self.turn_ends: list[int] = []
@@ -820,10 +864,14 @@ class GeminiLiveBridge:
         self._reader: asyncio.Task | None = None
         self._t0 = time.monotonic()
 
+    def _instruction(self) -> str:
+        rule = call_language_rule(self.language.established) if self.language else ""
+        return f"{self.system_instruction}\n\n## Language of this call\n- {rule}" if rule else self.system_instruction
+
     def _config(self) -> dict:
         config: dict = {
             "response_modalities": ["AUDIO"],
-            "system_instruction": self.system_instruction,
+            "system_instruction": self._instruction(),
             "tools": self.tools,
             "input_audio_transcription": {},
             "output_audio_transcription": {},
@@ -832,6 +880,12 @@ class GeminiLiveBridge:
         }
         if self.voice:
             config["speech_config"] = _speech_config(self.voice)
+        if self.language is not None and self._calm_vad:
+            config["realtime_input_config"] = {"automatic_activity_detection": {
+                "start_of_speech_sensitivity": START_OF_SPEECH_SENSITIVITY,
+                "prefix_padding_ms": PREFIX_PADDING_MS,
+                "silence_duration_ms": SILENCE_DURATION_MS,
+            }}
         return config
 
     async def connect(self, greet: bool = True) -> None:
@@ -940,6 +994,27 @@ class GeminiLiveBridge:
         if session is None:
             return
         await session.send_client_content(turns={"role": "user", "parts": [{"text": text}]}, turn_complete=True)
+
+    async def correct_language(self, language: str) -> None:
+        """After a slip into another language, quietly remind the model of the call's language: a context hint that
+        does not complete the user's turn (turn_complete=False), so it can never make her speak unprompted. Only for
+        a call with a language, never while she is speaking, at most once per CORRECTION_GAP seconds and
+        MAX_CORRECTIONS per call. Logs the code only."""
+        name = LANGUAGE_NAMES.get(language)
+        if self.language is None or name is None or self._model_busy or not self._ready.is_set() or self.closed:
+            return
+        now = self._clock()
+        if self._corrections >= MAX_CORRECTIONS or now - self._last_correction < CORRECTION_GAP:
+            return
+        self._corrections += 1
+        self._last_correction = now
+        try:
+            await self._session.send_client_content(
+                turns={"role": "user", "parts": [{"text": f"Continue in {name}."}]}, turn_complete=False)
+            log.info("language_correction sent language=%s", language)
+        except Exception:  # noqa: BLE001 - a hint the call can do without
+            self._corrections = MAX_CORRECTIONS  # not accepted by the model: stop trying for the rest of the call
+            log.info("language_correction refused language=%s", language)
 
     async def wait_closed(self) -> None:
         await self._closed.wait()
@@ -1081,6 +1156,7 @@ class GeminiLiveBridge:
                     self._audio.put_nowait(TURN_DONE)
                     self.turn_ends.append(self._caller_heard())
             if content.turn_complete:
+                self._observe_language(len(self._entries))
                 self._turn_boundary = True
                 self._hold_caller = False  # the first turn (the notice) is complete: the caller is heard from now
             if content.turn_complete or content.interrupted:
@@ -1102,11 +1178,30 @@ class GeminiLiveBridge:
     def _caller_heard(self) -> int:
         return len("\n".join(t["text"] for t in self.transcripts if t["speaker"] == "caller"))
 
+    def _schedule_correction(self) -> None:
+        task = asyncio.create_task(self.correct_language(self.language.established), name="gemini-correct-language")
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    def _observe_language(self, upto: int) -> None:
+        """Give the language tracker the finished entries, once each (a whole turn, never a fragment)."""
+        if self.language is None:
+            self._observed = upto
+            return
+        for entry in self._entries[self._observed:upto]:
+            if entry["speaker"] == "caller":
+                self.language.observe_caller(entry["text"])
+            else:
+                if self.language.observe_ai(entry["text"]):
+                    self._schedule_correction()
+        self._observed = max(self._observed, upto)
+
     def _transcribe(self, speaker: str, fragment: str) -> None:
         last = self._entries[-1] if self._entries else None
         if last is not None and last["speaker"] == speaker and not self._turn_boundary:
             last["text"] += fragment
         else:
+            self._observe_language(len(self._entries))  # the entry before this one is finished
             elapsed_ms = int((time.monotonic() - self._t0) * 1000)
             self._entries.append({"speaker": speaker, "text": fragment, "timestamp_ms": elapsed_ms})
         self._turn_boundary = False
