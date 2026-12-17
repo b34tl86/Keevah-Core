@@ -151,7 +151,12 @@ def _people(value: list | None) -> list:
             for person in value or []]
 
 
-_NORMALISE = {"opening_hours": _hours, "department_options": _options, "staff_directory": _people,
+def _once(value: list | None) -> list | None:
+    """A list without repeats, in the order first given."""
+    return None if value is None else list(dict.fromkeys(value))
+
+
+_NORMALISE = {"call_recording_excluded_departments": _once, "opening_hours": _hours,"department_options": _options, "staff_directory": _people,
               "ai_notice_template": ai_notice.normalise, "waiting_audio": waiting_audio.normalise,
               # As the organisation reads it: a stored value the API never writes reads "off", so "off" sent back
               # as shown is no change. null stays null, and is refused.
@@ -342,6 +347,15 @@ def update_tenant(
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "The red time must be longer than the amber time.")
     if clash := _wiring_clash(db, tenant.id, changes):
         raise HTTPException(status.HTTP_409_CONFLICT, clash)
+    if changes.get("call_recording_excluded_departments") is not None:
+        changes["call_recording_excluded_departments"] = _once(changes["call_recording_excluded_departments"])
+    if changes.get("department_extensions") is not None:
+        # A department that is left out of recording must not lose that by being renamed or removed.
+        still_excluded = changes.get("call_recording_excluded_departments", tenant.call_recording_excluded_departments)
+        if lost := [n for n in still_excluded or [] if n in (tenant.department_extensions or {})
+                    and n not in changes["department_extensions"]]:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
+                                f"Take '{lost[0]}' off the call recording exclusions before renaming or removing it.")
     if changes.get("department_options") is not None:
         changes["department_options"] = {name: dict(option) for name, option in changes["department_options"].items()}
         if problem := department_options_problem(

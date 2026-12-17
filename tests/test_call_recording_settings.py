@@ -34,8 +34,8 @@ def test_says_recorded_is_case_insensitive():
 
 
 def test_the_default_notice_does_not_allow_recording(tenant):
-    assert "notice" in call_recording.problem(tenant, True)
-    assert "ffmpeg" in call_recording.problem(tenant, False) or "notice" in call_recording.problem(tenant, False)
+    assert call_recording.problem(tenant, True) == call_recording.NEEDS_NOTICE
+    assert call_recording.problem(tenant, False) == call_recording.NEEDS_NOTICE  # the notice is checked first
 
 
 def test_recording_is_refused_while_the_notice_says_only_transcribed(admin_client, tenant, with_ffmpeg):
@@ -141,3 +141,45 @@ def test_one_request_may_turn_recording_off_and_drop_recorded(admin_client, db, 
 def test_one_request_may_turn_recording_on_with_a_new_wording(admin_client, tenant, with_ffmpeg):
     resp = put(admin_client, tenant, {"call_recording_enabled": True, "ai_notice_template": RECORDED})
     assert resp.status_code == 200 and resp.json()["call_recording_enabled"] is True
+
+
+# ---- the notice must be on; excluded departments can't be renamed away; no duplicates
+def test_recording_is_refused_while_the_notice_is_off(admin_client, tenant, with_ffmpeg):
+    assert put(admin_client, tenant, {"ai_notice_template": RECORDED}).status_code == 200
+    assert put(admin_client, tenant, {"ai_notice_enabled": False}).status_code == 200
+    resp = put(admin_client, tenant, {"call_recording_enabled": True})
+    assert resp.status_code == 422 and "notice" in resp.json()["detail"]
+
+
+def test_one_request_may_turn_the_notice_on_and_recording_on(admin_client, tenant, with_ffmpeg):
+    assert put(admin_client, tenant, {"ai_notice_template": RECORDED, "ai_notice_enabled": False}).status_code == 200
+    resp = put(admin_client, tenant, {"ai_notice_enabled": True, "call_recording_enabled": True})
+    assert resp.status_code == 200 and resp.json()["call_recording_enabled"] is True
+
+
+@pytest.fixture
+def billing_excluded(admin_client, tenant):
+    assert put(admin_client, tenant, {"call_recording_excluded_departments": ["billing"]}).status_code == 200
+
+
+def test_an_excluded_department_cannot_be_removed_or_renamed(admin_client, tenant, billing_excluded):
+    for departments in ({"support": "1002"}, {"accounts": "1001", "support": "1002"}):
+        resp = put(admin_client, tenant, {"department_extensions": departments})
+        assert resp.status_code == 422 and "billing" in resp.json()["detail"] and "recording" in resp.json()["detail"]
+
+
+def test_an_excluded_department_may_go_with_its_exclusion(admin_client, tenant, billing_excluded):
+    resp = put(admin_client, tenant, {"department_extensions": {"accounts": "1001", "support": "1002"},
+                                      "call_recording_excluded_departments": ["accounts"]})
+    assert resp.status_code == 200 and resp.json()["call_recording_excluded_departments"] == ["accounts"]
+
+
+def test_removing_a_department_that_is_not_excluded_is_unaffected(admin_client, tenant, billing_excluded):
+    assert put(admin_client, tenant, {"department_extensions": {"billing": "1001"}}).status_code == 200
+
+
+def test_excluded_departments_are_saved_without_duplicates_in_order(admin_client, tenant):
+    resp = put(admin_client, tenant, {"call_recording_excluded_departments": ["support", "billing", "support"]})
+    assert resp.status_code == 200 and resp.json()["call_recording_excluded_departments"] == ["support", "billing"]
+    assert put(admin_client, tenant, {"call_recording_excluded_departments": ["support", "billing", "billing"]}
+               ).status_code == 200
