@@ -12,6 +12,7 @@ import { formatPhone } from "@/lib/phone";
 import { liveCallStatus } from "@/lib/status";
 import { callerIdReceived, staffMatchLabel } from "@/features/call-logs/staff-match";
 import type { LiveCall } from "@/types/api";
+import { SendOn } from "@/features/reception/SendOn";
 import { SendToFallback } from "./SendToFallback";
 import { TakeCall } from "./TakeCall";
 
@@ -160,6 +161,7 @@ function LiveCallDetails({
             {call.status !== "meeting" && (
               <>
                 <TakeCall call={call} />
+                <SendOn call={call} />
                 <SendToFallback call={call} />
               </>
             )}

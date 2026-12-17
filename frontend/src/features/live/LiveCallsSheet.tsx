@@ -7,6 +7,7 @@ import { useUser } from "@/auth/auth";
 import { OrganisationLine } from "@/features/dashboard/LiveCalls";
 import { useTenantNames } from "@/features/tenants/api";
 import { SendToFallback } from "@/features/dashboard/SendToFallback";
+import { SendOn } from "@/features/reception/SendOn";
 import { TakeCall } from "@/features/dashboard/TakeCall";
 import { AttentionLine } from "@/features/dashboard/LiveCallDialog";
 import { useNow } from "@/hooks/use-now";
@@ -49,6 +50,7 @@ function CallCard({ call, organisation }: { call: LiveCall; organisation?: strin
         {call.status !== "meeting" && (
           <>
             <TakeCall call={call} />
+            <SendOn call={call} />
             <SendToFallback call={call} />
           </>
         )}

@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- "Send to…" is on the live call window and the live calls panel, next to Take call, so an administrator can send a call on to a department or person from the dashboard as well as from Reception.
+
 ## [1.30.0] - 2026-12-17
 
 Reception gets a Directory in the sidebar, pressing 0 becomes a switch, Keeva asks who is calling before a transfer, and Call logs name callers who are already contacts.
