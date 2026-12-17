@@ -37,6 +37,7 @@ from backend.routers import (
     members,
     password_reset,
     public_api,
+    recordings,
     report_schedules,
     report_templates,
     reports,
@@ -209,6 +210,7 @@ def create_app() -> FastAPI:
     app.include_router(roles.router)
     app.include_router(voices.router)
     app.include_router(call_logs.router)
+    app.include_router(recordings.router)
     app.include_router(internal.router)
     app.include_router(internal_booking.router)
     app.include_router(dashboard.router)
