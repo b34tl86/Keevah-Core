@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- In a meeting, Keeva introduces herself when someone says her name and asks her to: two short sentences saying she is the AI receptionist, that she is taking notes, and what she can do for them in the meeting. She is still silent otherwise.
+
 ## [1.30.2] - 2026-12-17
 
 Send to… is on the live call window and panel of the dashboard.
