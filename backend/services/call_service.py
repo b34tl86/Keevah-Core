@@ -10,7 +10,16 @@ from sqlalchemy.orm import Session, selectinload
 
 from backend.models import CallLog, Disposition, Tenant, Transcript
 from backend.schemas.call_log import CallLogIngest
-from backend.services import call_blocking, call_facts, call_tally, caller_data, local_time, returning_callers, test_calls
+from backend.services import (
+    call_blocking,
+    call_facts,
+    call_recording,
+    call_tally,
+    caller_data,
+    local_time,
+    returning_callers,
+    test_calls,
+)
 from backend.services.knowledge import questions as knowledge_questions
 
 logger = logging.getLogger(__name__)
@@ -182,6 +191,26 @@ def _remember_caller(db: Session, tenant_id: int, log: CallLog) -> None:
         logger.exception("Couldn't update the contact for call %s", log.call_uuid)
 
 
+def _keep_recording(log: CallLog, tenant_id: int, data: CallLogIngest) -> str | None:
+    """Store the call's recording (#32) and link it; one that can't be kept leaves a note instead and never fails the
+    call's record. Judged by the call as it started, not by the setting now. The bytes are never logged."""
+    note = (data.recording_note or "")[:call_recording.NOTE_MAX] or None
+    if data.recording is not None:
+        opus, why = call_recording.decode(data.recording)
+        if opus is not None:
+            try:
+                log.recording_name = call_recording.save(tenant_id, opus)
+            except OSError:
+                logger.exception("Couldn't store the recording of call %s", log.call_uuid)
+                opus, why = None, call_recording.BAD_DATA_NOTE
+            else:
+                log.recording_seconds = call_recording.seconds_of(opus, log.duration_seconds)
+        if opus is None:
+            note = why
+    log.recording_note = note
+    return log.recording_name
+
+
 def ingest_call(db: Session, tenant_id: int, data: CallLogIngest) -> tuple[CallLog, bool]:
     """Store a finished call. Returns (log, created); re-sending the same call_uuid is a no-op."""
     if data.call_uuid:
@@ -191,7 +220,7 @@ def ingest_call(db: Session, tenant_id: int, data: CallLogIngest) -> tuple[CallL
 
     log = CallLog(tenant_id=tenant_id, **data.model_dump(exclude={
         "meeting", "transcripts", "unanswered_questions", "security_flags", "department_noted", "summary_department",
-        "transfer_wait_seconds"}))
+        "transfer_wait_seconds", "recording", "recording_note"}))
     if data.security_flags:
         log.flagged = True
         log.security_flags = [flag.model_dump() for flag in data.security_flags]
@@ -217,6 +246,7 @@ def ingest_call(db: Session, tenant_id: int, data: CallLogIngest) -> tuple[CallL
     # Likely spam (issue #35), judged before the call is added so its counts are of earlier calls.
     call_blocking.assess_spam(db, tenant, log, said_anything=any(
         t.speaker.value == "caller" and t.text.strip() for t in data.transcripts))
+    stored = None if private else _keep_recording(log, tenant_id, data)
     db.add(log)
     call_tally.record(db, tenant, log)
     if not log.is_test and not private:
@@ -227,6 +257,11 @@ def ingest_call(db: Session, tenant_id: int, data: CallLogIngest) -> tuple[CallL
         test_calls.finish(db, test, log)
     if not private:
         _remember_caller(db, tenant_id, log)
-    db.commit()
+    try:
+        db.commit()
+    except Exception:
+        if stored:
+            call_recording.delete(tenant_id, stored)
+        raise
     db.refresh(log)
     return log, True

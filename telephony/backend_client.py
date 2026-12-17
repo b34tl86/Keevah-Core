@@ -7,6 +7,7 @@ import httpx
 log = logging.getLogger(__name__)
 SEARCH_DEADLINE = 3.0  # seconds, for the whole lookup
 CLAIM_DEADLINE = 3.0  # seconds: the person who answered a test call is waiting
+RECORDING_INGEST_TIMEOUT = httpx.Timeout(connect=5.0, read=120.0, write=120.0, pool=5.0)  # a recording is tens of MB
 APPOINTMENT_DEADLINE = 20.0  # seconds: a calendar check and an event, maybe a token refresh first
 SCREEN_DEADLINE = 2.0  # seconds: every caller waits on it, so a slow answer lets the call through
 
@@ -114,7 +115,8 @@ class BackendClient:
         for attempt in range(1, self._retries + 1):
             try:
                 resp = await self._http.post(
-                    "/internal/calls/ingest", params={"tenant_id": tenant_id}, json=payload, headers=self._headers
+                    "/internal/calls/ingest", params={"tenant_id": tenant_id}, json=payload, headers=self._headers,
+                    timeout=RECORDING_INGEST_TIMEOUT if payload.get("recording") else httpx.USE_CLIENT_DEFAULT
                 )
             except httpx.HTTPError:
                 log.warning("Ingest attempt %d/%d failed", attempt, self._retries, exc_info=True)

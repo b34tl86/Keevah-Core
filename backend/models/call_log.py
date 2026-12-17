@@ -98,6 +98,11 @@ class CallLog(Base):
     # "call" or "meeting" (#57): a Meeting is the call's own row, with its people in `meeting`.
     kind: Mapped[str] = mapped_column(String(10), default="call", server_default="call", index=True)
     meeting: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    # The call's recording (#32): the encrypted file's name in the recordings folder, its length, and a short reason
+    # when it isn't there ("too long" can sit beside a recording). Null on calls that weren't recorded.
+    recording_name: Mapped[str | None] = mapped_column(String(64))
+    recording_seconds: Mapped[int | None]
+    recording_note: Mapped[str | None] = mapped_column(String(120))
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
     __table_args__ = (

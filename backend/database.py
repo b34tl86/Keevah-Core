@@ -254,6 +254,9 @@ def run_migrations(eng: Engine) -> None:
         # The caller's number in one form; filled and indexed later, in batches, by the caller-number job.
         _ensure_column(conn, "call_logs", "caller_e164", "VARCHAR(16)")
         _ensure_column(conn, "call_logs", "languages", "JSON")
+        for column, ddl in (("recording_name", "VARCHAR(64)"), ("recording_seconds", "INTEGER"),
+                            ("recording_note", "VARCHAR(120)")):
+            _ensure_column(conn, "call_logs", column, ddl)
         # A table that isn't there yet comes from create_all, indexes included.
         has_calls = conn.execute(text("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'call_logs'")).first()
         for name, cols in (("ix_call_logs_tenant_started", "tenant_id, started_at"),
