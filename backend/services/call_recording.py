@@ -1,8 +1,9 @@
 """Call recording (#32): the rules for switching it on, storing the files, and deleting them again.
 
 Files go when their organisation's keep days are up (the call log stays), when their call log is deleted (data
-retention, a caller's erasure, Clear history) and with their organisation. A file the disk won't delete is logged and
-tried again by the daily job (`purge_expired`), never raised into what deleted it.
+retention, a caller's erasure, Clear history) and with their organisation. A file the disk won't delete is logged,
+never raised into what deleted it; the daily job (`purge_expired`) keeps a recording's link until its file is gone,
+so it tries again. Nothing deletes a recording for not being linked: a wrong or empty database must never cost them.
 
 Recording needs the AI notice to tell callers the call is recorded (the default wording says only "transcribed", so
 the organisation rewords it first), and this server needs ffmpeg to turn the call's audio into a file.
@@ -108,7 +109,9 @@ def used_bytes(tenant_id: int | None = None) -> int:
 # ------------------------------------------------------------------ deleting, retention and storage
 
 BATCH_SIZE = 500  # call logs read per transaction by the retention sweep
-ORPHAN_GRACE = timedelta(days=1)  # a file no call log links to is left this long: its call may be being saved now
+PART_GRACE = timedelta(days=1)  # a .part file this old is a write that never finished (a save takes seconds)
+USED_TTL_SECONDS = 300  # System health reads the recordings' size at most this often (it walks every file)
+_used_cache: dict = {}
 LOW_FREE_SHARE = 0.10
 LOW_FREE_BYTES = 5 * 1024**3
 
@@ -130,8 +133,8 @@ def remove(tenant_id: int, name: str) -> bool:
 
 
 def remove_later(tenant_id: int, names) -> Callable[[], None]:
-    """What to run once the call logs naming `names` are committed as deleted. A file it can't delete is found by
-    the daily sweep (no call log links to it any more) and tried again."""
+    """What to run once the call logs naming `names` are committed as deleted. A file it can't delete is logged and
+    stays (nothing deletes a recording just because no call log links to it)."""
     names = [n for n in names if n]
 
     def run() -> None:
@@ -141,7 +144,7 @@ def remove_later(tenant_id: int, names) -> Callable[[], None]:
 
 
 def remove_organisation(tenant_id: int) -> None:
-    """Delete a removed organisation's whole recordings folder. Logged, never raised; the daily sweep tries again."""
+    """Delete a removed organisation's whole recordings folder. Logged, never raised."""
     target = folder(tenant_id)  # int(tenant_id): never anywhere but a child of the recordings folder
     if not target.is_dir() or target.is_symlink():
         return
@@ -159,13 +162,20 @@ def storage_status() -> dict:
         where = where.parent
     usage = shutil.disk_usage(where)
     low = bool(usage.total) and (usage.free < usage.total * LOW_FREE_SHARE or usage.free < LOW_FREE_BYTES)
-    return {"used_bytes": used_bytes(), "free_bytes": usage.free, "low": low}
+    return {"used_bytes": _used_cached(), "free_bytes": usage.free, "low": low}
+
+
+def _used_cached() -> int:
+    key, at = settings.recordings_dir, time.monotonic()
+    if _used_cache.get("key") != key or at - _used_cache.get("at", float("-inf")) >= USED_TTL_SECONDS:
+        _used_cache.update(key=key, at=at, value=used_bytes())
+    return _used_cache["value"]
 
 
 def purge_expired(session_factory: Callable[[], Session], now: datetime | None = None) -> int:
     """The daily job: delete recordings older than their organisation's keep days, clearing the call log's link (the
-    call log stays), then any file no call log links to any more. A file the disk won't delete keeps its link and
-    is tried again next run. Returns how many recordings were deleted."""
+    call log stays), then half-written .part files. A file the disk won't delete keeps its link and is tried again
+    next run. Returns how many recordings were deleted."""
     from backend.database import utcnow
     from backend.models import CallLog, Tenant
 
@@ -191,55 +201,29 @@ def purge_expired(session_factory: Callable[[], Session], now: datetime | None =
                                .values(recording_name=None, recording_seconds=None, recording_note=None))
                     db.commit()
                 deleted += len(gone)
-    _sweep_orphans(session_factory)
+    _remove_half_written()
     if deleted:
         log.info("Call recording retention: deleted %s recordings", deleted)
     return deleted
 
 
-def _sweep_orphans(session_factory: Callable[[], Session]) -> None:
-    """Files left behind: a recording whose call log was deleted but whose file couldn't be, a half-written .part,
-    and the folder of an organisation that was removed. Only once ORPHAN_GRACE old, so a call being saved now keeps
-    its file."""
-    from backend.models import CallLog, Tenant
-
+def _remove_half_written() -> None:
+    """Delete .part files more than PART_GRACE old: writes that never finished (save() renames a whole one at once).
+    A .part is never linked to a call, so this needs no database, and never touches a recording."""
     root = Path(settings.recordings_dir)
     if not root.is_dir():
         return
-    before = time.time() - ORPHAN_GRACE.total_seconds()
-    with session_factory() as db:
-        tenants = set(db.scalars(select(Tenant.id)))
+    before = time.time() - PART_GRACE.total_seconds()
     for entry in sorted(root.iterdir()):
         if not entry.name.isdigit() or entry.is_symlink() or not entry.is_dir():
             continue
-        tenant_id = int(entry.name)
         try:
-            if tenant_id not in tenants:
-                if entry.stat().st_mtime < before:
-                    remove_organisation(tenant_id)
-                continue
-            old = {}
-            for file in entry.iterdir():
-                if file.is_symlink() or not file.is_file() or file.stat().st_mtime >= before:
-                    continue
-                if file.name.endswith(".part"):
-                    with suppress(OSError):
-                        file.unlink()
-                elif file.name.endswith(".opus.enc"):
-                    old[file.name.removesuffix(".opus.enc")] = file
+            for file in entry.glob("*.part"):
+                if not file.is_symlink() and file.is_file() and file.stat().st_mtime < before:
+                    file.unlink()
         except OSError as exc:
-            log.warning("Couldn't look through the call recordings of organisation %s (%s)", tenant_id,
+            log.warning("Couldn't clear half-written call recordings of organisation %s (%s)", entry.name,
                         exc.strerror or type(exc).__name__)
-            continue
-        names = list(old)
-        for start in range(0, len(names), BATCH_SIZE):
-            chunk = names[start:start + BATCH_SIZE]
-            with session_factory() as db:
-                linked = set(db.scalars(select(CallLog.recording_name).where(
-                    CallLog.tenant_id == tenant_id, CallLog.recording_name.in_(chunk))))
-            for name in chunk:
-                if name not in linked:
-                    remove(tenant_id, name)
 
 
 def decode(payload: str) -> tuple[bytes | None, str | None]:

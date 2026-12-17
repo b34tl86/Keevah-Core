@@ -41,7 +41,7 @@ def purge_expired(db: Session, now: datetime | None = None) -> dict[int, int]:
             db.execute(delete(Transcript).where(Transcript.call_log_id.in_(ids)))
             db.execute(delete(CallLog).where(CallLog.id.in_(ids)))
             db.commit()
-            # Their recordings (#32), once the rows are gone; one the disk refuses is found by the daily sweep.
+            # Their recordings (#32), once the rows are gone; one the disk refuses is logged.
             call_recording.remove_later(tenant.id, recordings)()
             count += len(ids)
         if count:

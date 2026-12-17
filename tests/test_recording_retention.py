@@ -119,30 +119,36 @@ def test_a_file_that_cant_be_deleted_keeps_its_link_and_is_tried_again_next_run(
     assert not stuck_path.exists()
 
 
-def test_a_file_no_call_log_links_to_is_removed_once_it_is_a_day_old(db, factory, tenant):
-    linked = recorded_call(db, tenant, 1)
-    orphan = call_recording.path(tenant.id, call_recording.save(tenant.id, b"left behind"))
-    fresh = call_recording.path(tenant.id, call_recording.save(tenant.id, b"a call being saved now"))
-    part = call_recording.folder(tenant.id) / f"{'cd' * 32}.part"
-    part.write_bytes(b"half written")
+@pytest.mark.parametrize("database", ["empty", "mismatched"])
+def test_a_wrong_database_never_costs_a_recording_and_only_old_part_files_go(db, factory, tenant, database):
+    """The job runs at start-up: started once against an empty or another database, it must leave every recording
+    alone, linked or not, of an organisation it knows or not. Only a half-written .part a day old goes."""
+    from backend.database import Base, get_engine
+
     day_old = time.time() - 2 * 86400
-    for path in (orphan, part, call_recording.path(tenant.id, linked.recording_name)):
+    unlinked = call_recording.path(tenant.id, call_recording.save(tenant.id, b"no call log names it"))
+    gone_org = call_recording.folder(tenant.id + 1000)
+    gone_org.mkdir(parents=True)
+    (gone_org / f"{'ab' * 32}.opus.enc").write_bytes(b"an organisation this database doesn't have")
+    old_part = call_recording.folder(tenant.id) / f"{'cd' * 32}.part"
+    old_part.write_bytes(b"half written")
+    new_part = call_recording.folder(tenant.id) / f"{'ef' * 32}.part"
+    new_part.write_bytes(b"being written now")
+    for path in (unlinked, gone_org / f"{'ab' * 32}.opus.enc", gone_org, old_part):
         os.utime(path, (day_old, day_old))
+    if database == "empty":
+        other = get_engine("sqlite://")
+        Base.metadata.create_all(other)
+        factory = sessionmaker(bind=other)
+    else:
+        tenant.call_recording_keep_days = 30
+        db.commit()
+        make_call_log(db, tenant, started_at=NOW - timedelta(days=400))  # old, but links no file
 
-    call_recording.purge_expired(factory, now=NOW)
+    assert call_recording.purge_expired(factory, now=NOW) == 0
 
-    assert not orphan.exists() and not part.exists()
-    assert fresh.exists() and on_disk(tenant, linked)
-
-
-def test_a_removed_organisations_leftover_folder_is_removed(db, factory, tenant):
-    leftover = call_recording.folder(tenant.id + 1000)
-    leftover.mkdir(parents=True)
-    (leftover / f"{'ab' * 32}.opus.enc").write_bytes(b"x")
-    day_old = time.time() - 2 * 86400
-    os.utime(leftover, (day_old, day_old))
-    call_recording.purge_expired(factory, now=NOW)
-    assert not leftover.exists()
+    assert unlinked.is_file() and (gone_org / f"{'ab' * 32}.opus.enc").is_file()
+    assert not old_part.exists() and new_part.is_file()
 
 
 # ------------------------------------------------------------------ whenever a call log goes, its recording goes
@@ -270,6 +276,33 @@ def test_a_restore_puts_recordings_back_where_the_recordings_folder_is(tmp_path)
     assert (target / "data" / "recordings" / "1" / f"{'ab' * 32}.opus.enc").read_bytes() == b"sealed recording"
 
 
+def test_a_restore_replaces_included_organisations_recordings_and_leaves_the_others_in_place(tmp_path):
+    from scripts import restore_backup
+    from tests.test_backup import NoStdin, restored_root
+
+    root = tmp_path / "live"
+    root.mkdir()
+    sources = _with_recordings(root, make_install(root), {1: True, 2: False})
+    plain = archive.build(_staging(tmp_path), sources=sources)
+    target = restored_root(tmp_path)
+    live = target / "data" / "recordings"
+    for tid in (1, 2):
+        (live / str(tid)).mkdir(parents=True)
+        (live / str(tid) / f"{'cd' * 32}.opus.enc").write_bytes(b"live recording %d" % tid)
+
+    code = restore_backup.main([str(plain), "--decrypted", "--apply", "--root", str(target)], stdin=NoStdin())
+
+    assert code == 0
+    # In the backup: replaced, its live folder set aside beside it.
+    assert sorted(p.name for p in (live / "1").iterdir()) == [f"{'ab' * 32}.opus.enc"]
+    (aside,) = live.glob("1.before-restore-*")
+    assert (aside / f"{'cd' * 32}.opus.enc").read_bytes() == b"live recording 1"
+    # Left out of backups: its live folder untouched, where retention and erasure find it.
+    assert sorted(p.name for p in (live / "2").iterdir()) == [f"{'cd' * 32}.opus.enc"]
+    assert not list(live.glob("2.before-restore-*"))
+    assert not list(live.parent.glob("recordings.before-restore-*"))  # the recordings folder itself never moves
+
+
 def test_moving_to_another_server_moves_recordings_to_its_key(tmp_path, monkeypatch):
     import dataclasses
     import io
@@ -338,6 +371,34 @@ def test_system_health_shows_recordings_storage_only_when_recording_is_on(super_
     body = super_admin_client.get("/api/system/status").json()
     check = next(c for c in body["checks"] if c["name"] == "recordings_storage")
     assert check["status"] == "warning"
+
+
+def test_the_dashboards_platform_status_shows_the_storage_line_while_recording_is_on(super_admin_client, db, tenant,
+                                                                                     monkeypatch):
+    def items():
+        body = super_admin_client.get("/api/dashboard/status").json()
+        return {item["name"]: item for item in body["items"]}
+
+    assert "recordings_storage" not in items()
+    tenant.call_recording_enabled = True
+    db.commit()
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: Usage(1000 * 2**30, 500 * 2**30, 500 * 2**30))
+    line = items()["recordings_storage"]
+    assert line["status"] == "ok" and "used" in line["detail"] and "free" in line["detail"]
+
+
+def test_the_storage_size_is_read_again_only_after_a_few_minutes(tenant, monkeypatch):
+    walks = []
+    monkeypatch.setattr(call_recording, "used_bytes", lambda tenant_id=None: walks.append(1) or 42)
+    clock = [1000.0]
+    monkeypatch.setattr(call_recording.time, "monotonic", lambda: clock[0])
+    call_recording._used_cache.clear()
+    assert call_recording.storage_status()["used_bytes"] == 42
+    call_recording.storage_status()
+    assert len(walks) == 1
+    clock[0] += call_recording.USED_TTL_SECONDS
+    call_recording.storage_status()
+    assert len(walks) == 2
 
 
 # ------------------------------------------------------------------ the scheduler

@@ -34,8 +34,9 @@ backup's) or an existing SQLite database, and the settings a file named .env (ke
 knowledge files, unsaved call records, waiting audio and call recordings are folders; none may be --root itself, sit
 inside another part, or sit inside Keevah's own code (backend/, frontend/, telephony/, scripts/, .git/, .venv/), the
 staging folder or the identity folder. Otherwise nothing is swapped in: every part stays in restore-staging, to be
-copied by hand. A backup's call recordings are only those of organisations that keep them in backups: the others'
-are set aside with the rest of the recordings folder.
+copied by hand. Call recordings come back per organisation: each organisation in the backup gets its recordings
+folder replaced (the old one set aside beside it); one the backup left out (it doesn't keep recordings in backups)
+keeps its live folder untouched.
 """
 import argparse
 import getpass
@@ -355,7 +356,22 @@ def plan(manifest: dict, root: Path, staging: Path) -> list[tuple[str, Path, Pat
             if other != part and _inside(dest, other_dest):
                 raise _refused(part, recorded_at[part], f"inside the {LABELS[other]} at {recorded_at[other]}",
                                staging)
-    return found
+    return _recordings_per_organisation(found)
+
+
+def _recordings_per_organisation(found: list[tuple[str, Path, Path]]) -> list[tuple[str, Path, Path]]:
+    """Call recordings come back one organisation at a time: each organisation in the backup gets its folder
+    replaced (the one it had set aside beside it, like any part); one the backup left out (it doesn't keep
+    recordings in backups) keeps its live folder where it is, still reached by retention and erasure."""
+    out = []
+    for part, staged, dest in found:
+        if part != "recordings":
+            out.append((part, staged, dest))
+            continue
+        if staged.is_dir() and not staged.is_symlink():
+            out.extend((part, org, dest / org.name) for org in sorted(staged.iterdir())
+                       if org.name.isdigit() and org.is_dir() and not org.is_symlink())
+    return out
 
 
 def _print_plan(parts: list[tuple[str, Path, Path]], applying: bool) -> None:
