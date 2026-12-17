@@ -146,7 +146,7 @@ function CallDetailSkeleton() {
   return (
     <div aria-busy="true" className="flex min-h-0 flex-1 flex-col">
       <SheetHeader className="border-b pr-12">
-        <SheetTitle className="sr-only">Loading call details</SheetTitle>
+        <SheetTitle tabIndex={-1} className="sr-only">Loading call details</SheetTitle>
         <SheetDescription className="sr-only">Loading…</SheetDescription>
         <div aria-hidden="true" className="space-y-2">
           <Skeleton className="h-6 w-48" />
@@ -330,7 +330,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
       <>
         <SheetHeader className="gap-1 border-b pe-12">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <SheetTitle className="text-lg font-semibold wrap-break-word">{call.caller_name || "Unknown caller"}</SheetTitle>
+            <SheetTitle tabIndex={-1} className="text-lg font-semibold wrap-break-word">{call.caller_name || "Unknown caller"}</SheetTitle>
             <DispositionBadge value={call.disposition} />
             {call.is_test && <TestBadge />}
             {call.kind === "meeting" && <MeetingBadge />}
@@ -390,7 +390,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
     <>
       <SheetHeader className="gap-1 border-b pr-12">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <SheetTitle className="text-lg font-semibold wrap-break-word">{call.caller_name || "Unknown caller"}</SheetTitle>
+          <SheetTitle tabIndex={-1} className="text-lg font-semibold wrap-break-word">{call.caller_name || "Unknown caller"}</SheetTitle>
           <DispositionBadge value={call.disposition} />
           {call.is_test && <TestBadge />}
             {call.kind === "meeting" && <MeetingBadge />}
@@ -479,7 +479,14 @@ function RecordingSection({
 function DetailSection({ title, children, headingId }: { title: string; children: ReactNode; headingId?: string }) {
   return (
     <section className="space-y-2">
-      <h3 id={headingId} className="text-sm font-semibold focus-visible:outline-none">{title}</h3>
+      <h3
+        id={headingId}
+        // A heading focus can be sent to (after a delete) says so with the app's usual ring.
+        tabIndex={headingId ? -1 : undefined}
+        className={cn("text-sm font-semibold", headingId && "rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50")}
+      >
+        {title}
+      </h3>
       {children}
     </section>
   );

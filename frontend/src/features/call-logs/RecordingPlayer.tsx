@@ -21,7 +21,6 @@ import { callLogKeys, deleteRecording, recordingUrl } from "./api";
 function focusAfterDelete() {
   const target = document.getElementById("recording-heading") ?? document.querySelector<HTMLElement>("[data-slot=sheet-title]");
   if (!target) return;
-  target.tabIndex = -1;
   target.focus();
 }
 

@@ -1921,6 +1921,8 @@ describe("SettingsPage: AI notice", () => {
     expect(puts[0]).toMatchObject({ call_recording_enabled: true });
     expect(screen.getByRole("checkbox", { name: "Record calls" })).not.toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Record calls" })).toHaveAccessibleDescription(message);
+    // The checkbox was set from code, so the page sends focus to it, by the message.
+    expect(screen.getByRole("checkbox", { name: "Record calls" })).toHaveFocus();
     expect(screen.queryByText("Your changes weren't saved")).not.toBeInTheDocument();
   });
 
@@ -1936,8 +1938,28 @@ describe("SettingsPage: AI notice", () => {
     await user.click(saveButton());
 
     expect(await screen.findByText(message)).toBeVisible();
-    expect(screen.getAllByText("Your changes weren't saved").length).toBeGreaterThan(0);
-    expect(within(screen.getByText(/needs fixing first/).closest("[role=alert]") as HTMLElement).getByRole("link", { name: "Voice and greeting" })).toHaveAttribute("href", "/settings/receptionist");
+    // One alert, with the message and the way to the page.
+    const alerts = screen.getAllByRole("alert");
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toHaveTextContent("Your changes weren't saved");
+    expect(alerts[0]).toHaveTextContent(message);
+    expect(within(alerts[0]!).getByRole("link", { name: "Voice and greeting" })).toHaveAttribute("href", "/settings/receptionist");
+  });
+
+  it("gives the message alone, no link, when the person can't open the page with the recording card", async () => {
+    const message =
+      "Turn off call recording before removing 'recorded' from the AI notice or switching the notice off: callers must be told while recording is on.";
+    mockTenantApi({ tenant: makeTenant({ call_recording_enabled: true }), put: () => HttpResponse.json({ detail: message }, { status: 422 }) });
+    const me = withCaps(makeMe("admin"), { remove: ["settings.reception", "recordings.manage"] });
+    const { user } = renderSettings({ me, page: "ai-notice" });
+    const notice = await screen.findByRole("textbox", { name: "AI notice" });
+    await user.click(notice);
+    await user.paste("Hello, you're through to the AI assistant. This call is transcribed.");
+    await user.click(saveButton());
+    expect(await screen.findByText(message)).toBeVisible();
+    const alerts = screen.getAllByRole("alert");
+    expect(alerts).toHaveLength(1);
+    expect(within(alerts[0]!).queryByRole("link")).not.toBeInTheDocument();
   });
 
   it("still sends any other refusal to the usual place", async () => {

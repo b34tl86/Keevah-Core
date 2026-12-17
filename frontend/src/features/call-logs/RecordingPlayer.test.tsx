@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { server } from "@/test/msw";
 import { renderPage } from "@/test/render";
@@ -43,5 +43,18 @@ describe("RecordingPlayer", () => {
     // While the question is open the page behind is hidden: this is its button.
     await user.click(screen.getByRole("button", { name: "Delete recording" }));
     await waitFor(() => expect(deletes).toEqual(["DELETE"]));
+  });
+
+  it("says it can't play, clears that when played again, and says it again on a second failure", () => {
+    renderPage(<RecordingPlayer callId={101} seconds={5} can={{ download: false, delete: false }} />);
+    const audio = screen.getByLabelText("Call recording");
+    const message = "This recording can't be played.";
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
+    fireEvent.error(audio);
+    expect(screen.getByText(message)).toBeVisible();
+    fireEvent.play(audio);
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
+    fireEvent.error(audio);
+    expect(screen.getByText(message)).toBeVisible();
   });
 });
