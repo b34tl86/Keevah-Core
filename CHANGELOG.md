@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.29.0] - 2026-12-17
+
+Every titled card gets the dark board header, and two My account text problems are fixed.
+
+### Changed — Titled cards have a board header
+
+- Every titled card on Settings, My account and the platform pages now has the dark title strip that tables already wear, with the title in the same small capitals. Nothing else moves, and no setting, field or wording changes. The page's first card, whose title is the page title, keeps its plain look.
+- My account: the Two-step tile's line now wraps instead of being cut off with an ellipsis, and the email in Profile sits on its own row so it no longer breaks in the middle of a word.
+
 ## [1.28.0] - 2026-12-16
 
 My account answers "is my account safe?" first, and Keeva keeps the language of the call.

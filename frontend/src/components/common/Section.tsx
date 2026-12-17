@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { cn } from "cn";
+import { BOARD_CARD, BOARD_DESCRIPTION, BOARD_HEADER, BOARD_TIP, BOARD_TITLE } from "@/components/common/board-head";
 import { InfoTip } from "@/components/common/InfoTip";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
@@ -26,13 +27,13 @@ export function Section({
 }) {
   const headingId = `${id}-heading`;
   return (
-    <Card id={id} role="region" aria-labelledby={headingId} className={cn("scroll-mt-20", className)}>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-1">
+    <Card id={id} role="region" aria-labelledby={headingId} className={cn("scroll-mt-20", BOARD_CARD, className)}>
+      <CardHeader className={BOARD_HEADER}>
+        <CardTitle className={cn("flex items-center gap-1", BOARD_TITLE)}>
           <h2 id={headingId}>{title}</h2>
-          {info && <InfoTip label={title}>{info}</InfoTip>}
+          {info && <InfoTip label={title} className={BOARD_TIP}>{info}</InfoTip>}
         </CardTitle>
-        {description && <CardDescription className="max-w-[65ch]">{description}</CardDescription>}
+        {description && <CardDescription className={cn("max-w-[65ch]", BOARD_DESCRIPTION)}>{description}</CardDescription>}
         {action && <CardAction>{action}</CardAction>}
       </CardHeader>
       <CardContent>{children}</CardContent>

@@ -123,10 +123,10 @@ export function ProfileSection() {
       </form>
 
       <dl className="mt-6 grid gap-x-6 gap-y-4 border-t pt-5 text-sm sm:grid-cols-3">
-        <div className="min-w-0 space-y-1 sm:col-span-3 md:col-span-1">
+        <div className="min-w-0 space-y-1 sm:col-span-3">
           <dt className="text-xs font-medium text-muted-foreground">Email</dt>
           <dd className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-            <span className="min-w-0 font-medium break-all">{me.email}</span>
+            <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{me.email}</span>
             <Button type="button" variant="outline" size="sm" onClick={() => setEmailOpen(true)}>
               Change email
             </Button>
