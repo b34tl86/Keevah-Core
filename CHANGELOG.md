@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Keeva can take notes until the meeting ends. Settings → Receptionist → Meetings has a new choice under "Longest time Keeva takes notes": "Until the meeting ends". It has no limit but a safety one of four hours.
+
 - In a meeting, Keeva introduces herself when someone says her name and asks her to: two short sentences saying she is the AI receptionist, that she is taking notes, and what she can do for them in the meeting. She is still silent otherwise.
 
 ## [1.30.2] - 2026-12-17

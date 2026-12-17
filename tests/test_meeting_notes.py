@@ -671,6 +671,7 @@ def test_the_notes_limit_is_kept_between_10_and_60_minutes():
     assert notes_seconds({"meetings_notes_minutes": 600}) == 60 * 60
     assert notes_seconds({}) == notes_seconds({"meetings_notes_minutes": "45"}) == 60 * 60
     assert notes_seconds({"meetings_notes_minutes": True}) == 60 * 60
+    assert notes_seconds({"meetings_notes_minutes": 0}) == 4 * 60 * 60  # until the meeting ends, with a safety limit
 
 
 # ------------------------------------------------------------------ her leg

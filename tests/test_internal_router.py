@@ -323,3 +323,6 @@ def test_internal_config_carries_notes_minutes(client, db, tenant):
     tenant.meetings_notes_minutes = 20
     db.commit()
     assert client.get(f"/internal/config/{tenant.id}", headers=SECRET).json()["meetings_notes_minutes"] == 20
+    tenant.meetings_notes_minutes = 0  # until the meeting ends: not turned back into 60
+    db.commit()
+    assert client.get(f"/internal/config/{tenant.id}", headers=SECRET).json()["meetings_notes_minutes"] == 0

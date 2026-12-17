@@ -37,7 +37,7 @@ from telephony.summary import Generator, gemini_generator, summarize_call, summa
 from telephony.warm_transfer import AsteriskTransferer
 
 log = logging.getLogger("telephony")
-NOTES_MAX_RESUMES = 12  # Keeva's notes run up to 60 minutes; Gemini moves a session on about every ten
+NOTES_MAX_RESUMES = 30  # Keeva's notes run up to four hours; Gemini moves a session on about every ten minutes
 
 
 def pick_sales_department(departments: dict[str, str]) -> str | None:

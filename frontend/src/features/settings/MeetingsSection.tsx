@@ -56,6 +56,7 @@ export function MeetingsSection({ form }: { form: UseFormReturn<SettingsValues> 
                 {n} minutes
               </option>
             ))}
+            <option value="0">Until the meeting ends</option>
           </NativeSelect>
         </Field>
       </div>

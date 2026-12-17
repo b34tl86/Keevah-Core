@@ -285,7 +285,14 @@ class TenantCreate(BaseModel):
 
 ReturnCallWindow = Literal[24, 48, 72]  # hours a missed outbound call can be returned within (#58)
 MeetingPeople = Annotated[int, Field(ge=3, le=10)]  # most people in one meeting (#57)
-MeetingNotesMinutes = Annotated[int, Field(ge=10, le=60)]  # longest Keeva takes notes in a meeting, in minutes (#57)
+def _notes_minutes(value: int) -> int:
+    if value != 0 and not 10 <= value <= 60:
+        raise ValueError("Use 10 to 60 minutes, or 0 for until the meeting ends.")
+    return value
+
+
+# Longest Keeva takes notes in a meeting, in minutes (#57); 0: until the meeting ends (a safety limit of four hours).
+MeetingNotesMinutes = Annotated[int, AfterValidator(_notes_minutes)]
 
 
 class TenantUpdate(BaseModel):
