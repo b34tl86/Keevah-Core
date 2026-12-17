@@ -47,7 +47,7 @@ describe("MeetingsSection", () => {
     const { user } = renderPage(<Harness tenant={tenant} />);
     const select = screen.getByRole("combobox", { name: "Longest time Keeva takes notes" });
     expect(select).toHaveValue("60");
-    expect(Array.from((select as HTMLSelectElement).options).map((o) => o.value)).toEqual(["10", "15", "20", "30", "45", "60"]);
+    expect(Array.from((select as HTMLSelectElement).options).map((o) => o.value)).toEqual(["10", "15", "20", "30", "45", "60", "0"]);
     await user.selectOptions(select, "20");
     await waitFor(() => expect(JSON.parse(screen.getByTestId("values").textContent!)).toMatchObject({ meetings_notes_minutes: "20" }));
     const latest = JSON.parse(screen.getByTestId("values").textContent!) as SettingsValues;

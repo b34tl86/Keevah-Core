@@ -131,3 +131,5 @@ def test_meetings_notes_minutes_save_and_bounds(admin_client, tenant):
         assert admin_client.put(f"/api/tenants/{tenant.id}", json={"meetings_notes_minutes": bad},
                                 headers=H).status_code == 422
     assert admin_client.get(f"/api/tenants/{tenant.id}").json()["meetings_notes_minutes"] == 30
+    resp = admin_client.put(f"/api/tenants/{tenant.id}", json={"meetings_notes_minutes": 0}, headers=H)
+    assert resp.status_code == 200 and resp.json()["meetings_notes_minutes"] == 0  # until the meeting ends

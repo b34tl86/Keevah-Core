@@ -675,7 +675,7 @@ export function makeSchema(isSuper: boolean) {
     return_calls_window_hours: z.enum(["24", "48", "72"]),
     meetings_enabled: z.boolean(),
     meetings_max_people: z.enum(["3", "4", "5", "6", "7", "8", "9", "10"]),
-    meetings_notes_minutes: z.enum(["10", "15", "20", "30", "45", "60"]),
+    meetings_notes_minutes: z.enum(["10", "15", "20", "30", "45", "60", "0"]),
     allow_live_transfer: z.boolean(),
     outside_line_prefix: z.string(), // checked below, only while dial-out is on (the field is hidden otherwise)
     hours_enabled: z.boolean(),
