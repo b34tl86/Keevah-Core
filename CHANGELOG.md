@@ -8,7 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [1.30.3] - 2026-12-17
 
-The log now says why a conference call rings nobody.
+One command fixes a conference call that rings nobody, and the log now says why.
+
+### Added
+
+- **`sudo bash scripts/fix-asterisk.sh` fixes an Asterisk that is missing what meetings and warm transfers need.** After an update, a hand-made `extensions.conf` can lack `[keevah-meeting]`, so a conference call rings nobody. The script adds `[keevah-consult]` and `[keevah-meeting]` if they are missing, gives Keevah's manager user `call,originate,system,reporting`, keeps a dated copy of every file it changes, reloads Asterisk and checks the result. `--check` only reports. It is safe to run again, and never edits a section you already have.
 
 ### Fixed
 
