@@ -12,6 +12,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Manage appointments** can be given to one person: Settings → Members → Edit → Extra access has a new switch, so an Owner or Admin can let a named member open Settings → Appointments (calendars, bookable hours, booking rules) without making a custom role. Everyone else stays without it, and it includes viewing the bookings list.
 - The built-in **Receptionist** role can now view the contact list and the appointments list (view only: editing contacts, and the Appointments settings page with its calendars, bookable hours and booking rules, stay with managers and admins). Receptionists no longer get a Settings entry in the sidebar just for Contacts and Blocked numbers: those two are under Directory. A custom role holding only those permissions is the same.
 
+### Changed
+
+- **Pressing 0 is now a switch, off by default.** Under Settings → Departments, "Let callers press 0 to reach a person" decides whether a caller pressing 0 is put through to the fallback extension. While it is off, pressing 0 does nothing and Keeva never mentions it, so a stray key can no longer send a caller to the fallback. Organisations that relied on press 0 need to turn it on.
+
 ## [1.29.0] - 2026-12-17
 
 Every titled card gets the dark board header, and two My account text problems are fixed.

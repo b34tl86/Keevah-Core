@@ -104,6 +104,7 @@ describe("buildPayload", () => {
     expect(Object.keys(buildPayload(values(), makeMe("manager"), makeTenant())).sort()).toEqual([
       "ai_fallback_extension",
       "allow_live_transfer",
+      "press_zero_enabled",
       "department_extensions",
       "department_options",
       "opening_hours",
@@ -168,6 +169,7 @@ describe("buildPayload", () => {
       wait_red_seconds: 60,
       dial_out_enabled: false,
       allow_live_transfer: false,
+      press_zero_enabled: false,
       return_calls_enabled: false,
       return_calls_window_hours: 48,
       meetings_enabled: false,

@@ -71,7 +71,7 @@ today:
 | Notifications | Email server (host, port, login, From address), test email to yourself | Platform (super admin, Settings → Email server) | Added |
 | Notifications | Failed emails in the audit log, on the dashboard's server status and in System health | Per organisation / platform | Added |
 | Call handling | Opening hours: when closed, the receptionist doesn't put callers through to departments or staff by name and tells them when it reopens (pressing 0, return calls and staff taking a live call still work) | Per organisation | Added |
-| Call handling | Press 0 for the fallback extension | Per organisation (its fallback extension) | Added |
+| Call handling | Press 0 for the fallback extension | Per organisation: Settings → Departments → "Let callers press 0 to reach a person" (off by default; needs the fallback extension) | Added |
 | Call handling | Agent ring time (25 s), longest call (30 min), silent-caller check-in (15 s) and hang-up (30 s more) | Per organisation | Added (Settings → Call timing) |
 | Reception view | A caller waiting on a transfer turns amber after `wait_amber_seconds` (30) and red after `wait_red_seconds` (60, always longer); the live call carries both, and `waiting_since` (set by the server when the call reaches "transferring", cleared when it leaves) | Per organisation | Added (Settings → Call timing, `settings.reception`) |
 | Users | Add, edit, role, deactivate, reactivate, reset password | Per organisation | Working (now audited) |
