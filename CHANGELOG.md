@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Call logs name a caller who is already a contact.** A call from a saved contact no longer shows "Unknown caller" when the caller did not give their name on that call: the list and the call detail show the contact name (including calls already logged), and new calls are stored under it. A name the caller gave on the call still wins, a number saved only as digits has no name to show, and a caller who asked not to be recorded is never named.
+
 ## [1.29.0] - 2026-12-17
 
 Every titled card gets the dark board header, and two My account text problems are fixed.
