@@ -6,9 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.30.3] - 2026-12-17
+
+The log now says why a conference call rings nobody.
+
 ### Fixed
 
 - When meetings can't ring anyone because `[keevah-meeting]` is missing from Asterisk's `extensions.conf`, the telephony log now says so, with the fix, instead of only noting that nobody answered.
+
+## [1.30.2] - 2026-12-17
+
+Send to… is on the live call window and panel of the dashboard.
+
+### Added
+
+- "Send to…" is on the live call window and the live calls panel, next to Take call, so an administrator can send a call on to a department or person from the dashboard as well as from Reception.
 
 ## [1.30.1] - 2026-12-17
 
