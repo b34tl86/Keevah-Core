@@ -224,6 +224,7 @@ _RECEPTIONIST_CAPS = frozenset({Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TR
                                 Cap.CALLS_TAKE_OVER, Cap.CALLS_TAKE,
                                 Cap.CALLS_MEETINGS,
                                 Cap.CALLS_BLOCK,  # they see the spam first (#35)
+                                Cap.CONTACTS_VIEW,  # the front desk looks callers up; viewing only, no edit or delete (#61)
                                 Cap.GUIDE_VIEW, Cap.GUIDE_ASK})
 _MANAGER_CAPS = _STAFF_CAPS | {Cap.SETTINGS_VIEW, Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_STAFF, Cap.SETTINGS_HOURS,
                                Cap.CALLS_TAKE_OVER,

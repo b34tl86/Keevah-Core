@@ -8,7 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added — Directory in the sidebar
 
-- Reception in the sidebar now has a **Directory** heading with Contacts, Staff directory and Blocked numbers indented under it, so they are one click away instead of inside Settings. Each shows only to people who can open it, the heading shows while any of them does, and on a phone they are listed on the More page. The pages themselves, and where they also appear in Settings, are unchanged.
+- Reception in the sidebar now has a **Directory** heading with Staff directory, Contacts and Blocked numbers indented under it, so they are one click away instead of inside Settings. Each shows only to people who can open it, the heading shows while any of them does, and on a phone they are listed on the More page. The pages themselves, and where they also appear in Settings, are unchanged.
+- The built-in **Receptionist** role can now view the contact list (view only; editing and deleting stay with managers and admins). Receptionists no longer get a Settings entry in the sidebar just for Contacts and Blocked numbers: those two are under Directory. A custom role holding only those permissions is the same.
 
 ## [1.29.0] - 2026-12-17
 

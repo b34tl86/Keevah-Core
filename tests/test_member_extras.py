@@ -177,10 +177,10 @@ def test_meeting_caps_are_grantable_extras(owner_client, db, tenant, staff):
     assert {"calls.meetings", "calls.meetings_outside"} <= set(resp.json()["capabilities"])
 
 
-def test_built_ins_get_none_of_the_extras_but_help_meetings_and_the_staff_list_for_managers():
+def test_built_ins_get_none_of_the_extras_but_help_meetings_contacts_for_the_front_desk_and_the_staff_list_for_managers():
     help_caps = {Cap.GUIDE_VIEW, Cap.GUIDE_ASK}  # every built-in role holds both help caps
     assert ROLE_CAPS["staff"] & set(PERSON_GRANTABLE) == help_caps, "staff"
-    assert ROLE_CAPS["receptionist"] & set(PERSON_GRANTABLE) == help_caps | {Cap.CALLS_MEETINGS}, "receptionist"
+    assert ROLE_CAPS["receptionist"] & set(PERSON_GRANTABLE) == help_caps | {Cap.CALLS_MEETINGS, Cap.CONTACTS_VIEW}, "receptionist"
     assert ROLE_CAPS["manager"] & set(PERSON_GRANTABLE) == help_caps | {
         Cap.SETTINGS_STAFF, Cap.CALLS_MEETINGS, Cap.CALLS_MEETINGS_OUTSIDE}, "manager"
     assert BUILTIN_ROLES["admin"].caps >= set(PERSON_GRANTABLE) <= BUILTIN_ROLES["owner"].caps

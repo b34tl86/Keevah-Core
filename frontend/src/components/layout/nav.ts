@@ -54,6 +54,12 @@ export const SETTINGS_CAPS: readonly Capability[] = [
 const STAFF_PAGE_CAPS: readonly Capability[] = ["settings.view", "settings.staff", "settings.sharing"];
 const DIRECTORY_PATHS = ["/settings/contacts", "/settings/staff", "/settings/blocked-numbers"] as const;
 
+/** What puts Settings in the sidebar. Contacts and Blocked numbers have their own place under Directory, so holding
+ * only those two doesn't add a Settings entry (the /settings routes still open for them). */
+export const NAV_SETTINGS_CAPS: readonly Capability[] = SETTINGS_CAPS.filter(
+  (cap) => cap !== "contacts.view" && cap !== "calls.block",
+);
+
 export function navItemVisible(item: NavItem, me: Me): boolean {
   if (item.children) return item.children.some((child) => navItemVisible(child, me));
   if (item.superOnly && !me.is_super_admin) return false;
@@ -78,8 +84,8 @@ export const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
         label: "Directory",
         icon: BookUserIcon,
         children: [
-          { to: "/settings/contacts", label: "Contacts", icon: BookUserIcon, cap: "contacts.view" },
           { to: "/settings/staff", label: "Staff directory", icon: UsersRoundIcon, cap: STAFF_PAGE_CAPS },
+          { to: "/settings/contacts", label: "Contacts", icon: BookUserIcon, cap: "contacts.view" },
           { to: "/settings/blocked-numbers", label: "Blocked numbers", icon: BanIcon, cap: "calls.block" },
         ],
       },
@@ -88,7 +94,7 @@ export const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
   {
     label: "Manage",
     items: [
-      { to: "/settings", label: "Settings", icon: SlidersHorizontalIcon, cap: SETTINGS_CAPS, except: DIRECTORY_PATHS },
+      { to: "/settings", label: "Settings", icon: SlidersHorizontalIcon, cap: NAV_SETTINGS_CAPS, except: DIRECTORY_PATHS },
       { to: "/audit", label: "Audit log", icon: ScrollTextIcon, cap: "audit.view" },
       { to: "/system", label: "System health", icon: ActivityIcon, superOnly: true },
       { to: "/about", label: "About Keevah", icon: BookOpenIcon, cap: "guide.view" },

@@ -26,7 +26,7 @@ from the database (the dashboard only hides what you can't use):
 | Owner | Everything in their organisation, including its other Owners. Every organisation keeps at least one active Owner. |
 | Admin | Everything in their organisation except managing Owners. |
 | Manager | Dashboard and calls (with export), departments, opening hours and knowledge; reads the reception settings; takes live calls. Can't manage people, see usage, run Setup or read the audit log. |
-| Receptionist | Dashboard, live calls, call logs and transcripts, marking messages returned; takes a live call to their own extension or sends it to the fallback. No settings, people, knowledge or usage, and no export. |
+| Receptionist | Dashboard, live calls, call logs and transcripts, marking messages returned; takes a live call to their own extension or sends it to the fallback; sees the contact list (view only) and the blocked numbers. No settings, people, knowledge or usage, and no export. |
 | Staff | Dashboard and calls, and marking messages returned. Export is off by default. |
 | The organisation's own roles | Whatever their Owners and Admins tick under Settings → Roles & permissions (see "Roles and permissions"). |
 

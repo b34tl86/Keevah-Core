@@ -43,10 +43,19 @@ describe("NAV_GROUPS", () => {
     expect(labels(makeMe("receptionist"))).toContain("About Keevah");
   });
 
-  it("opens Settings for someone who can only use Contacts", () => {
+  it("leaves Settings out for someone whose only settings pages are Contacts or Blocked numbers", () => {
     const contactsOnly = withCaps(makeMe("staff"), { add: ["contacts.view"] });
-    expect(labels(contactsOnly)).toContain("Settings");
+    expect(labels(contactsOnly)).not.toContain("Settings");
+    expect(directory(contactsOnly)).toEqual(["Contacts"]);
     expect(labels(makeMe("staff"))).not.toContain("Settings");
+    expect(labels(makeMe("manager"))).toContain("Settings");
+  });
+
+  it("gives the front desk (Receptionist) the contact list and blocked numbers, but no Settings or Staff directory", () => {
+    const me = makeMe("receptionist");
+    expect(labels(me)).not.toContain("Settings");
+    expect(labels(me)).toContain("Directory");
+    expect(directory(me)).toEqual(["Contacts", "Blocked numbers"]);
   });
 });
 
@@ -55,14 +64,14 @@ describe("Directory", () => {
     const reception = NAV_GROUPS.find((g) => g.label === "Reception")!;
     const parent = reception.items.find((i) => i.label === "Directory")!;
     expect(parent.children!.map((c) => [c.label, c.to])).toEqual([
-      ["Contacts", "/settings/contacts"],
       ["Staff directory", "/settings/staff"],
+      ["Contacts", "/settings/contacts"],
       ["Blocked numbers", "/settings/blocked-numbers"],
     ]);
   });
 
   it("shows each page to the people who can open it, and the heading while any one is shown", () => {
-    expect(directory(makeMe("owner"))).toEqual(["Contacts", "Staff directory", "Blocked numbers"]);
+    expect(directory(makeMe("owner"))).toEqual(["Staff directory", "Contacts", "Blocked numbers"]);
     const bare = withCaps(makeMe("staff"), { remove: ["contacts.view", "calls.block", "settings.view", "settings.staff", "settings.sharing"] });
     expect(directory(bare)).toEqual([]);
     expect(labels(bare)).not.toContain("Directory");
@@ -73,7 +82,7 @@ describe("Directory", () => {
 
   it("is listed flat on the phone, in Reception", () => {
     const reception = moreItems(makeMe("owner")).find((g) => g.label === "Reception")!;
-    expect(reception.items.map((i) => i.label)).toEqual(["Reception", "Appointments", "Reports", "Contacts", "Staff directory", "Blocked numbers"]);
+    expect(reception.items.map((i) => i.label)).toEqual(["Reception", "Appointments", "Reports", "Staff directory", "Contacts", "Blocked numbers"]);
   });
 
   it("leaves Settings unmarked on the three pages that moved to the sidebar", () => {
@@ -93,7 +102,7 @@ describe("phoneTabs and moreItems", () => {
   });
 
   it("lists what the tabs leave out, then My account", () => {
-    expect(moreLabels(makeMe("owner"))).toEqual(["Reception", "Appointments", "Reports", "Contacts", "Staff directory", "Blocked numbers", "Settings", "Audit log", "About Keevah", "My account"]);
+    expect(moreLabels(makeMe("owner"))).toEqual(["Reception", "Appointments", "Reports", "Staff directory", "Contacts", "Blocked numbers", "Settings", "Audit log", "About Keevah", "My account"]);
   });
 
   it("lists About Keevah on a phone's More page only with guide.view", () => {
