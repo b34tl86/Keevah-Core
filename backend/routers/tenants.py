@@ -403,6 +403,11 @@ def update_tenant(
     if changes.get("call_recording_excluded_departments") and (
             set(tenant.call_recording_excluded_departments) - set(tenant.department_extensions or {})):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, UNKNOWN_RECORDING_DEPARTMENT)
+    # Recording is never on without the caller being told: judged on the state after this update, so one request may
+    # turn recording off and reword the notice, or turn it on with its new wording.
+    if tenant.call_recording_enabled and ({"ai_notice_template", "ai_notice_enabled"} & set(changes)) and (
+            not tenant.ai_notice_enabled or not ai_notice.says_recorded(ai_notice.render(tenant))):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, call_recording.KEEP_NOTICE)
     if changes.get("call_recording_enabled") is True and (
             problem := call_recording.problem(tenant, shutil.which("ffmpeg") is not None)):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, problem)

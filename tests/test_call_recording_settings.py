@@ -102,3 +102,42 @@ def test_the_telephony_config_carries_recording(client, admin_client, db, tenant
     config = client.get(f"/internal/config/{tenant.id}", headers=SECRET).json()
     assert config["recording"] == {"enabled": True, "excluded_departments": ["support"]}
     assert db.get(Tenant, tenant.id).call_recording_in_backups is True
+
+
+# ---- the notice keeps saying "recorded" while recording is on
+TRANSCRIBED = "Hello, you're through to the AI assistant at {organisation}. This call is transcribed."
+STILL_RECORDED = "Hello from the AI assistant at {organisation}. Calls are recorded."
+
+
+@pytest.fixture
+def recording_on(admin_client, tenant, with_ffmpeg):
+    assert put(admin_client, tenant, {"ai_notice_template": RECORDED}).status_code == 200
+    assert put(admin_client, tenant, {"call_recording_enabled": True}).status_code == 200
+
+
+def _refused(resp):
+    detail = resp.json()["detail"]
+    return resp.status_code == 422 and "recording" in detail and "notice" in detail
+
+
+def test_with_recording_on_rewording_the_notice_without_recorded_is_refused(admin_client, tenant, recording_on):
+    assert _refused(put(admin_client, tenant, {"ai_notice_template": TRANSCRIBED}))
+    assert _refused(put(admin_client, tenant, {"ai_notice_template": ""}))  # the default says only transcribed
+
+
+def test_with_recording_on_switching_the_notice_off_is_refused(admin_client, tenant, recording_on):
+    assert _refused(put(admin_client, tenant, {"ai_notice_enabled": False}))
+
+
+def test_with_recording_on_a_wording_that_still_says_recorded_is_accepted(admin_client, tenant, recording_on):
+    assert put(admin_client, tenant, {"ai_notice_template": STILL_RECORDED}).status_code == 200
+
+
+def test_one_request_may_turn_recording_off_and_drop_recorded(admin_client, db, tenant, recording_on):
+    resp = put(admin_client, tenant, {"call_recording_enabled": False, "ai_notice_template": TRANSCRIBED})
+    assert resp.status_code == 200 and resp.json()["call_recording_enabled"] is False
+
+
+def test_one_request_may_turn_recording_on_with_a_new_wording(admin_client, tenant, with_ffmpeg):
+    resp = put(admin_client, tenant, {"call_recording_enabled": True, "ai_notice_template": RECORDED})
+    assert resp.status_code == 200 and resp.json()["call_recording_enabled"] is True
