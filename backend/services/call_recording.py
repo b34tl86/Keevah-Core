@@ -38,6 +38,7 @@ MAX_BYTES = 60 * 1024 * 1024  # a recording bigger than this is dropped; the cal
 TOO_BIG_NOTE = "too big to keep"
 BAD_DATA_NOTE = "recording unreadable"
 NOTE_MAX = 120
+MAX_SECONDS = 86400
 _HEX = frozenset("0123456789abcdef")
 
 
@@ -111,8 +112,9 @@ def seconds_of(opus: bytes, fallback: int) -> int:
     at = opus.rfind(b"OggS")
     if at >= 0 and len(opus) >= at + 14:
         granule = struct.unpack_from("<q", opus, at + 6)[0]
-        if granule > 0:
-            return round(granule / 48000)
+        seconds = round(granule / 48000) if granule > 0 else 0
+        if 0 < seconds <= MAX_SECONDS:  # the granule is the sender's word: an absurd one is not believed
+            return seconds
     return fallback
 
 

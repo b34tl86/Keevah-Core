@@ -247,19 +247,19 @@ def ingest_call(db: Session, tenant_id: int, data: CallLogIngest) -> tuple[CallL
     call_blocking.assess_spam(db, tenant, log, said_anything=any(
         t.speaker.value == "caller" and t.text.strip() for t in data.transcripts))
     stored = None if private else _keep_recording(log, tenant_id, data)
-    db.add(log)
-    call_tally.record(db, tenant, log)
-    if not log.is_test and not private:
-        for question in data.unanswered_questions:  # same transaction as the call; replays returned above
-            knowledge_questions.record(db, tenant_id, question, data.disposition.value)
-    if test is not None:
-        db.flush()  # the call's id, for the test
-        test_calls.finish(db, test, log)
-    if not private:
-        _remember_caller(db, tenant_id, log)
     try:
+        db.add(log)
+        call_tally.record(db, tenant, log)
+        if not log.is_test and not private:
+            for question in data.unanswered_questions:  # same transaction as the call; replays returned above
+                knowledge_questions.record(db, tenant_id, question, data.disposition.value)
+        if test is not None:
+            db.flush()  # the call's id, for the test
+            test_calls.finish(db, test, log)
+        if not private:
+            _remember_caller(db, tenant_id, log)
         db.commit()
-    except Exception:
+    except BaseException:  # nothing was saved: the recording must not outlive the call's record
         if stored:
             call_recording.delete(tenant_id, stored)
         raise

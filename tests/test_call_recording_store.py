@@ -164,3 +164,44 @@ def test_the_telephony_client_gives_a_recording_ingest_time_to_upload():
     asyncio.run(run())
     assert seen[0]["write"] == 5.0
     assert seen[1]["write"] == RECORDING_INGEST_TIMEOUT.write >= 60
+
+
+def test_an_absurd_granule_falls_back_to_the_calls_duration(client, db, tenant):
+    huge = b"OggS" + b"\x00\x04" + struct.pack("<q", 2**62) + b"\x00" * 40
+    call = _saved(client, db, tenant, recording=_b64(huge), duration_seconds=42)
+    assert call.recording_seconds == 42
+    assert call_recording.seconds_of(huge[:10], 7) == 7
+
+
+def test_a_failure_before_the_commit_leaves_no_file_behind(client, tenant, monkeypatch):
+    from backend.services import call_service
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("tally broke")
+
+    monkeypatch.setattr(call_service.call_tally, "record", boom)
+    from fastapi.testclient import TestClient
+    resp = TestClient(client.app, raise_server_exceptions=False).post(
+        f"/internal/calls/ingest?tenant_id={tenant.id}", headers=SECRET,
+        json=_ingest_payload(recording=_b64(_ogg())))
+    assert resp.status_code == 500
+    assert call_recording.used_bytes() == 0
+
+
+def test_save_removes_its_part_file_when_the_write_fails(tenant, monkeypatch):
+    monkeypatch.setattr(call_recording, "encrypt_bytes", lambda data: data)
+    real = call_recording.Path.replace
+
+    def fail(self, target):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(call_recording.Path, "replace", fail)
+    with pytest.raises(OSError):
+        call_recording.save(tenant.id, _ogg())
+    monkeypatch.setattr(call_recording.Path, "replace", real)
+    assert list(call_recording.folder(tenant.id).iterdir()) == []
+
+
+def test_an_overlong_note_is_cut_to_120_characters(client, db, tenant):
+    call = _saved(client, db, tenant, recording_note="n" * 300)
+    assert call.recording_note == "n" * 120
