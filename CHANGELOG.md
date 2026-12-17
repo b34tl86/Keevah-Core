@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added — Directory in the sidebar
+
+- Reception in the sidebar now has a **Directory** heading with Contacts, Staff directory and Blocked numbers indented under it, so they are one click away instead of inside Settings. Each shows only to people who can open it, the heading shows while any of them does, and on a phone they are listed on the More page. The pages themselves, and where they also appear in Settings, are unchanged.
+
 ## [1.29.0] - 2026-12-17
 
 Every titled card gets the dark board header, and two My account text problems are fixed.

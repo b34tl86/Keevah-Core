@@ -10,13 +10,19 @@ const labels = (me: Me) =>
 
 const switchedOff = (me: Me): Me => ({ ...me, active: me.active && { ...me.active, appointments_enabled: false } });
 
+const directory = (me: Me) =>
+  NAV_GROUPS.flatMap((g) => g.items)
+    .find((i) => i.label === "Directory")!
+    .children!.filter((c) => navItemVisible(c, me))
+    .map((c) => c.label);
+
 describe("NAV_GROUPS", () => {
   it("shows each person what their capabilities allow", () => {
-    expect(labels(makeMe("super_admin"))).toEqual(["Group dashboard", "Call logs", "Appointments", "Reports", "Settings", "Audit log", "System health", "About Keevah"]);
-    expect(labels(makeMe("owner"))).toEqual(["Overview", "Reception", "Call logs", "Appointments", "Reports", "Settings", "Audit log", "About Keevah"]);
-    expect(labels(makeMe("admin"))).toEqual(["Overview", "Reception", "Call logs", "Appointments", "Reports", "Settings", "Audit log", "About Keevah"]);
+    expect(labels(makeMe("super_admin"))).toEqual(["Group dashboard", "Call logs", "Appointments", "Reports", "Directory", "Settings", "Audit log", "System health", "About Keevah"]);
+    expect(labels(makeMe("owner"))).toEqual(["Overview", "Reception", "Call logs", "Appointments", "Reports", "Directory", "Settings", "Audit log", "About Keevah"]);
+    expect(labels(makeMe("admin"))).toEqual(["Overview", "Reception", "Call logs", "Appointments", "Reports", "Directory", "Settings", "Audit log", "About Keevah"]);
     // Appointments is its own permission now: a Manager or Staff member needs View appointments.
-    expect(labels(makeMe("manager"))).toEqual(["Overview", "Reception", "Call logs", "Reports", "Settings", "About Keevah"]);
+    expect(labels(makeMe("manager"))).toEqual(["Overview", "Reception", "Call logs", "Reports", "Directory", "Settings", "About Keevah"]);
     expect(labels(makeMe("staff"))).toEqual(["Overview", "Reception", "Call logs", "About Keevah"]);
   });
 
@@ -44,6 +50,38 @@ describe("NAV_GROUPS", () => {
   });
 });
 
+describe("Directory", () => {
+  it("sits in Reception with Contacts, Staff directory and Blocked numbers under it", () => {
+    const reception = NAV_GROUPS.find((g) => g.label === "Reception")!;
+    const parent = reception.items.find((i) => i.label === "Directory")!;
+    expect(parent.children!.map((c) => [c.label, c.to])).toEqual([
+      ["Contacts", "/settings/contacts"],
+      ["Staff directory", "/settings/staff"],
+      ["Blocked numbers", "/settings/blocked-numbers"],
+    ]);
+  });
+
+  it("shows each page to the people who can open it, and the heading while any one is shown", () => {
+    expect(directory(makeMe("owner"))).toEqual(["Contacts", "Staff directory", "Blocked numbers"]);
+    const bare = withCaps(makeMe("staff"), { remove: ["contacts.view", "calls.block", "settings.view", "settings.staff", "settings.sharing"] });
+    expect(directory(bare)).toEqual([]);
+    expect(labels(bare)).not.toContain("Directory");
+    const blockOnly = withCaps(bare, { add: ["calls.block"] });
+    expect(directory(blockOnly)).toEqual(["Blocked numbers"]);
+    expect(labels(blockOnly)).toContain("Directory");
+  });
+
+  it("is listed flat on the phone, in Reception", () => {
+    const reception = moreItems(makeMe("owner")).find((g) => g.label === "Reception")!;
+    expect(reception.items.map((i) => i.label)).toEqual(["Reception", "Appointments", "Reports", "Contacts", "Staff directory", "Blocked numbers"]);
+  });
+
+  it("leaves Settings unmarked on the three pages that moved to the sidebar", () => {
+    const settings = NAV_GROUPS.flatMap((g) => g.items).find((i) => i.label === "Settings")!;
+    expect(settings.except).toEqual(["/settings/contacts", "/settings/staff", "/settings/blocked-numbers"]);
+  });
+});
+
 describe("phoneTabs and moreItems", () => {
   const tabLabels = (me: Me) => phoneTabs(me).map((t) => t.label);
   const moreLabels = (me: Me) => moreItems(me).flatMap((g) => g.items.map((i) => i.label));
@@ -55,7 +93,7 @@ describe("phoneTabs and moreItems", () => {
   });
 
   it("lists what the tabs leave out, then My account", () => {
-    expect(moreLabels(makeMe("owner"))).toEqual(["Reception", "Appointments", "Reports", "Settings", "Audit log", "About Keevah", "My account"]);
+    expect(moreLabels(makeMe("owner"))).toEqual(["Reception", "Appointments", "Reports", "Contacts", "Staff directory", "Blocked numbers", "Settings", "Audit log", "About Keevah", "My account"]);
   });
 
   it("lists About Keevah on a phone's More page only with guide.view", () => {

@@ -1,12 +1,15 @@
 import {
   ActivityIcon,
+  BanIcon,
   BookOpenIcon,
+  BookUserIcon,
   CalendarCheckIcon,
   ChartColumnIcon,
   LayoutDashboardIcon,
   ListIcon,
   ScrollTextIcon,
   UserRoundIcon,
+  UsersRoundIcon,
   SlidersHorizontalIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -25,6 +28,10 @@ export interface NavItem {
   membersOnly?: boolean;
   /** Exact match only (the dashboard is "/", which prefixes everything). */
   end?: boolean;
+  /** A heading over indented pages rather than a page itself. Shown while any one of them is. */
+  children?: NavItem[];
+  /** Paths under this item that belong to another item, so it isn't marked as the current page for them. */
+  except?: readonly string[];
 }
 
 /** Settings opens for anyone who can use one of its organisation pages. */
@@ -43,7 +50,12 @@ export const SETTINGS_CAPS: readonly Capability[] = [
   "calls.block", // Blocked numbers (issue #35): receptionists unblock here
 ];
 
+/** Who can open the Staff directory page (the same caps its route asks for). */
+const STAFF_PAGE_CAPS: readonly Capability[] = ["settings.view", "settings.staff", "settings.sharing"];
+const DIRECTORY_PATHS = ["/settings/contacts", "/settings/staff", "/settings/blocked-numbers"] as const;
+
 export function navItemVisible(item: NavItem, me: Me): boolean {
+  if (item.children) return item.children.some((child) => navItemVisible(child, me));
   if (item.superOnly && !me.is_super_admin) return false;
   if (item.membersOnly && me.is_super_admin) return false;
   if (item.cap === undefined) return true;
@@ -60,12 +72,23 @@ export const NAV_GROUPS: Array<{ label: string; items: NavItem[] }> = [
       { to: "/call-logs", label: "Call logs", icon: ListIcon, cap: "calls.view" },
       { to: "/appointments", label: "Appointments", icon: CalendarCheckIcon, cap: "appointments.view" },
       { to: "/reports", label: "Reports", icon: ChartColumnIcon, cap: "reports.view" },
+      {
+        // The pages stay where they are in Settings; this is a way in from the sidebar.
+        to: "/settings/contacts",
+        label: "Directory",
+        icon: BookUserIcon,
+        children: [
+          { to: "/settings/contacts", label: "Contacts", icon: BookUserIcon, cap: "contacts.view" },
+          { to: "/settings/staff", label: "Staff directory", icon: UsersRoundIcon, cap: STAFF_PAGE_CAPS },
+          { to: "/settings/blocked-numbers", label: "Blocked numbers", icon: BanIcon, cap: "calls.block" },
+        ],
+      },
     ],
   },
   {
     label: "Manage",
     items: [
-      { to: "/settings", label: "Settings", icon: SlidersHorizontalIcon, cap: SETTINGS_CAPS },
+      { to: "/settings", label: "Settings", icon: SlidersHorizontalIcon, cap: SETTINGS_CAPS, except: DIRECTORY_PATHS },
       { to: "/audit", label: "Audit log", icon: ScrollTextIcon, cap: "audit.view" },
       { to: "/system", label: "System health", icon: ActivityIcon, superOnly: true },
       { to: "/about", label: "About Keevah", icon: BookOpenIcon, cap: "guide.view" },
@@ -96,7 +119,9 @@ export function phoneTabs(me: Me): PhoneTab[] {
 export function moreItems(me: Me): Array<{ label: string; items: NavItem[] }> {
   const groups = NAV_GROUPS.map((g) => ({
     label: g.label,
-    items: g.items.filter((i) => i.to !== "/" && i.to !== "/call-logs" && navItemVisible(i, me)),
+    items: g.items
+      .filter((i) => i.to !== "/" && i.to !== "/call-logs" && navItemVisible(i, me))
+      .flatMap((i) => (i.children ? i.children.filter((child) => navItemVisible(child, me)) : [i])),
   })).filter((g) => g.items.length > 0);
   return [...groups, { label: "Account", items: [{ to: "/account", label: "My account", icon: UserRoundIcon }] }];
 }
