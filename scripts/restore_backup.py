@@ -31,9 +31,11 @@ and id), and the backup's private key.
 Where each part goes back to comes from the manifest, which nothing signs, so it's checked too, and printed before
 anything moves: the database must be a .db file, the file DATABASE_URL names (in this folder's .env or the
 backup's) or an existing SQLite database, and the settings a file named .env (keevah.env in the packaged app); the
-knowledge files, unsaved call records and waiting audio are folders; none may be --root itself, sit inside another
-part, or sit inside Keevah's own code (backend/, frontend/, telephony/, scripts/, .git/, .venv/), the staging folder or
-the identity folder. Otherwise nothing is swapped in: every part stays in restore-staging, to be copied by hand.
+knowledge files, unsaved call records, waiting audio and call recordings are folders; none may be --root itself, sit
+inside another part, or sit inside Keevah's own code (backend/, frontend/, telephony/, scripts/, .git/, .venv/), the
+staging folder or the identity folder. Otherwise nothing is swapped in: every part stays in restore-staging, to be
+copied by hand. A backup's call recordings are only those of organisations that keep them in backups: the others'
+are set aside with the rest of the recordings folder.
 """
 import argparse
 import getpass
@@ -72,8 +74,8 @@ JOURNAL = "restore-journal.json"
 DEFAULT_BACKEND_URL = "http://127.0.0.1:8000"
 KEY_PREFIX = "AGE-SECRET-KEY-1"
 ENV_NAMES = (".env", server_identity.PACKAGED_ENV)
-LABELS = {"database": "database", "env": ".env", "knowledge": "knowledge files", "failed_ingest": "unsaved call records",
-          "waiting_audio": "waiting audio"}
+LABELS = {"database": "database", "env": ".env", "knowledge": "knowledge files",
+          "failed_ingest": "unsaved call records", "waiting_audio": "waiting audio", "recordings": "call recordings"}
 # A backup never puts anything here (compared without case: a Mac's disk doesn't tell Backend/ from backend/).
 NEVER_UNDER = ("backend", "frontend", "telephony", "scripts", ".git", ".venv", STAGING)
 
@@ -227,6 +229,7 @@ def prepare(staging: Path, manifest: dict, root: Path, identities: list | None) 
                                    "saved data to this server's key. Restore the .age file and paste the key.")
             counts = rekey.rekey_database(staging / MEMBERS["database"], old_key, new_key)
             moved_files = rekey.rekey_files(staging / MEMBERS["knowledge"], old_key, new_key)
+            moved_files += rekey.rekey_files(staging / MEMBERS["recordings"], old_key, new_key)  # #32, same key
             decision.update(moved=counts["moved"] + moved_files, left=counts["left"])
         decision["env"] = "keep"
         decision["secrets"] = "left behind"

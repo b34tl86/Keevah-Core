@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from backend.database import utcnow
 from backend.models import CallLog, Contact, Tenant, Transcript
 from backend.models.contact import SOURCE_CALL
-from backend.services import audit_service
+from backend.services import audit_service, call_recording
 from backend.services.reports import exports
 
 log = logging.getLogger(__name__)
@@ -36,9 +36,13 @@ def purge_expired(db: Session, now: datetime | None = None) -> dict[int, int]:
             CallLog.tenant_id == tenant.id, CallLog.started_at < now - timedelta(days=tenant.retention_days))
         count = 0
         while ids := db.scalars(expired.limit(BATCH_SIZE)).all():
+            recordings = db.scalars(select(CallLog.recording_name).where(
+                CallLog.id.in_(ids), CallLog.recording_name.is_not(None))).all()
             db.execute(delete(Transcript).where(Transcript.call_log_id.in_(ids)))
             db.execute(delete(CallLog).where(CallLog.id.in_(ids)))
             db.commit()
+            # Their recordings (#32), once the rows are gone; one the disk refuses is found by the daily sweep.
+            call_recording.remove_later(tenant.id, recordings)()
             count += len(ids)
         if count:
             audit_service.record(db, "call_logs.purged", tenant_id=tenant.id,

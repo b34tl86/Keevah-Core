@@ -428,7 +428,8 @@ def _data_size(sources: archive.Sources) -> int:
     paths = [sources.database, sources.database.with_name(sources.database.name + "-wal")]
     if sources.env_file is not None:
         paths.append(sources.env_file)
-    for folder in (sources.knowledge, sources.failed_ingest, sources.waiting_audio):
+    # Every organisation's recordings, kept in backups or not: an estimate on the safe side.
+    for folder in (sources.knowledge, sources.failed_ingest, sources.waiting_audio, sources.recordings):
         if folder is not None:
             paths.extend(archive._files_under(folder))
     for path in paths:
@@ -458,8 +459,9 @@ def _organisation_size(sources: archive.Sources, tenant_id: int) -> int:
     """About what a backup of one organisation copies: the database (copied whole, then cut down) and its files."""
     total = 0
     paths = [sources.database, *archive._files_under(sources.knowledge / str(int(tenant_id)))]
-    if sources.waiting_audio is not None:
-        paths.extend(archive._files_under(sources.waiting_audio / str(int(tenant_id))))
+    for folder in (sources.waiting_audio, sources.recordings):
+        if folder is not None:
+            paths.extend(archive._files_under(folder / str(int(tenant_id))))
     for path in paths:
         try:
             total += path.stat().st_size

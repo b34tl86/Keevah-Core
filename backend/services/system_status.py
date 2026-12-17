@@ -238,10 +238,28 @@ def check_live_calls() -> Check:
     return Check("live_calls", "Calls in progress", "ok", f"{count} right now")
 
 
+def check_recordings_storage(db: Session) -> Check | None:
+    """The call recordings' size and their disk's free space (#32); None (no line) while no organisation records."""
+    from backend.services import call_recording
+
+    if db.scalar(select(Tenant.id).where(Tenant.call_recording_enabled.is_(True)).limit(1)) is None:
+        return None
+    name, label = "recordings_storage", "Call recordings storage"
+    try:
+        status = call_recording.storage_status()
+    except OSError as exc:
+        return Check(name, label, "error", f"Can't read the recordings folder's disk ({exc.strerror or exc})")
+    detail = f"{_size(status['used_bytes'])} used; {_size(status['free_bytes'])} free"
+    if status["low"]:
+        return Check(name, label, "warning", f"{detail}. Space is low: free some, or keep recordings for less time")
+    return Check(name, label, "ok", detail)
+
+
 async def local_checks(db: Session) -> list[Check]:
-    return [check_database(db), check_disk(), await check_telephony(), check_failed_ingest(),
-            check_live_calls(), check_ai_problems(db), check_email(db), check_alerts(db), check_ai_notice(db),
-            check_waiting_audio(db), check_asterisk_config(db)]
+    checks = [check_database(db), check_disk(), await check_telephony(), check_failed_ingest(),
+              check_live_calls(), check_ai_problems(db), check_email(db), check_alerts(db), check_ai_notice(db),
+              check_waiting_audio(db), check_asterisk_config(db), check_recordings_storage(db)]
+    return [check for check in checks if check is not None]
 
 
 async def check_gemini(chosen: "AiModels", api_key: str | None = None) -> list[Check]:

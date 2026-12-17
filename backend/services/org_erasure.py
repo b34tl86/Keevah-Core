@@ -42,7 +42,7 @@ from backend.models import (
     UserRole,
     WebhookDelivery,
 )
-from backend.services import ai_models, ai_notice, audit_service, system_status, waiting_audio
+from backend.services import ai_models, ai_notice, audit_service, call_recording, system_status, waiting_audio
 from backend.services.crypto import decrypt_value
 from backend.services.reports import epoch, exports
 from backend.services.reports.templates import remove_with_caller_numbers
@@ -58,11 +58,13 @@ class StillActive(Exception):
 
 def clear_history(db: Session, tenant: Tenant, actor: User, *, request: Request | None = None) -> dict[str, int]:
     """Erase the organisation's calls (with their transcripts), messages to return (voicemail calls), "Couldn't
-    answer" questions, usage figures, test calls, unsaved call records and report downloads.
+    answer" questions, usage figures, test calls, unsaved call records, call recordings and report downloads.
     Its settings, people, knowledge and incidents stay. Returns what was erased, by kind."""
     _require_cascades(db)
     tenant_id = tenant.id
     dead_letters = _dead_letters(tenant_id)
+    recordings = list(db.scalars(select(CallLog.recording_name).where(CallLog.tenant_id == tenant_id,
+                                                                      CallLog.recording_name.is_not(None))))
     try:
         erased = {
             "calls": _delete(db, CallLog, tenant_id),  # voicemails too; transcripts cascade with their call
@@ -85,6 +87,7 @@ def clear_history(db: Session, tenant: Tenant, actor: User, *, request: Request 
         db.rollback()
         raise
     _unlink(dead_letters, "unsaved call record")
+    call_recording.remove_later(tenant_id, recordings)()  # its calls' recordings (#32); not those of calls since
     exports.remove_tenant_exports(tenant_id)
     return erased
 
@@ -92,7 +95,8 @@ def clear_history(db: Session, tenant: Tenant, actor: User, *, request: Request 
 def remove(db: Session, tenant: Tenant, actor: User, *, request: Request | None = None) -> dict[str, int]:
     """Erase the organisation and everything about it: every row with its tenant_id (its memberships, the accounts
     of people in no other organisation with their sessions, codes and two-step factors, its calls, knowledge,
-    incidents...), its knowledge files, its waiting audio, its AI notice recording and its unsaved call records.
+    incidents...), its knowledge files, its waiting audio, its call recordings, its AI notice recording and its
+    unsaved call records.
     Its audit lines stay, with their details blanked. Only once it is switched off. An account that also belongs
     to another organisation stays, and so does every operator's; platform-wide settings are never touched.
     erased["users"] counts the accounts deleted, erased["memberships"] the memberships."""
@@ -135,6 +139,7 @@ def remove(db: Session, tenant: Tenant, actor: User, *, request: Request | None 
         raise
     _remove_folder(_knowledge_folder(tenant_id))
     waiting_audio.remove_organisation(tenant_id)
+    call_recording.remove_organisation(tenant_id)
     _unlink([notice_audio] if notice_audio else [], "AI notice recording")
     _unlink(dead_letters, "unsaved call record")
     exports.remove_tenant_exports(tenant_id)  # its rows went with the tenant row

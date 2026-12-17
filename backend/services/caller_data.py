@@ -43,7 +43,7 @@ from backend.models import (
     WebhookDelivery,
 )
 from backend.models.contact import SOURCE_CALL
-from backend.services import call_blocking, call_tally, contacts, system_status
+from backend.services import call_blocking, call_recording, call_tally, contacts, system_status
 from backend.services.crypto import decrypt_value, keyed_digest
 from backend.services.live_calls import registry
 from backend.services.phone_numbers import e164, readable, tail
@@ -269,6 +269,9 @@ def _erase_calls(caller: Caller) -> int:
     for chunk in _ids_in_chunks(ids):
         caller.db.execute(delete(Transcript).where(Transcript.call_log_id.in_(chunk)))
         caller.db.execute(delete(CallLog).where(CallLog.id.in_(chunk)))
+    # Their recordings (#32) go once the rows are committed as gone.
+    caller.after_commit.append(call_recording.remove_later(caller.tenant.id,
+                                                           [c.recording_name for c in caller.calls]))
     return len(ids)
 
 
