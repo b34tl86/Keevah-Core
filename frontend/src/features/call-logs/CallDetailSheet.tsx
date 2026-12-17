@@ -32,7 +32,7 @@ import { useMarkReturned } from "./use-mark-returned";
 import { meetingEmailLine, meetingEndLine, meetingNotesLine, meetingPersonKind, meetingPersonLine, returnCallLine, TRANSCRIPT_HIDDEN } from "./copy";
 import type { CallLogsOutletContext } from "./CallLogsPage";
 import { spokenBadge } from "./language";
-import { RecordingPlayer } from "./RecordingPlayer";
+import { RecordingActions, RecordingPlayer } from "./RecordingPlayer";
 import { ShareCallDialog } from "./ShareCallDialog";
 import { callerIdReceived, staffMatchDetail } from "./staff-match";
 import { transferLine } from "./transfers";
@@ -201,7 +201,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
       recording={call.recording}
       canListen={canListen}
       audioRef={audioRef}
-      can={{ download: can(user, "recordings.download"), delete: can(user, "recordings.delete") }}
+      can={{ download: can(user, "recordings.download") && can(user, "calls.transcripts"), delete: can(user, "recordings.delete") }}
     />
   ) : null;
   const seek =
@@ -453,7 +453,7 @@ function RecordingSection({
 }) {
   if (recording.state === "not_recorded") {
     return (
-      <DetailSection title="Recording">
+      <DetailSection title="Recording" headingId="recording-heading">
         <p className="text-muted-foreground">
           Not recorded{recording.reason ? `: ${recording.reason}` : ""}
         </p>
@@ -461,20 +461,25 @@ function RecordingSection({
     );
   }
   return (
-    <DetailSection title="Recording">
+    <DetailSection title="Recording" headingId="recording-heading">
       {canListen && recording.seconds !== null ? (
         <RecordingPlayer callId={call.id} seconds={recording.seconds} can={allowed} audioRef={audioRef} />
       ) : (
-        <p className="text-muted-foreground">This call was recorded. You don't have access to listen to it.</p>
+        <>
+          <p className="text-muted-foreground">This call was recorded. You don't have access to listen to it.</p>
+          {(allowed.download || allowed.delete) && (
+            <RecordingActions callId={call.id} can={allowed} />
+          )}
+        </>
       )}
     </DetailSection>
   );
 }
 
-function DetailSection({ title, children }: { title: string; children: ReactNode }) {
+function DetailSection({ title, children, headingId }: { title: string; children: ReactNode; headingId?: string }) {
   return (
     <section className="space-y-2">
-      <h3 className="text-sm font-semibold">{title}</h3>
+      <h3 id={headingId} className="text-sm font-semibold focus-visible:outline-none">{title}</h3>
       {children}
     </section>
   );

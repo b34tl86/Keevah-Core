@@ -73,6 +73,14 @@ describe("CallRecordingSection", () => {
     expect(screen.queryByRole("checkbox", { name: "Sales" })).not.toBeInTheDocument();
   });
 
+  it("still lists an excluded department that has gone, so it can be ticked off", async () => {
+    const { user } = renderPage(<Harness tenant={makeTenant({ call_recording_excluded_departments: ["old_sales"] })} />);
+    const box = screen.getByRole("checkbox", { name: "Old sales" });
+    expect(box).toBeChecked();
+    await user.click(box);
+    await waitFor(() => expect(values().call_recording_excluded_departments).toEqual([]));
+  });
+
   it("is read-only without recordings.manage, and sends nothing", () => {
     const tenant = makeTenant({ call_recording_enabled: true });
     const me: Me = withCaps(makeMe("manager"), { add: ["settings.view"], remove: ["recordings.manage"] });

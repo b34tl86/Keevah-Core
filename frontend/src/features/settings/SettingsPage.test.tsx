@@ -1907,6 +1907,49 @@ describe("SettingsPage: AI notice", () => {
     expect(screen.queryByText("Your changes weren't saved")).not.toBeInTheDocument();
   });
 
+  it("shows the server's refusal to record by the Record calls checkbox, and puts it back to off", async () => {
+    const message = "Add that the call is recorded to the AI notice first.";
+    const { puts } = mockTenantApi({ put: () => HttpResponse.json({ detail: message }, { status: 422 }) });
+    const { user } = renderSettings({ page: "receptionist" });
+
+    const record = await screen.findByRole("checkbox", { name: "Record calls" });
+    await user.click(record);
+    expect(record).toBeChecked();
+    await user.click(saveButton());
+
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(puts[0]).toMatchObject({ call_recording_enabled: true });
+    expect(screen.getByRole("checkbox", { name: "Record calls" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Record calls" })).toHaveAccessibleDescription(message);
+    expect(screen.queryByText("Your changes weren't saved")).not.toBeInTheDocument();
+  });
+
+  it("says on the notice page, with a link, that recording must be turned off first", async () => {
+    const message =
+      "Turn off call recording before removing 'recorded' from the AI notice or switching the notice off: callers must be told while recording is on.";
+    mockTenantApi({ tenant: makeTenant({ call_recording_enabled: true }), put: () => HttpResponse.json({ detail: message }, { status: 422 }) });
+    const { user } = renderSettings({ page: "ai-notice" });
+
+    const notice = await screen.findByRole("textbox", { name: "AI notice" });
+    await user.click(notice);
+    await user.paste("Hello, you're through to the AI assistant. This call is transcribed.");
+    await user.click(saveButton());
+
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.getAllByText("Your changes weren't saved").length).toBeGreaterThan(0);
+    expect(within(screen.getByText(/needs fixing first/).closest("[role=alert]") as HTMLElement).getByRole("link", { name: "Voice and greeting" })).toHaveAttribute("href", "/settings/receptionist");
+  });
+
+  it("still sends any other refusal to the usual place", async () => {
+    mockTenantApi({ put: () => HttpResponse.json({ detail: "Something else went wrong." }, { status: 422 }) });
+    const { user } = renderSettings({ page: "receptionist" });
+    await user.click(await screen.findByRole("checkbox", { name: "Record calls" }));
+    await user.click(saveButton());
+    expect(await screen.findByText("Something else went wrong.")).toBeVisible();
+    expect(screen.getByText("Your changes weren't saved")).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: "Record calls" })).toBeChecked();
+  });
+
   it("Listen plays the preview", async () => {
     vi.stubGlobal("AudioContext", FakeAudioContext);
     const bodies: unknown[] = [];

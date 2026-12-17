@@ -161,8 +161,14 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
     }
     // Recording needs the AI notice to say so (and ffmpeg): the message goes by the switch, which goes back to off.
     if (error instanceof ApiError && error.status === 422 && isRecordingProblem(error.message)) {
-      form.setValue("call_recording_enabled", tenant.call_recording_enabled ?? false);
-      form.setError("call_recording_enabled", { type: "server", message: error.message }, { shouldFocus: true });
+      if (sections.includes("call-recording")) {
+        form.setValue("call_recording_enabled", tenant.call_recording_enabled ?? false);
+        form.setError("call_recording_enabled", { type: "server", message: error.message }, { shouldFocus: true });
+      } else {
+        // The notice was reworded while recording is on: the switch is on another page, so say so here, with a link.
+        setFormError(error.message);
+        setElsewhere([FORM_PAGES.receptionist]);
+      }
       return;
     }
     // So are the department rules (a notes email for notes, no asking on a cold transfer): on the row they're about.

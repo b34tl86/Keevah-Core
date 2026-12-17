@@ -24,7 +24,9 @@ export function CallRecordingSection({ form, tenant }: { form: UseFormReturn<Set
   const inBackups = useWatch({ control: form.control, name: "call_recording_in_backups" }) ?? true;
   const excluded = useWatch({ control: form.control, name: "call_recording_excluded_departments" }) ?? [];
   const error = form.formState.errors.call_recording_enabled?.message;
-  const departments = Object.keys(tenant.department_extensions ?? {});
+  // A department that was excluded and has since gone is still listed, so it can be unticked.
+  const saved = Object.keys(tenant.department_extensions ?? {});
+  const departments = [...saved, ...excluded.filter((name) => !saved.includes(name))];
 
   const toggleDepartment = (name: string, checked: boolean) =>
     form.setValue(

@@ -1366,4 +1366,61 @@ describe("a call's recording", () => {
     expect(within(dialog).queryByLabelText("Call recording")).not.toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: /Play from/ })).not.toBeInTheDocument();
   });
+
+  it("lets someone with only recordings.delete delete, without a player or a download", async () => {
+    mockCallLogList();
+    mockCallLogDetail(makeCallLogDetail({ recording: recorded }));
+    const me = withCaps(makeMe("admin"), { remove: ["recordings.listen", "recordings.download", "calls.transcripts"] });
+    renderCallLogs("/call-logs/101", me);
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(await within(dialog).findByRole("button", { name: /Delete recording/ })).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("Call recording")).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("link", { name: /Download/ })).not.toBeInTheDocument();
+  });
+
+  it("lets someone with download and transcripts but not listen download, without a player or delete", async () => {
+    mockCallLogList();
+    mockCallLogDetail(makeCallLogDetail({ recording: recorded }));
+    const me = withCaps(makeMe("admin"), { remove: ["recordings.listen", "recordings.delete"] });
+    renderCallLogs("/call-logs/101", me);
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(await within(dialog).findByRole("link", { name: /Download/ })).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("Call recording")).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: /Delete recording/ })).not.toBeInTheDocument();
+  });
+
+  it("hides Download without calls.transcripts, which the file needs", async () => {
+    mockCallLogList();
+    mockCallLogDetail(makeCallLogDetail({ recording: recorded }));
+    renderCallLogs("/call-logs/101", withCaps(makeMe("admin"), { remove: ["calls.transcripts"] }));
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    await within(dialog).findByRole("button", { name: /Delete recording/ });
+    expect(within(dialog).queryByRole("link", { name: /Download/ })).not.toBeInTheDocument();
+  });
+
+  it("after a delete reloads the call and keeps focus on the Recording heading", async () => {
+    mockCallLogList();
+    let gets = 0;
+    let deleted = false;
+    mockCallLogDetail();
+    server.use(
+      http.get("/api/call-logs/:id", () => {
+        gets += 1;
+        return HttpResponse.json(
+          makeCallLogDetail({ recording: deleted ? { state: "not_recorded", seconds: null, reason: "deleted" } : recorded }),
+        );
+      }),
+      http.delete("/api/call-logs/101/recording", () => {
+        deleted = true;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const { user } = renderCallLogs("/call-logs/101");
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    await user.click(await within(dialog).findByRole("button", { name: /Delete recording/ }));
+    await user.click(await screen.findByRole("button", { name: "Delete recording" }));
+    await waitFor(() => expect(gets).toBe(2));
+    await waitFor(() => expect(within(dialog).getByRole("heading", { name: "Recording" })).toHaveFocus());
+    expect(within(dialog).getByText(/Not recorded/)).toBeInTheDocument();
+  });
 });

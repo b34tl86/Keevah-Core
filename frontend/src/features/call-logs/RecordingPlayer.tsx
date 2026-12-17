@@ -17,45 +17,31 @@ import { errorMessage } from "@/lib/errors";
 import { formatClock } from "@/lib/format";
 import { callLogKeys, deleteRecording, recordingUrl } from "./api";
 
-/** A call's recording (#32): a native player that loads nothing until it is played, then Download and Delete for
- * those who may. `audioRef` lets the transcript seek it. */
-export function RecordingPlayer({
-  callId,
-  seconds,
-  can,
-  audioRef,
-}: {
-  callId: number;
-  seconds: number;
-  can: { download: boolean; delete: boolean };
-  audioRef?: RefObject<HTMLAudioElement | null>;
-}) {
+/** After a delete the player is gone: put keyboard focus on the recording's heading, else the sheet's title. */
+function focusAfterDelete() {
+  const target = document.getElementById("recording-heading") ?? document.querySelector<HTMLElement>("[data-slot=sheet-title]");
+  if (!target) return;
+  target.tabIndex = -1;
+  target.focus();
+}
+
+/** Download and Delete for those who may, with the question before a delete. */
+export function RecordingActions({ callId, can, seconds }: { callId: number; can: { download: boolean; delete: boolean }; seconds?: number }) {
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState(false);
-  const [failed, setFailed] = useState(false);
   const remove = useMutation({
     mutationFn: () => deleteRecording(callId),
     onSuccess: async () => {
       toast.success("Recording deleted.");
       await queryClient.invalidateQueries({ queryKey: callLogKeys.detail(callId) });
+      focusAfterDelete();
     },
     onError: (error) => toast.error(errorMessage(error)),
   });
-
   return (
     <div className="space-y-2">
-      <audio
-        ref={audioRef}
-        controls
-        preload="none"
-        src={recordingUrl(callId)}
-        aria-label="Call recording"
-        className="w-full"
-        onError={() => setFailed(true)}
-      />
-      {failed && <p className="text-sm text-destructive">This recording can't be played.</p>}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-        <span className="text-muted-foreground tabular-nums">{formatClock(seconds)} long</span>
+        {seconds !== undefined && <span className="text-muted-foreground tabular-nums">{formatClock(seconds)} long</span>}
         {can.download && (
           <Button asChild variant="link" size="sm" className="h-auto p-0">
             <a href={recordingUrl(callId, true)} download>
@@ -83,6 +69,40 @@ export function RecordingPlayer({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+    </div>
+  );
+}
+
+/** A call's recording (#32): a native player that loads nothing until it is played, then Download and Delete for
+ * those who may. `audioRef` lets the transcript seek it. */
+export function RecordingPlayer({
+  callId,
+  seconds,
+  can,
+  audioRef,
+}: {
+  callId: number;
+  seconds: number;
+  can: { download: boolean; delete: boolean };
+  audioRef?: RefObject<HTMLAudioElement | null>;
+}) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <div className="space-y-2">
+      <audio
+        ref={audioRef}
+        controls
+        preload="none"
+        src={recordingUrl(callId)}
+        aria-label="Call recording"
+        className="w-full"
+        onError={() => setFailed(true)}
+        // Playing again is a retry: the message goes until it fails again.
+        onLoadStart={() => setFailed(false)}
+        onPlay={() => setFailed(false)}
+      />
+      {failed && <p className="text-sm text-destructive">This recording can't be played.</p>}
+      <RecordingActions callId={callId} can={can} seconds={seconds} />
     </div>
   );
 }
