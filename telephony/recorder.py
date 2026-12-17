@@ -18,6 +18,9 @@ NOT_INSTALLED = "ffmpeg is not installed"
 FAILED = "the recording failed"
 FRAMES_PER_SECOND = 1000 // FRAME_MS  # 50
 SIDE_FRAMES = 25  # up to half a second of one side waiting to be mixed; older audio is dropped
+# Until the encoder runs, up to five seconds of each side are kept for it (a slow start must not clip the notice, the
+# recording's first words); they go into the encoder's queue as it starts, and the bound above applies from then on.
+STARTUP_FRAMES = 250
 QUEUE_FRAMES = 250  # up to five seconds of the mix waiting for the encoder; older audio is dropped
 SILENCE = bytes(FRAME_BYTES)
 
@@ -85,6 +88,12 @@ class Recorder:
                 self._kill()
                 return
             self._queue = asyncio.Queue(QUEUE_FRAMES)
+            # What was fed while it started, mixed for it now (the queue holds as much as STARTUP_FRAMES).
+            while self._accepting and (len(self._caller) >= FRAME_BYTES or len(self._keeva) >= FRAME_BYTES):
+                frame = self._next_frame()
+                if frame is None:
+                    break
+                self._enqueue(frame)
             self._tasks = [asyncio.create_task(self._mix(), name="recording-mix"),
                            asyncio.create_task(self._write(), name="recording-write"),
                            asyncio.create_task(self._read(), name="recording-read")]
@@ -134,7 +143,7 @@ class Recorder:
             if not self._accepting or not pcm:
                 return
             side.extend(pcm[:len(pcm) & ~1])  # whole 16-bit samples only, so the two sides stay aligned
-            excess = len(side) - SIDE_FRAMES * FRAME_BYTES
+            excess = len(side) - (SIDE_FRAMES if self._queue is not None else STARTUP_FRAMES) * FRAME_BYTES
             if excess > 0:
                 del side[:excess + (-excess % FRAME_BYTES)]  # whole frames, so the samples stay aligned
         except Exception:

@@ -834,7 +834,9 @@ class MeetingRegistry:
             log.exception("Call %s: sending the meeting's record failed", meeting.call_uuid)
             stored = False
         try:
-            if not stored:
+            if not stored and record.get("recording"):  # sealing the call's MBs of recording: off the event loop
+                await asyncio.to_thread(self._dead_letter, meeting, record)
+            elif not stored:
                 self._dead_letter(meeting, record)
         finally:
             await self._post(meeting, status="ended")  # clears the dashboard even if the record was not accepted

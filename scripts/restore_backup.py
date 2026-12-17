@@ -370,7 +370,7 @@ def _recordings_per_organisation(found: list[tuple[str, Path, Path]]) -> list[tu
             continue
         if staged.is_dir() and not staged.is_symlink():
             out.extend((part, org, dest / org.name) for org in sorted(staged.iterdir())
-                       if org.name.isdigit() and org.is_dir() and not org.is_symlink())
+                       if org.name.isascii() and org.name.isdigit() and org.is_dir() and not org.is_symlink())
     return out
 
 

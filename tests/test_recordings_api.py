@@ -221,12 +221,17 @@ def test_a_missing_call_without_the_right_is_the_same_403(app, db, tenant):
     assert person.delete("/api/call-logs/999999/recording", headers=H).status_code == 403
 
 
-def test_a_file_that_wont_go_still_clears_the_row_and_answers_204(admin_client, db, tenant, monkeypatch):
+def test_a_file_that_wont_go_still_clears_the_row_and_answers_204_and_is_logged(admin_client, db, tenant,
+                                                                                 monkeypatch, caplog):
+    import pathlib
+
     call = _recorded(db, tenant)
 
-    def boom(*_a):
+    def boom(*_a, **_k):
         raise OSError("disk")
-    monkeypatch.setattr(call_recording, "delete", boom)
-    assert admin_client.delete(f"/api/call-logs/{call.id}/recording", headers=H).status_code == 204
+    monkeypatch.setattr(pathlib.Path, "unlink", boom)
+    with caplog.at_level("WARNING"):
+        assert admin_client.delete(f"/api/call-logs/{call.id}/recording", headers=H).status_code == 204
     db.refresh(call)
     assert call.recording_name is None
+    assert any("Couldn't delete a call recording" in r.getMessage() for r in caplog.records)

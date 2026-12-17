@@ -472,6 +472,8 @@ function RecordingSection({
           )}
         </>
       )}
+      {/* Kept, with a word about it (e.g. it stopped at the longest allowed, "too long"). */}
+      {recording.reason && <p className="text-muted-foreground">Note: {recording.reason}</p>}
     </DetailSection>
   );
 }

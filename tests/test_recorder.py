@@ -225,3 +225,52 @@ async def test_finish_without_start_is_harmless(tmp_path):
     recorder = Recorder(encoder(tmp_path))
     recorder.feed_caller(tone(440))
     assert await recorder.finish() is None
+
+
+def _slow_spawn(monkeypatch) -> asyncio.Event:
+    """The encoder starts only once the returned event is set (a busy server)."""
+    import telephony.recorder as recorder_module
+
+    spawn = asyncio.Event()
+    real = asyncio.create_subprocess_exec
+
+    async def slow(*args, **kwargs):
+        await spawn.wait()
+        return await real(*args, **kwargs)
+    monkeypatch.setattr(recorder_module.asyncio, "create_subprocess_exec", slow)
+    return spawn
+
+
+async def test_audio_fed_while_the_encoder_starts_slowly_is_kept_up_to_five_seconds(tmp_path, monkeypatch):
+    """The notice is the recording's first words: an encoder slow to start must not clip it."""
+    spawn = _slow_spawn(monkeypatch)
+    recorder = Recorder(encoder(tmp_path))
+    starting = asyncio.create_task(recorder.start())
+    await asyncio.sleep(0)
+    recorder.feed_caller(tone(300))  # the notice's first moment
+    recorder.feed_keeva(tone(1000))
+    for _ in range(199):  # four seconds in all, before the encoder runs
+        recorder.feed_caller(tone(440))
+        recorder.feed_keeva(tone(1000))
+    spawn.set()
+    await starting
+    raw = await recorder.finish()
+    assert recorder.failure is None
+    assert len(raw) >= 200 * 640  # every frame of both sides, as 8 kHz 16-bit stereo
+    left, right = channels(raw)
+    assert left[:160].astype("<i2").tobytes() == tone(300) and right[:160].astype("<i2").tobytes() == tone(1000)
+
+
+async def test_audio_before_the_encoder_starts_is_bounded(tmp_path, monkeypatch):
+    import telephony.recorder as recorder_module
+
+    spawn = _slow_spawn(monkeypatch)
+    recorder = Recorder(encoder(tmp_path))
+    starting = asyncio.create_task(recorder.start())
+    await asyncio.sleep(0)
+    for _ in range(500):  # ten seconds: more than is kept
+        recorder.feed_caller(tone(440))
+    assert len(recorder._caller) == recorder_module.STARTUP_FRAMES * 320
+    spawn.set()
+    await starting
+    await recorder.finish()

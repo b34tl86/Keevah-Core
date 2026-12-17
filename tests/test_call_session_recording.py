@@ -452,3 +452,55 @@ async def test_a_real_recording_is_accepted_by_the_backend(client, db, tenant, t
     assert call_recording.read(tenant.id, call.recording_name)[:4] == b"OggS"
     block = call_recording.block(call)
     assert block["state"] == "recorded" and block["seconds"] >= 1
+
+
+async def test_a_call_that_fails_before_its_teardown_leaves_no_recorder_running(monkeypatch):
+    """However run() is left (here a step before the teardown raises), the recorder is thrown away: no encoder or mixer
+    is left running for the rest of its two hours."""
+    session, reader, _ = build()
+    fake = recording(session)
+
+    async def broken():
+        raise RuntimeError("stopping the tools failed")
+    monkeypatch.setattr(session, "_stop_tools", broken)
+    task = asyncio.create_task(session.run())
+    await asyncio.sleep(0.05)
+    hang_up(reader)
+    with pytest.raises(RuntimeError):
+        await asyncio.wait_for(task, 3)
+    assert fake.discards == [call_session.RECORDING_FAILED]  # given up: its encoder killed, nothing kept
+
+
+async def test_a_recorded_call_whose_record_is_refused_is_dead_lettered_sealed_with_its_recording(tmp_path):
+    import json
+
+    from backend.services.crypto import decrypt_value
+    from tests.test_call_session import FakeBackend
+
+    session, reader, _ = build(backend=FakeBackend(ingest_ok=False), dead_letter_dir=tmp_path)
+    recording(session)
+    payload = await talk_then_hang_up(session, reader)
+    (path,) = tmp_path.iterdir()
+    raw = path.read_text()
+    assert payload["recording"] not in raw
+    assert json.loads(decrypt_value(raw)) == {"tenant_id": 7, "payload": payload}
+
+
+async def test_the_callers_side_is_not_recorded_while_a_dial_out_pin_is_keyed_in():
+    """A trunk that carries keypad tones in the audio would put a staff PIN on the recording: the caller's side is
+    left out (silence) while a PIN is being asked for and keyed in; Keeva's side carries on."""
+    session, _reader, _ = build()
+    fake = recording(session)
+    session._recorder = fake
+    session._pin_keys = asyncio.Queue()  # as _dial_out and _meeting_pin set it while the PIN is collected
+    collecting = asyncio.create_task(session._collect_pin())
+    await asyncio.sleep(0)
+    session._record(True, b"\x05\x00" * 160)  # the keypad tones, in-band
+    session._record(False, b"\x06\x00" * 160)
+    for key in "12#":
+        session._pin_keys.put_nowait(key)
+    assert await asyncio.wait_for(collecting, 1) == "12"
+    session._pin_keys = None
+    session._record(True, CALLER_FRAME)
+    assert [pcm for pcm, _ in fake.caller] == [CALLER_FRAME]
+    assert [pcm for pcm, _ in fake.keeva] == [b"\x06\x00" * 160]

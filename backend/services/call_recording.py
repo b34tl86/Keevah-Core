@@ -218,7 +218,7 @@ def _remove_half_written() -> None:
         return
     before = time.time() - PART_GRACE.total_seconds()
     for entry in sorted(root.iterdir()):
-        if not entry.name.isdigit() or entry.is_symlink() or not entry.is_dir():
+        if not (entry.name.isascii() and entry.name.isdigit()) or entry.is_symlink() or not entry.is_dir():
             continue
         try:
             for file in entry.glob("*.part"):

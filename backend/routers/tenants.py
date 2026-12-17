@@ -156,7 +156,7 @@ def _once(value: list | None) -> list | None:
     return None if value is None else list(dict.fromkeys(value))
 
 
-_NORMALISE = {"call_recording_excluded_departments": _once, "opening_hours": _hours,"department_options": _options, "staff_directory": _people,
+_NORMALISE = {"call_recording_excluded_departments": _once, "opening_hours": _hours, "department_options": _options, "staff_directory": _people,
               "ai_notice_template": ai_notice.normalise, "waiting_audio": waiting_audio.normalise,
               # As the organisation reads it: a stored value the API never writes reads "off", so "off" sent back
               # as shown is no change. null stays null, and is refused.

@@ -181,11 +181,11 @@ export const isNoticeProblem = (message: string) => NOTICE_PROBLEMS.has(message)
 /** Why the API won't switch recording on or keep it on (backend/services/call_recording.py): shown by the switch. */
 const RECORDING_PROBLEMS = new Set([
   "Add that the call is recorded to the AI notice first.",
-  "Turn off call recording before removing 'recorded' from the AI notice or switching the notice off: callers must be told while recording is on.",
-  "Turn off call recording first: after this change callers would hear the standard AI notice, which doesn't say the call is recorded.",
   "This server can't record calls yet: install ffmpeg.",
 ]);
-export const isRecordingProblem = (message: string) => RECORDING_PROBLEMS.has(message);
+/** Also each "Turn off call recording …" refusal: the change would leave callers without a notice that says so. */
+export const isRecordingProblem = (message: string) =>
+  RECORDING_PROBLEMS.has(message) || message.startsWith("Turn off call recording ");
 export const usesReceptionistName = (template: string) => template.includes("{receptionist_name}");
 
 /** The notice's length as the API checks it: names filled in, spaces collapsed, in characters. */

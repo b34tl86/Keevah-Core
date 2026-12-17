@@ -1,10 +1,10 @@
 """Play, download and delete a call's recording (#32).
 
 A recording is the words of the call, so it follows the transcript rule: someone who may not read this call's
-transcript may not hear it. Another organisation's or department's call, a call with no recording and a recording
-whose file is gone all answer the same 404. The audio is decrypted once per request, never logged, and never cached.
+transcript may not hear it. Another organisation's or department's call answers 404 "Call log not found", exactly as
+a call that doesn't exist; a call with no recording, and a recording whose file is gone, answer 404 "There is no
+recording for this call". The audio is decrypted once per request, never logged, and never cached.
 """
-import logging
 import re
 from datetime import timedelta
 
@@ -20,7 +20,6 @@ from backend.services import audit_service, call_recording
 from backend.services.call_service import CALL_NOT_FOUND, get_call_log
 from backend.services.scope import OrgScope
 
-logger = logging.getLogger(__name__)
 PLAYED_WINDOW = timedelta(minutes=10)
 router = APIRouter(prefix="/api/call-logs", tags=["recordings"])
 
@@ -118,8 +117,7 @@ def delete_recording(call_id: int, request: Request, db: Session = Depends(get_d
     audit_service.record_in(db, scope, "recording.deleted", request=request,
                             target_type="call_log", target_id=call.id)
     db.commit()
-    try:  # after the commit: a failed commit never leaves a row pointing at nothing
-        call_recording.delete(tenant_id, name)
-    except Exception:  # the row is cleared; a leftover file is for the retention sweep
-        logger.exception("Couldn't remove the file of a deleted recording (call %s)", call.id)
+    # After the commit: a failed commit never leaves a row pointing at nothing. A file the disk won't delete is
+    # logged and stays (the row is cleared, so nothing tries it again).
+    call_recording.remove(tenant_id, name)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -299,6 +299,7 @@ class CallSession:
         # once is left alone for the rest of the call.
         self._recorder: Recorder | None = None
         self._recorder_starting: asyncio.Task | None = None
+        self._recording_settled = False  # _finish_recording ran, or the recorder was dropped
         self._recording_broken = False
         self._recording_excluded: frozenset[str] = frozenset()
         self._recording_ogg: bytes | None = None
@@ -386,6 +387,12 @@ class CallSession:
     # ------------------------------------------------------------ lifecycle
 
     async def run(self) -> dict:
+        try:
+            return await self._run()
+        finally:  # however the call ends, even by an error before the teardown, no recorder is left running
+            self._drop_unfinished_recording()
+
+    async def _run(self) -> dict:
         self._t0 = time.monotonic()
         self.return_call = self._return_call()  # here, not in __init__: from the config as the call starts
         self._set_up_recording()  # before the pacer: the notice is the recording's first words
@@ -553,6 +560,8 @@ class CallSession:
         recorder = self._recorder
         if recorder is None or self._recording_broken or self.transferred_to or self.meeting_uuid is not None:
             return
+        if caller and self._pin_keys is not None:
+            return  # a staff dial-out PIN is being keyed in: its tones, if the trunk sends them in the audio, stay out
         try:
             if caller:
                 recorder.feed_caller(frame)
@@ -583,6 +592,7 @@ class CallSession:
         recorder = self._recorder
         if recorder is None:
             return
+        self._recording_settled = True  # from here on, this cleans up after itself
         loop = asyncio.get_running_loop()
         deadline = loop.time() + RECORDING_FINISH_SECONDS
         finished = False
@@ -609,6 +619,22 @@ class CallSession:
                     recorder.discard(RECORDING_FAILED)  # synchronous: kills the encoder, cancels its tasks
                 except Exception:
                     log.exception("Call %s: the recording couldn't be cleaned up", self.ctx.call_uuid)
+
+    def _drop_unfinished_recording(self) -> None:
+        """A call that ended without _finish_recording (an error before the teardown): the recorder is thrown away,
+        so its encoder and mixer don't run on. Never raises."""
+        recorder = self._recorder
+        if recorder is None or self._recording_settled:
+            return
+        self._recording_settled = True
+        log.warning("Call %s ended before its recording was finished; the recording is given up", self.ctx.call_uuid)
+        starting = self._recorder_starting
+        if starting is not None and not starting.done():
+            starting.cancel()
+        try:
+            recorder.discard(RECORDING_FAILED)  # synchronous: kills the encoder, cancels its tasks
+        except Exception:
+            log.exception("Call %s: the recording couldn't be cleaned up", self.ctx.call_uuid)
 
     def _recording_fields(self) -> dict:
         """For the call's record: the recording, or why there is none. Nothing when recording was off."""
@@ -2133,7 +2159,9 @@ class CallSession:
         if self.return_call:  # likewise: a caller a colleague missed-called (#58)
             payload["return_call"] = dict(self.return_call)
         try:  # likewise: the call's recording, or why there is none (#32); never in the record's way
-            payload.update(self._recording_fields())
+            # The base64 of a recording is MBs of work: done off the event loop the other calls share.
+            payload.update(await asyncio.to_thread(self._recording_fields) if self._recording_ogg
+                           else self._recording_fields())
         except Exception:
             log.exception("Call %s: the recording couldn't be added to the record", self.ctx.call_uuid)
         if self.meeting_uuid is not None:
@@ -2144,7 +2172,10 @@ class CallSession:
             return payload
         try:
             if not await self.backend.ingest(self.ctx.tenant_id, payload):
-                self._dead_letter(payload)
+                if payload.get("recording"):  # sealing MBs of recording: off the event loop too
+                    await asyncio.to_thread(self._dead_letter, payload)
+                else:
+                    self._dead_letter(payload)
         finally:
             await self._live(status="ended")  # clears the dashboard even if the record was not accepted
         log.info("Call %s finished: %s after %ss (%s)", self.ctx.call_uuid, payload["disposition"], duration, self._end_reason)

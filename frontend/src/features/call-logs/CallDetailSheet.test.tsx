@@ -1346,6 +1346,15 @@ describe("a call's recording", () => {
     expect(audio.play).toHaveBeenCalled();
   });
 
+  it("says why a recorded call's recording is incomplete, under the player", async () => {
+    mockCallLogList();
+    mockCallLogDetail(makeCallLogDetail({ recording: { ...recorded, reason: "too long" } }));
+    renderCallLogs("/call-logs/101");
+    const part = section(await screen.findByRole("dialog", { name: "Alice Wong" }), "Recording");
+    await within(part).findByLabelText("Call recording");
+    expect(part).toHaveTextContent("Note: too long");
+  });
+
   it("offers Download and Delete only with their capabilities", async () => {
     mockCallLogList();
     mockCallLogDetail(makeCallLogDetail({ recording: recorded }));

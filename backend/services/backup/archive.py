@@ -250,7 +250,7 @@ def _recordings_kept(database: Path) -> set[int]:
 def _recording_kept(path: Path, folder: Path, kept: set[int]) -> bool:
     """A recording is backed up only under the folder of an organisation that keeps them in backups."""
     owner = path.relative_to(folder).parts[0]
-    return owner.isdigit() and int(owner) in kept
+    return owner.isascii() and owner.isdigit() and int(owner) in kept
 
 
 def build(staging: Path, sources: Sources | None = None, recipient_text: str | None = None) -> Path:

@@ -1062,3 +1062,15 @@ def test_the_backup_folder_is_named_when_it_is_short_of_room(live, factory, fold
     result = runner.run_backup(factory, FolderTarget(folder), NOW, sources=live, recipient=recipient)
 
     assert result.ok is False and f"in the backup folder ({folder})" in result.detail
+
+
+def test_a_recordings_folder_named_with_a_non_ascii_digit_is_never_an_organisation(tmp_path):
+    """"²".isdigit() is True, but it is no organisation's id (int() refuses it): it is passed over, never a crash."""
+    folder = tmp_path / "recordings"
+    odd = folder / "\u00b2"
+    odd.mkdir(parents=True)
+    (odd / "x.opus.enc").write_bytes(b"x")
+    assert archive._recording_kept(odd / "x.opus.enc", folder, {2}) is False
+    (folder / "2").mkdir()
+    parts = restore_backup._recordings_per_organisation([("recordings", folder, tmp_path / "live")])
+    assert [org.name for _, org, _ in parts] == ["2"]

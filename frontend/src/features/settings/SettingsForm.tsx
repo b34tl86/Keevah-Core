@@ -241,6 +241,7 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
   /** Invalid on the client: a field on this page is focused as usual; one on another page is named, with a link. */
   const invalid = (errors: FieldErrors<SettingsValues>) => {
     setFormError(null);
+    setElsewhereNote(null); // an earlier refusal's message isn't why this save was blocked
     setElsewhere(otherPages(Object.keys(errors)));
   };
 
