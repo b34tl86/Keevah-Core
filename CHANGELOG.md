@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.30.1] - 2026-12-17
+
 ### Fixed
 
 - Keeva waits longer for the caller to finish. A pause to think, or to find a number, no longer counts as the end of the turn, so she stops answering over callers who are still speaking. She now waits a full second of silence, and a pause in the middle of a sentence no longer ends the turn.
