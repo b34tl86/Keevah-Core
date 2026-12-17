@@ -56,6 +56,8 @@ OWN_SCHEDULE = {"super_admin": HIDDEN, "owner": ALLOW, "admin": HIDDEN, "manager
                 "manager_no_export": DENY, "manager_limited": HIDDEN}  # only its owner, else 404
 SCHEDULE_CHANGE = {"every": "week", "at": "08:00", "weekday": 0, "monthday": 1, "delivery": "link",
                    "format": "pdf", "recipients": []}  # past the guard: 422, nobody chosen
+# contacts.view and appointments.view: Owners, Admins and Receptionists (view only), and anyone given them
+FRONT_DESK_VIEWERS = {**ADMINS, "receptionist": ALLOW}
 BLOCKERS = TAKERS  # calls.block (issue #35): Owners, Admins, Managers and Receptionists; not Staff
 MEETERS = TAKERS  # calls.meetings (#57): Owners, Admins, Managers and Receptionists; not Staff
 
@@ -281,7 +283,7 @@ ROWS: list[Row] = [
     Row("PUT", "/api/system/updates/github-token", outsider(SUPER, DENY), body={"token": "x"}),  # past the guard: 422
     Row("DELETE", "/api/system/updates/github-token", outsider(SUPER, DENY)),
     # --- contacts and dial-out PINs
-    Row("GET", "/api/tenants/{tenant_id}/contacts", outsider(ADMINS, HIDDEN)),
+    Row("GET", "/api/tenants/{tenant_id}/contacts", outsider(FRONT_DESK_VIEWERS, HIDDEN)),
     Row("POST", "/api/tenants/{tenant_id}/contacts", outsider(ADMINS, HIDDEN), body={"name": "Sara", "number": "050 765 4321"}),
     Row("PUT", "/api/tenants/{tenant_id}/contacts/{contact_id}", outsider(ADMINS, HIDDEN), body={"name": "Ahmed", "number": "050 123 4567"}),
     Row("DELETE", "/api/tenants/{tenant_id}/contacts/{contact_id}", outsider(ADMINS, HIDDEN)),
@@ -306,7 +308,7 @@ ROWS: list[Row] = [
     Row("POST", "/api/calendars/oauth/finish", {**EVERYONE, "outsider": ALLOW}, body={"state": "not a state"}),
     Row("GET", "/api/tenants/{tenant_id}/appointment-settings", outsider(ADMINS, HIDDEN)),
     Row("PUT", "/api/tenants/{tenant_id}/appointment-settings", outsider(ADMINS, HIDDEN), body={}),
-    Row("GET", "/api/appointments", outsider(ADMINS, HIDDEN)),  # appointments.view: Owners and Admins; others if given it
+    Row("GET", "/api/appointments", outsider(FRONT_DESK_VIEWERS, HIDDEN)),  # appointments.view: Owners, Admins and Receptionists; others if given it
     Row("GET", "/api/system/incidents", outsider(SUPER, DENY)),
     Row("POST", "/api/system/alerts/test", outsider(SUPER, DENY)),
     Row("GET", "/api/system/usage", outsider(SUPER, DENY)),
