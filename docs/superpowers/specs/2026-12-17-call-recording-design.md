@@ -13,7 +13,10 @@ switches it on.
 - Retention choice: 30 / 90 / 180 / 365 days, or until deleted. Old recordings are deleted automatically.
 - Recording can't be switched on until the AI notice says the call is **recorded** (today's wording says
   "transcribed", which isn't enough).
-- Each department can be excluded from recording (for example HR).
+- Each department can be excluded from recording (for example HR). The department is only known once the caller says
+  what they need, so recording starts for every call and is **discarded in full** the moment an excluded department
+  is chosen (a transfer to it, or it is noted on the call); the call log says "Not recorded: excluded department".
+- A caller on the do-not-record/transcribe list (#37) is never kept: the recording is discarded when the call is saved.
 - Caller and Keeva on separate channels, Opus, encrypted at rest, linked to the call log entry beside the
   transcript and summary.
 - Play (with the transcript alongside, jump to a point), download, delete one recording.
