@@ -96,7 +96,8 @@ ROWS: list[Row] = [
     Row("POST", "/api/call-logs/{call_id}/email", outsider(ADMINS, HIDDEN)),  # past the guard: 409, no recipient
     Row("GET", "/api/call-logs/{call_id}/recipients", outsider(ADMINS, HIDDEN)),
     Row("GET", "/api/call-logs/{call_id}/staff-recipients", outsider(ADMINS, HIDDEN)),
-    # Recordings (#32): Owners and Admins. Past the guard: 404, the billing call has no recording.
+    # Recordings (#32): Owners and Admins. The three rows expect 404 for them because the matrix call has no recording;
+    # the allowed path is covered in tests/test_recordings_api.py.
     Row("GET", "/api/call-logs/{call_id}/recording", outsider({**ADMINS, **{p: HIDDEN for p in ADMINS if ADMINS[p] == ALLOW}}, HIDDEN)),
     Row("GET", "/api/call-logs/{call_id}/recording/download",
         outsider({**ADMINS, **{p: HIDDEN for p in ADMINS if ADMINS[p] == ALLOW}}, HIDDEN)),

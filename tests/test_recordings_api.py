@@ -142,3 +142,91 @@ def test_another_department_s_call_is_404(app, db, tenant):
     caps = ["recordings.listen", "calls.transcripts"]
     limited = _person(app, db, tenant, caps, "limited@test.com", departments=["support"])
     assert limited.get(f"/api/call-logs/{call.id}/recording").status_code == 404
+
+
+def test_first_range_request_past_byte_zero_is_audited_once_per_window(app, db, tenant, admin_client):
+    call = _recorded(db, tenant)
+    url = f"/api/call-logs/{call.id}/recording"
+    assert admin_client.get(url, headers={"Range": "bytes=1-"}).status_code == 206
+    assert len(_events(db, "recording.played")) == 1
+    assert admin_client.get(url, headers={"Range": "bytes=100-"}).status_code == 206
+    assert admin_client.get(url).status_code == 200
+    assert len(_events(db, "recording.played")) == 1
+    other = _person(app, db, tenant, ["recordings.listen", "calls.transcripts"], "second@test.com")
+    assert other.get(url, headers={"Range": "bytes=5-"}).status_code == 206
+    assert len(_events(db, "recording.played")) == 2
+
+
+def test_an_old_listen_does_not_hide_a_new_one(admin_client, db, tenant):
+    from datetime import timedelta
+
+    from backend.database import utcnow
+    call = _recorded(db, tenant)
+    url = f"/api/call-logs/{call.id}/recording"
+    admin_client.get(url)
+    for e in _events(db, "recording.played"):
+        db.execute(AuditEvent.__table__.update().where(AuditEvent.id == e.id).values(
+            created_at=utcnow() - timedelta(minutes=11)))
+    db.commit()
+    admin_client.get(url)
+    assert len(_events(db, "recording.played")) == 2
+
+
+def test_an_unsatisfiable_range_is_not_audited(admin_client, db, tenant):
+    call = _recorded(db, tenant)
+    assert admin_client.get(f"/api/call-logs/{call.id}/recording", headers={"Range": "bytes=9999-"}).status_code == 416
+    assert _events(db, "recording.played") == []
+
+
+def test_every_download_is_audited(admin_client, db, tenant):
+    call = _recorded(db, tenant)
+    for _ in range(2):
+        admin_client.get(f"/api/call-logs/{call.id}/recording/download")
+    assert len(_events(db, "recording.downloaded")) == 2
+
+
+@pytest.mark.parametrize("header", ["garbage", "bytes=0-1,5-9", "items=0-5", "bytes=-"])
+def test_headers_we_dont_understand_get_the_whole_body(admin_client, db, tenant, header):
+    call = _recorded(db, tenant)
+    resp = admin_client.get(f"/api/call-logs/{call.id}/recording", headers={"Range": header})
+    assert resp.status_code == 200 and resp.content == AUDIO
+
+
+def test_suffix_longer_than_the_file_is_the_whole_file(admin_client, db, tenant):
+    call = _recorded(db, tenant)
+    resp = admin_client.get(f"/api/call-logs/{call.id}/recording", headers={"Range": "bytes=-99999"})
+    assert resp.status_code == 206 and resp.content == AUDIO
+    assert resp.headers["content-range"] == f"bytes 0-{len(AUDIO) - 1}/{len(AUDIO)}"
+
+
+def test_delete_needs_no_transcript_right(app, db, tenant):
+    call = _recorded(db, tenant)
+    person = _person(app, db, tenant, ["recordings.delete"], "deleter@test.com", can_read_transcripts=False)
+    assert person.delete(f"/api/call-logs/{call.id}/recording", headers=H).status_code == 204
+
+
+def test_no_transcript_right_is_403_whether_or_not_it_was_recorded(app, db, tenant):
+    plain = make_call_log(db, tenant)
+    recorded = _recorded(db, tenant)
+    person = _person(app, db, tenant, ["recordings.listen", "recordings.download"], "blind2@test.com",
+                     can_read_transcripts=False)
+    for call in (plain, recorded):
+        assert person.get(f"/api/call-logs/{call.id}/recording").status_code == 403
+        assert person.get(f"/api/call-logs/{call.id}/recording/download").status_code == 403
+
+
+def test_a_missing_call_without_the_right_is_the_same_403(app, db, tenant):
+    person = _person(app, db, tenant, [], "nocap@test.com")
+    assert person.get("/api/call-logs/999999/recording").status_code == 403
+    assert person.delete("/api/call-logs/999999/recording", headers=H).status_code == 403
+
+
+def test_a_file_that_wont_go_still_clears_the_row_and_answers_204(admin_client, db, tenant, monkeypatch):
+    call = _recorded(db, tenant)
+
+    def boom(*_a):
+        raise OSError("disk")
+    monkeypatch.setattr(call_recording, "delete", boom)
+    assert admin_client.delete(f"/api/call-logs/{call.id}/recording", headers=H).status_code == 204
+    db.refresh(call)
+    assert call.recording_name is None
