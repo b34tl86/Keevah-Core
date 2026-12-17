@@ -6,9 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.30.2] - 2026-12-17
+
+Send to… is on the live call window and panel of the dashboard.
+
 ### Added
 
 - "Send to…" is on the live call window and the live calls panel, next to Take call, so an administrator can send a call on to a department or person from the dashboard as well as from Reception.
+
+## [1.30.1] - 2026-12-17
+
+Keeva waits for callers to finish speaking before she answers.
+
+### Fixed
+
+- Keeva waits longer for the caller to finish. A pause to think, or to find a number, no longer counts as the end of the turn, so she stops answering over callers who are still speaking. She now waits a full second of silence, and a pause in the middle of a sentence no longer ends the turn.
 
 ## [1.30.0] - 2026-12-17
 
