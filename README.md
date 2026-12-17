@@ -390,6 +390,7 @@ Once the trunk and route names are entered (see *Test calls* under Operations), 
 | `PUBLIC_BASE_URL` | The address people open the dashboard on, such as `https://app.keevah.ae`. Links in emails and alerts ("View in Keevah", invites) are built from it. Empty (the default) means no links, and invites by email aren't offered. |
 | `AI_NOTICE_DIR` | Where each organisation's AI notice recording is kept (default `data/ai-notice`). A relative path is from the Keevah folder, whatever folder the backend or the telephony service is started in, so both see the same files. The backend writes it, the telephony service plays it. Remade automatically; not backed up. |
 | `WAITING_AUDIO_DIR` | Where each organisation's waiting audio uploads are kept, converted for phone lines (default `data/waiting-audio`). A relative path is from the Keevah folder. The backend writes it, the telephony service plays it. Backed up. |
+| `RECORDINGS_DIR` | Where each organisation's call recordings are kept, encrypted (default `data/recordings`; a relative path is from the Keevah folder, whatever folder a process is started in; the packaged app keeps them in its data folder). One folder per organisation, one `.opus.enc` file per recorded call. The backend writes and reads them, so only the backend needs this folder. Needs `ffmpeg` on the telephony server (it makes the recording) and on the backend's (switching recording on is refused without it). Set it up in Settings → Receptionist → Call recording; see the Administration manual. |
 | `SCHEDULER_LOCK_FILE` | The file locked by the one process that runs the timed jobs (default `data/scheduler.lock`; a relative path is from the Keevah folder, whatever folder a process is started in). See *The scheduler*. |
 | `WEBHOOKS_ALLOW_PRIVATE_TARGETS` | `false` (the default): webhooks never go to private, loopback or link-local addresses. Set `true` only on a development machine, to try a webhook against a receiver on that computer or network. |
 | `LOG_DIR` | The telephony service's log (`telephony.log`) and the call records it couldn't deliver to the backend (`failed_ingest/`; see `scripts/replay_failed_ingest.py`). Default `logs`; a relative path is from the Keevah folder. The packaged app sets it inside its data folder. |
@@ -703,6 +704,7 @@ WantedBy=multi-user.target
 - [ ] `PUBLIC_BASE_URL` set to the dashboard's address, and an email server set up (invites, links and outage alerts need them)
 - [ ] `AI_NOTICE_DIR` writable by the backend and readable by the telephony service
 - [ ] `WAITING_AUDIO_DIR` writable by the backend and readable by the telephony service, and `ffmpeg` installed for MP3, M4A and OGG uploads
+- [ ] `RECORDINGS_DIR` writable by the backend, with room to grow (about 1 to 2 MB a quarter of an hour of a recorded call), and `ffmpeg` installed on both the telephony and backend servers if any organisation will record calls
 - [ ] One backend worker, so one process holds `SCHEDULER_LOCK_FILE`
 - [ ] `data/knowledge` writable by the service user (backups include it)
 
@@ -720,6 +722,7 @@ WantedBy=multi-user.target
 | Updates | System health → Updates. The updater's status and log are in `UPDATE_DIR` (`/var/lib/keevah-update`). See *Updating*. |
 | AI notice recordings | `AI_NOTICE_DIR` (default `data/ai-notice`). Remade automatically; not backed up. |
 | Waiting audio uploads | `WAITING_AUDIO_DIR` (default `data/waiting-audio`), one folder per organisation. Backed up. MP3, M4A and OGG uploads need `ffmpeg` on the server (`sudo apt install ffmpeg`; the installer adds it); WAV works without. |
+| Call recordings | `RECORDINGS_DIR` (default `data/recordings`), one folder per organisation, encrypted. Backed up for the organisations that keep "Include recordings in backups" ticked. Needs `ffmpeg`. |
 | Someone lost their authenticator app and recovery codes | An Owner or Admin resets it from Settings → Members → edit → Reset two-step sign-in (a super admin, for someone who also belongs to another organisation). If no admin can sign in: `python -m scripts.reset_two_step <email>` with the backend's `.env`. |
 
 ### Logs
@@ -777,7 +780,7 @@ On a server set up with the installer, super admins update Keevah from **System 
 
 ### The scheduler
 
-The backend runs its timed jobs itself: data retention (hourly), the outage checks and their daily reminder, the nightly backup and its hourly watch, the AI notice recordings (at start-up, then hourly), and the clean-up of stuck test calls (every minute). On a server set up with the installer it also checks for a new release daily, and every 30 seconds it starts a scheduled update that's due. A daily job remembers its last run, so after downtime it runs once on the next start and never twice. One job failing never stops another.
+The backend runs its timed jobs itself: data retention (hourly), the outage checks and their daily reminder, the nightly backup and its hourly watch, the AI notice recordings (at start-up, then hourly), the deletion of call recordings past their keep days (daily), and the clean-up of stuck test calls (every minute). On a server set up with the installer it also checks for a new release daily, and every 30 seconds it starts a scheduled update that's due. A daily job remembers its last run, so after downtime it runs once on the next start and never twice. One job failing never stops another.
 
 Only one process runs them. The first backend process locks `SCHEDULER_LOCK_FILE` (default `data/scheduler.lock`; a relative path is from the Keevah folder, so every process takes the same lock wherever it is started) and holds it for as long as it lives. Any other process, such as a second worker, logs `another process runs the jobs` and runs none. Run one backend worker, as the systemd unit below does. If the lock file can't be opened, the backend logs an error and no timed job runs, but calls and the dashboard carry on.
 
@@ -886,6 +889,7 @@ Things to know:
 - Knowledge files are copied one by one, not as a snapshot. A file being written during the backup can be half-copied. The database copy is always consistent, so if it matters, upload that document again after a restore.
 - A failed run, a location that can't be reached ("Backup location unreachable") or one that's full ("Backup location is full") is reported at once and by the hourly check, so it opens an outage incident (and emails the super admins) within about an hour, and closes again when backups work.
 - AI notice recordings aren't backed up: they are remade.
+- Call recordings are backed up (`recordings/` in the archive) for each organisation that keeps **Include recordings in backups** ticked (the default). A restore replaces those organisations' recordings one by one, setting each replaced folder aside as `recordings/<id>.before-restore-<time>`.
 - Waiting audio uploads are backed up (`waiting_audio/` in the archive), and so is each organisation's own in a backup of one organisation. Typed waiting messages are recorded again, like the AI notice.
 - A backup killed half way can leave its plain copies in a `.keevah-backup-…` folder beside the database (mode 700), and a half-written `….tar.gz.age.part` in a backup folder. Every backup, and every start of the backend, deletes those that haven't changed for an hour.
 

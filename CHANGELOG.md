@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added — Call recording
+
+- **Keeva can now record calls, so you can listen back.** Settings → Receptionist → **Call recording** has a **Record calls** box, off by default. Recording starts when the call starts, so the AI notice is part of it. Only the Keeva part of the call is recorded: the stretch after a transfer to a person or department is **not** recorded (that is tracked separately). Meetings, colleagues rung during a transfer and staff dial-out calls are not recorded either. Each recording is stereo, the caller on one side and Keeva on the other, and is kept for at most two hours of talk.
+- **Callers must be told.** Switching recording on is refused until the AI notice is on and says the call is recorded (the standard wording says only "transcribed", so reword it first), and while recording is on the notice can't be switched off or reworded to drop "recorded". It is also refused if the server has no `ffmpeg`.
+- **Who is recorded.** Callers on the "Don't record or transcribe this number" list are never recorded. A department can be excluded: if the caller is put through to it, or it is noted on the call, what was recorded so far is thrown away and the call log says "Not recorded: an excluded department". The setting is read once when a call starts, so a change applies to the next call.
+- **How long they are kept.** **Keep recordings for** is 30, 90, 180 or 365 days, or until deleted (the default). A daily job deletes older recordings; the call log, summary and transcript stay.
+- **Listening back.** The call detail has a **Recording** player, and the time on each transcript line plays the recording from there. Four new permissions, none given to Managers, Receptionists or Staff: **Listen to recordings**, **Download recordings**, **Delete recordings** and **Manage recording settings**. Owners and Admins have all four, and a custom role can be given any of them. Listening and downloading also need the right to read transcripts, so nobody can hear a call whose words they can't read. Every play, download and delete is written to the audit log, and so is a change to the settings.
+- **Kept safe.** Recordings are encrypted on the server and never held unencrypted on disk. They go when their call log is deleted (data retention, a caller's erasure, Clear history) and with their organisation. System health shows a **Call recordings storage** line while any organisation records, with a warning when the disk is nearly full. **Include recordings in backups** is ticked by default; a restore replaces the recordings of only the organisations the backup holds.
+- Recording has not been checked on a real Asterisk line yet, so check a call on your own line before relying on it.
+
+### Fixed
+
+- **The packaged app keeps recordings in its data folder.** `RECORDINGS_DIR` now defaults to a folder in the app's data folder, as the waiting audio does, so recordings never land inside the app itself.
+
 ## [1.30.0] - 2026-12-17
 
 Reception gets a Directory in the sidebar, pressing 0 becomes a switch, Keeva asks who is calling before a transfer, and Call logs name callers who are already contacts.
