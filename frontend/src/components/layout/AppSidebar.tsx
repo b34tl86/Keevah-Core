@@ -74,7 +74,7 @@ export function AppSidebar() {
                       const pages = item.children.filter((child) => navItemVisible(child, user));
                       return (
                         <SidebarMenuItem key={item.label}>
-                          <span className="flex h-8 items-center px-2 text-xs font-medium text-sidebar-muted-foreground group-data-[collapsible=icon]:hidden">
+                          <span className="flex h-8 items-center px-2 text-xs font-semibold tracking-[0.08em] text-sidebar-muted-foreground uppercase group-data-[collapsible=icon]:hidden">
                             {item.label}
                           </span>
                           {/* Indented under a rule while open; folded to icons it is an ordinary list. */}
