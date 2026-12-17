@@ -257,6 +257,7 @@ const FIELD_LABELS: Record<string, string> = {
   meetings_max_people: "People per meeting",
   meetings_notes_minutes: "Longest time Keeva takes notes",
   frustration_detection: "Notice frustrated callers",
+  press_zero_enabled: "Callers can press 0 for a person",
   frustration_action: "When a caller is frustrated",
   recognise_callers: "Recognise returning callers",
   recognise_days: "Days to look back in calls",
@@ -346,7 +347,7 @@ function showField(field: string, value: unknown): string {
   if (field === "staff_strip_prefixes" && Array.isArray(value)) return value.length ? value.join(", ") : "none";
   if (field === "staff_extension_length" && value === null) return "none";
   if (field === "outside_line_prefix" && value === "") return "none";
-  if (field === "frustration_detection" && typeof value === "boolean") return value ? "on" : "off";
+  if ((field === "frustration_detection" || field === "press_zero_enabled") && typeof value === "boolean") return value ? "on" : "off";
   if (field === "frustration_action" && typeof value === "string") return FRUSTRATION_ACTIONS[value] ?? value;
   return show(value);
 }

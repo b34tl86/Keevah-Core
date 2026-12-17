@@ -357,6 +357,7 @@ describe("SettingsPage: saving", () => {
       wait_red_seconds: 60,
       dial_out_enabled: false,
       allow_live_transfer: false,
+      press_zero_enabled: false,
       return_calls_enabled: false,
       return_calls_window_hours: 48,
       meetings_enabled: false,
@@ -621,6 +622,18 @@ describe("SettingsPage: saving", () => {
 
     await screen.findByText(SAVED);
     expect(puts[0]).toMatchObject({ name: "Acme Corp", subdomain: "acme-hq", is_active: true });
+  });
+
+  it("lets callers press 0 only once turned on, off at first", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings({ page: "departments" });
+    const box = await screen.findByRole("checkbox", { name: "Let callers press 0 to reach a person" });
+    expect(box).not.toBeChecked();
+    await user.click(box);
+    await user.click(saveButton());
+
+    await screen.findByText(SAVED);
+    expect(puts[0]).toMatchObject({ press_zero_enabled: true });
   });
 
   it("lets staff send live calls to the fallback once turned on, off at first", async () => {
@@ -2432,6 +2445,7 @@ describe("SettingsPage: what each person can change", () => {
     expect(Object.keys(puts[0]!).sort()).toEqual([
       "ai_fallback_extension",
       "allow_live_transfer",
+      "press_zero_enabled",
       "department_extensions",
       "department_options",
       "opening_hours",

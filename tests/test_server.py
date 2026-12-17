@@ -5,7 +5,7 @@ from telephony.service import TelephonyService
 from telephony.warm_transfer import AsteriskTransferer
 
 CONFIG = {"tenant_id": 1, "tenant_name": "Acme", "ai_persona_prompt": "Be kind.",
-          "ai_fallback_extension": "100", "department_extensions": {"billing": "1001"}}
+          "ai_fallback_extension": "100", "press_zero_enabled": True, "department_extensions": {"billing": "1001"}}
 
 
 def test_build_service_wires_real_components():
@@ -56,6 +56,7 @@ def test_bridge_factory_tells_the_ai_the_callers_number():
 def test_the_ai_offers_press_0_only_when_the_organisation_has_a_fallback_extension():
     assert "press 0" in build_service().bridge_factory(CONFIG).system_instruction
     assert "press 0" not in build_service().bridge_factory({**CONFIG, "ai_fallback_extension": None}).system_instruction
+    assert "press 0" not in build_service().bridge_factory({**CONFIG, "press_zero_enabled": False}).system_instruction
 
 
 def test_bridge_factory_builds_tenant_specific_session():

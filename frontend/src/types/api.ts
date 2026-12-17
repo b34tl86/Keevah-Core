@@ -602,6 +602,8 @@ export interface Tenant {
   frustration_detection?: boolean;
   /** What she does then: offer a person, or put them through straight away. */
   frustration_action?: FrustrationAction;
+  /** A caller pressing 0 reaches the fallback extension (off by default). */
+  press_zero_enabled?: boolean;
   /** 0–4 digits put in front of every outside number, for a PBX that needs "9" for an outside line. */
   outside_line_prefix: string;
   /** The staff names that have a dial-out PIN. The PIN itself is never sent back. */
@@ -708,6 +710,8 @@ export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password" | "owner">>
   meetings_notes_minutes?: number;
   frustration_detection?: boolean;
   frustration_action?: FrustrationAction;
+  /** A caller pressing 0 reaches the fallback extension (off by default). */
+  press_zero_enabled?: boolean;
   /** "^[0-9]{0,4}$"; "" for none. */
   outside_line_prefix?: string;
   /** Replaces the saved choice; null: back to the hold tone. */

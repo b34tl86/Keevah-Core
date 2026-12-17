@@ -89,6 +89,8 @@ class Tenant(Base):
     # (put them through straight away: the right department if she knows it, else the fallback).
     frustration_detection: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     frustration_action: Mapped[str] = mapped_column(String(16), default="offer", server_default="offer")
+    # Callers pressing 0 reach the fallback extension: off until an admin turns it on, so a stray key does nothing.
+    press_zero_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     # Returning callers (issue #41): Keeva is told a returning caller's name and any message still waiting, from the
     # contacts and the last recognise_days of calls; callers who give their name are saved as contacts. Local numbers
     # are read with country_code ("971": the UAE) so local and international forms match.

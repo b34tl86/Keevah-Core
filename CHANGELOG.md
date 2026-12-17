@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **Pressing 0 is now a switch, off by default.** Under Settings → Departments, "Let callers press 0 to reach a person" decides whether a caller pressing 0 is put through to the fallback extension. While it is off, pressing 0 does nothing and Keeva never mentions it, so a stray key can no longer send a caller to the fallback. Organisations that relied on press 0 need to turn it on.
+
 ## [1.29.0] - 2026-12-17
 
 Every titled card gets the dark board header, and two My account text problems are fixed.

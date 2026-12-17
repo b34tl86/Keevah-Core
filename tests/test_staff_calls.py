@@ -118,7 +118,7 @@ class DialBackend(FakeBackend):
 def build(caller_id="1023", backend=None, transferer=None, **config):
     ctx = CallContext(
         call_uuid=UUID, tenant_id=7, caller_id=caller_id, channel=CHANNEL, trunk="acme-pbx",
-        config={"tenant_name": "Acme", "ai_persona_prompt": "Be kind.", "ai_fallback_extension": "100",
+        config={"tenant_name": "Acme", "ai_persona_prompt": "Be kind.", "ai_fallback_extension": "100", "press_zero_enabled": True,
                 "department_extensions": {"billing": "1001"}, "staff_directory": [JOHN],
                 "dial_out_enabled": True, "outside_line_prefix": "9", "contacts": [BAYUT], **config},
         started_at=datetime(2026, 11, 5, 10, 0, 0),

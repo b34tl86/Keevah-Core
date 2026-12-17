@@ -256,7 +256,7 @@ def build(bridge=None, transferer=None, backend=None, dead_letter_dir=None, summ
     """meetings: the line's MeetingRegistry (#57); the call's consults are then the registry's."""
     ctx = CallContext(
         call_uuid=UUID, tenant_id=7, caller_id="+15550001111", channel=CHANNEL, trunk="acme-pbx",
-        config={"tenant_name": "Acme", "ai_persona_prompt": "Be kind.", "ai_fallback_extension": "100",
+        config={"tenant_name": "Acme", "ai_persona_prompt": "Be kind.", "ai_fallback_extension": "100", "press_zero_enabled": True,
                 "department_extensions": {"billing": "1001"}, "ai_notice_text": NOTICE_TEXT},
         started_at=datetime(2026, 10, 23, 10, 0, 0),
     )
@@ -1254,6 +1254,19 @@ async def test_pressing_0_without_a_fallback_extension_leaves_the_caller_with_th
     assert bridge.notes and "message" in bridge.notes[-1].lower()
     hang_up(reader)
     await asyncio.wait_for(task, 3)
+
+
+async def test_pressing_0_does_nothing_while_the_switch_is_off():
+    bridge = FakeBridge()
+    transferer = FakeTransferer()
+    session, reader, _ = build(bridge, transferer=transferer)
+    session.ctx.config["press_zero_enabled"] = False
+    task = asyncio.create_task(session.run())
+    press(reader, b"0")
+    await asyncio.sleep(0.1)
+    assert not task.done() and transferer.redirects == [] and not bridge.notes  # not put through, AI not told
+    hang_up(reader)
+    assert (await asyncio.wait_for(task, 3))["end_reason"] == "caller_hangup"
 
 
 @pytest.mark.parametrize("caller_id", ["", "unknown"])
