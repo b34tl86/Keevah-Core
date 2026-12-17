@@ -92,7 +92,7 @@ describe("visibleSections", () => {
 
   it("gives Staff nothing and an Owner every card", () => {
     expect(visibleSections(makeMe("staff"))).toEqual([]);
-    expect(visibleSections(makeMe("owner"))).toHaveLength(19);
+    expect(visibleSections(makeMe("owner"))).toHaveLength(20);
   });
 });
 
@@ -173,6 +173,10 @@ describe("buildPayload", () => {
       meetings_enabled: false,
       meetings_max_people: 6,
       meetings_notes_minutes: 60,
+      call_recording_enabled: false,
+      call_recording_keep_days: null,
+      call_recording_excluded_departments: [],
+      call_recording_in_backups: true,
       ai_fallback_extension: "100",
       notification_email: null,
       email_trigger: "all",

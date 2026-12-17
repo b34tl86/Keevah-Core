@@ -99,3 +99,11 @@ export const shareCall = (
 
 /** CSV download link for the current filters, in the organisation this tab is using: calls.export. */
 export const exportUrl = (filters: CallLogFilters) => withActiveOrg(`/api/call-logs/export${toQueryString({ ...filters })}`);
+
+/** A call's recording (#32): the player's source and the download link carry the organisation as a link does,
+ * since an audio element and a link send no query of their own. */
+export const recordingUrl = (id: number, download = false) =>
+  withActiveOrg(`/api/call-logs/${id}/recording${download ? "/download" : ""}`);
+
+/** Deletes the call's recording; the call's record stays. recordings.delete. */
+export const deleteRecording = (id: number) => api.delete(`/api/call-logs/${id}/recording`);

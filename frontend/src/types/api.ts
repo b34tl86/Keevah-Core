@@ -412,6 +412,14 @@ export interface CallLogDetail extends CallLog {
   transcripts: TranscriptEntry[];
   /** True: transcripts is empty because this person may not read transcripts. */
   transcripts_hidden?: boolean;
+  /** Call recording (#32): whether the call was recorded and for how long, or why it wasn't. Never a file name. */
+  recording?: CallRecording | null;
+}
+
+export interface CallRecording {
+  state: "recorded" | "not_recorded";
+  seconds: number | null;
+  reason: string | null;
 }
 
 export interface CallLogPage {
@@ -598,6 +606,12 @@ export interface Tenant {
   meetings_max_people?: number;
   /** The longest Keeva takes notes in a meeting, in minutes (10 to 60). */
   meetings_notes_minutes?: number;
+  /** Call recording (#32): on or off, how long recordings are kept (30/90/180/365 days; null until deleted), the
+   * departments that are never recorded, and whether backups include the recordings. */
+  call_recording_enabled?: boolean;
+  call_recording_keep_days?: 30 | 90 | 180 | 365 | null;
+  call_recording_excluded_departments?: string[];
+  call_recording_in_backups?: boolean;
   /** Keeva notices frustrated or stuck callers and flags their calls (on by default). */
   frustration_detection?: boolean;
   /** What she does then: offer a person, or put them through straight away. */
@@ -706,6 +720,12 @@ export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password" | "owner">>
   meetings_max_people?: number;
   /** The longest Keeva takes notes in a meeting, in minutes (10 to 60). */
   meetings_notes_minutes?: number;
+  /** Call recording (#32): on or off, how long recordings are kept (30/90/180/365 days; null until deleted), the
+   * departments that are never recorded, and whether backups include the recordings. */
+  call_recording_enabled?: boolean;
+  call_recording_keep_days?: 30 | 90 | 180 | 365 | null;
+  call_recording_excluded_departments?: string[];
+  call_recording_in_backups?: boolean;
   frustration_detection?: boolean;
   frustration_action?: FrustrationAction;
   /** "^[0-9]{0,4}$"; "" for none. */

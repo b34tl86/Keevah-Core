@@ -26,6 +26,7 @@ import { ReportAttachmentsSection } from "./ReportAttachmentsSection";
 import { NotificationsSection } from "./NotificationsSection";
 import { PbxSection } from "./PbxSection";
 import { MeetingsSection } from "./MeetingsSection";
+import { CallRecordingSection } from "./CallRecordingSection";
 import { ReturnCallsSection } from "./ReturnCallsSection";
 import { FallbackSection, NoticeSection, ReceptionistSection } from "./ReceptionistSection";
 import { RetentionSection } from "./RetentionSection";
@@ -47,6 +48,7 @@ import {
   departmentProblemPath,
   staffProblemPath,
   isNoticeProblem,
+  isRecordingProblem,
   makeSchema,
   pageOfField,
   resolveServerErrors,
@@ -87,7 +89,8 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
   // A field that needs fixing on another settings page: say which, with a link, since it isn't on screen.
   const [elsewhere, setElsewhere] = useState<FormPage[]>([]);
   // Only the cards this person can change: the rest of the organisation's settings stay as they are.
-  const sections = sectionsOf(page.id).filter((id) => canUseSection(me, id));
+  // The recording card also shows, read-only, to anyone who can see the settings.
+  const sections = sectionsOf(page.id).filter((id) => canUseSection(me, id) || (id === "call-recording" && can(me, "settings.view")));
   const formRef = useRef<HTMLFormElement>(null);
   const formErrorRef = useRef<HTMLDivElement>(null);
   const saveBarRef = useRef<HTMLDivElement>(null);
@@ -154,6 +157,12 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
     // The notice's rules need the organisation, so the API sends them as a plain message: put it on the field.
     if (error instanceof ApiError && error.status === 422 && isNoticeProblem(error.message)) {
       form.setError("ai_notice_template", { type: "server", message: error.message }, { shouldFocus: true });
+      return;
+    }
+    // Recording needs the AI notice to say so (and ffmpeg): the message goes by the switch, which goes back to off.
+    if (error instanceof ApiError && error.status === 422 && isRecordingProblem(error.message)) {
+      form.setValue("call_recording_enabled", tenant.call_recording_enabled ?? false);
+      form.setError("call_recording_enabled", { type: "server", message: error.message }, { shouldFocus: true });
       return;
     }
     // So are the department rules (a notes email for notes, no asking on a cold transfer): on the row they're about.
@@ -234,6 +243,8 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
         return <CallHandlingSection form={form} />;
       case "meetings":
         return <MeetingsSection form={form} />;
+      case "call-recording":
+        return <CallRecordingSection form={form} tenant={tenant} />;
       case "return-calls":
         return <ReturnCallsSection form={form} tenant={tenant} />;
       case "dial-out":

@@ -90,6 +90,20 @@ describe("SystemPage", () => {
     expect(within(working).getByText("Database").closest("li")).toHaveTextContent("Database: OK");
   });
 
+  it("shows the recordings storage line, and a warning when space is low", async () => {
+    mockSystem();
+    const check = (status: "ok" | "warning", detail: string) => ({ name: "recordings_storage", label: "Call recordings storage", status, detail });
+    server.use(
+      http.get("/api/system/status", () => HttpResponse.json({ ...STATUS, checks: [check("warning", "1.2 GB used; 900 MB free. Space is low: free some, or keep recordings for less time")] })),
+    );
+    renderPage(<SystemPage />, { path: "/system", me: superMe });
+    const trouble = await screen.findByRole("list", { name: "Checks that need a look" });
+    const row = within(trouble).getByText("Call recordings storage").closest("li")!;
+    expect(row).toHaveTextContent("Needs attention");
+    expect(row).toHaveTextContent("1.2 GB used");
+    expect(row).toHaveTextContent("Space is low");
+  });
+
   it("names this server and its edition, and lists secrets to re-enter after a move", async () => {
     mockSystem();
     server.use(
