@@ -130,7 +130,7 @@ def remove(tenant_id: int, name: str) -> bool:
         target.unlink(missing_ok=True)
         return True
     except OSError as exc:
-        log.warning("Couldn't delete a call recording of organisation %s (%s); tried again on the next run",
+        log.warning("Couldn't delete a call recording of organisation %s (%s); the file is left on disk",
                     int(tenant_id), exc.strerror or type(exc).__name__)
         return False
 

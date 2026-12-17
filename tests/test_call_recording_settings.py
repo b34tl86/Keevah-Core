@@ -196,6 +196,29 @@ def test_says_recorded_does_not_take_a_negation_as_recorded():
     assert ai_notice.says_recorded("This call is recorded, not shared.")
 
 
+NEGATED = ["This call will not be recorded.", "This call won't be recorded.", "This call will never be recorded.",
+           "This call isn\u2019t recorded.", "This call is not  recorded.", "This call is NOT\trecorded.",
+           "No recording is made.", "This call is unrecorded.", "This call won\u2019t be RECORDED."]
+SAYS_IT = ["This call is recorded.", "This call may be recorded and transcribed.", "We record this call.",
+           "Calls are recorded so we can help you better.", "This call is recorded, not shared."]
+
+
+@pytest.mark.parametrize("text", NEGATED)
+def test_a_negated_recorded_never_counts(text):
+    assert not ai_notice.says_recorded(text)
+
+
+@pytest.mark.parametrize("text", SAYS_IT)
+def test_a_plain_recorded_counts(text):
+    assert ai_notice.says_recorded(text)
+
+
+@pytest.mark.parametrize("text", NEGATED[:4])
+def test_with_recording_on_a_negated_wording_is_refused(admin_client, tenant, recording_on, text):
+    template = f"Hello, you're through to the AI assistant at {{organisation}}. {text} It is transcribed."
+    assert _refused(put(admin_client, tenant, {"ai_notice_template": template}))
+
+
 def test_an_organisation_name_does_not_say_recorded_for_the_notice(admin_client, db, tenant, with_ffmpeg):
     tenant.name = "Northside Recording Studio"
     db.commit()

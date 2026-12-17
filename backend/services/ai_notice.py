@@ -62,8 +62,11 @@ _FILL = re.compile(
 _LINE_BREAK = re.compile(r"[\n\r\v\f\x1c\x1d\x1e\x85  ]")  # everything str.splitlines() splits on
 _AI = re.compile(r"\bAI\b")
 _TRANSCRIBED = re.compile(r"transcri|record", re.IGNORECASE)
-# "recorded" or "recording", but not straight after a negation ("not recorded", "isn't being recorded").
-_RECORDED = re.compile(r"(?<!not )(?<!n't )(?<!never )(?<!not being )(?<!n't being )record(ed|ing)", re.IGNORECASE)
+# "record", "recorded" or "recording" as a word, or "unrecorded"; a word before it is checked for a negation.
+_RECORDED = re.compile(r"\b(un)?record(?:ed|ing)?\b", re.IGNORECASE)
+_WORD = re.compile(r"[\w'\u2019\u2018\u02bc]+")
+_NEGATION = re.compile(r"(not|never|no|n['\u2019\u2018\u02bc]t)", re.IGNORECASE)
+NEGATION_WORDS = 3  # how far back a negation reaches: "won't ever be recorded"
 _KEY = re.compile(r"[0-9a-f]{64}")
 _RECORDING = re.compile(r"[0-9a-f]{64}\.pcm")
 # One lock per key while it is in use (a lock nobody holds goes away), so a wording is recorded once at a time.
@@ -109,8 +112,17 @@ def fill(template: str, organisation: str, receptionist_name: str | None) -> str
 
 
 def says_recorded(text: str) -> bool:
-    """The wording says the call is recorded ("recorded" or "recording"), for call recording (#32)."""
-    return bool(_RECORDED.search(text or ""))
+    """The wording says the call is recorded, for call recording (#32): "record", "recorded" or "recording" with no
+    negation in the few words before it ("not", "never", "no", any "n't" with a straight or curly apostrophe), and
+    not "unrecorded". Any case, any spacing. A wording that only says it negated never counts."""
+    text = text or ""
+    for match in _RECORDED.finditer(text):
+        if match.group(1):
+            continue  # "unrecorded"
+        before = _WORD.findall(text[:match.start()])[-NEGATION_WORDS:]
+        if not any(_NEGATION.fullmatch(word) or _NEGATION.fullmatch(word[-3:]) for word in before):
+            return True
+    return False
 
 
 def validate(template: str, tenant) -> str | None:
