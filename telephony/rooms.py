@@ -101,8 +101,14 @@ class AsteriskRooms:
                 Variable=f"KEEVAH_CONSULT_ID={consult_id},{ROOM_VARIABLE}={room}",
                 ChannelId=channel_id,
             )
-        except (AmiError, OSError, TimeoutError):
-            log.info("%s did not answer the meeting call", dial)
+        except (AmiError, OSError, TimeoutError) as exc:
+            if "does not exist" in str(exc).lower():  # Asterisk checks the context before it dials: nobody rang at all
+                self._warn_once("context", room, "Nobody can be rung into a meeting: Asterisk has no [keevah-meeting] "
+                                                 "context. Copy it from asterisk/extensions.conf.example into "
+                                                 "extensions.conf, then run: asterisk -rx \"dialplan reload\" "
+                                                 "(check it with: asterisk -rx \"dialplan show keevah-meeting\")")
+            else:
+                log.info("%s did not answer the meeting call", dial)
             answered = False
         except asyncio.CancelledError:
             self._in_background(self.hang_up(channel_id))  # Asterisk rings on regardless

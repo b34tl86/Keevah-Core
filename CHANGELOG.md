@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.30.3] - 2026-12-17
+
+Updating fixes a conference call that rings nobody, by itself, and the log says why when it can't.
+
+### Added
+
+- **Updating now adds the Asterisk parts meetings and warm transfers need, by itself.** An update never rewrote `extensions.conf`, so an older install could lack `[keevah-meeting]` and a conference call rang nobody. The installer (so updating from System health too) now runs `scripts/fix-asterisk.sh`, which adds `[keevah-consult]` and `[keevah-meeting]` if they are missing and gives Keevah's manager user `call,originate,system,reporting`. You can also run it yourself: `sudo bash scripts/fix-asterisk.sh` (`--check` only reports). It keeps a dated copy of every file it changes, reloads Asterisk and checks the result, is safe to run again, and never edits a section you already have.
+
+### Fixed
+
+- When meetings can't ring anyone because `[keevah-meeting]` is missing from Asterisk's `extensions.conf`, the telephony log now says so, with the fix, instead of only noting that nobody answered.
+
 ## [1.30.2] - 2026-12-17
 
 Send to… is on the live call window and panel of the dashboard.
