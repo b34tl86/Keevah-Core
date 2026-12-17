@@ -567,6 +567,9 @@ configure_asterisk() {
         systemctl start asterisk
         refresh_transfer_context
         refresh_manager_permissions
+        # The dialplan sections warm transfers and meetings use, when an older install lacks them (an update never
+        # rewrote them, so a conference call rang nobody). Adds only what is missing, keeps a dated copy; never fatal.
+        bash "$APP_DIR/scripts/fix-asterisk.sh" || warn "scripts/fix-asterisk.sh found something it could not fix; run it again by hand: sudo bash $APP_DIR/scripts/fix-asterisk.sh"
     fi
     reload_unit | put /etc/systemd/system/keevah-asterisk-reload.service
     reload_path | put /etc/systemd/system/keevah-asterisk-reload.path
