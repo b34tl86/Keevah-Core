@@ -618,8 +618,9 @@ class CallSession:
         failure = self._recording_note or getattr(recorder, "failure", None)
         if self._recording_ogg is None:
             return {"recording_note": failure if isinstance(failure, str) and failure else RECORDING_FAILED}
-        fields = {"recording": {"seconds": int(getattr(recorder, "seconds", 0) or 0),
-                                "ogg": base64.b64encode(self._recording_ogg).decode("ascii")}}
+        # The Ogg Opus file as base64, as the backend's ingest takes it (CallLogIngest.recording): it reads the length
+        # from the file itself.
+        fields = {"recording": base64.b64encode(self._recording_ogg).decode("ascii")}
         if getattr(recorder, "truncated", False) is True:
             fields["recording_note"] = RECORDING_TOO_LONG
         return fields

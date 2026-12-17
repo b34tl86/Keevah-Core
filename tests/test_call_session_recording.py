@@ -9,9 +9,9 @@ import pytest
 from telephony import call_session
 from telephony.audiosocket import KIND_AUDIO, encode_frame
 from telephony.recorder import Recorder
-from tests.test_call_session import (FakeBridge, FakeTransferer, assert_valid_ingest, build, hang_up, notice_audio,
+from tests.test_call_session import (UUID, FakeBridge, FakeTransferer, assert_valid_ingest, build, hang_up, notice_audio,
                                      until, with_options)
-from tests.test_recorder import STALL, encoder
+from tests.test_recorder import FFMPEG, STALL, encoder, needs_ffmpeg
 
 CALLER_FRAME = b"\x01\x02" * 160  # 20 ms of the caller at 8 kHz
 ON = {"enabled": True, "excluded_departments": []}
@@ -97,7 +97,7 @@ async def test_a_recorded_call_sends_its_recording_with_the_record():
     bridge.audio_out.put_nowait(b"\x10\x00" * 2400)  # Keeva speaks
     payload = await talk_then_hang_up(session, reader)
     assert fake.started and fake.finished
-    assert payload["recording"] == {"seconds": 3, "ogg": base64.b64encode(b"OggS-recording").decode()}
+    assert payload["recording"] == base64.b64encode(b"OggS-recording").decode()  # the file itself, as the backend takes it
     assert "recording_note" not in payload
     assert [pcm for pcm, _ in fake.caller] == [CALLER_FRAME] * 5  # what the caller's line carried, as it came
     assert fake.keeva and all(len(pcm) == 320 for pcm, _ in fake.keeva)  # what the caller heard, the notice first
@@ -119,7 +119,7 @@ async def test_a_recording_that_stopped_at_its_limit_is_kept_and_says_so():
     session, reader, _ = build()
     recording(session, FakeRecorder(seconds=7200, truncated=True))
     payload = await talk_then_hang_up(session, reader)
-    assert payload["recording"]["seconds"] == 7200 and payload["recording_note"] == "too long"
+    assert payload["recording"] == base64.b64encode(b"OggS-recording").decode() and payload["recording_note"] == "too long"
 
 
 @pytest.mark.parametrize("failure", ["ffmpeg is not installed", "the recording failed"])
@@ -377,5 +377,78 @@ async def test_a_call_with_the_real_recorder_sends_the_mix(tmp_path):
     session.ctx.config["recording"] = dict(ON)
     session.recorder_factory = lambda: Recorder(encoder(tmp_path))
     payload = await talk_then_hang_up(session, reader, frames=10)
-    raw = base64.b64decode(payload["recording"]["ogg"])
+    raw = base64.b64decode(payload["recording"])
     assert len(raw) % 4 == 0 and raw.count(CALLER_FRAME[:2] + b"\x00\x00") >= 10 * 160 // 2
+
+
+# ------------------------------------------------------------ the backend takes what the call sends
+
+
+def _stored(db, tenant):
+    from sqlalchemy import select  # noqa: PLC0415
+
+    from backend.models import CallLog  # noqa: PLC0415
+    return db.scalar(select(CallLog).where(CallLog.tenant_id == tenant.id, CallLog.call_uuid == UUID))
+
+
+@pytest.mark.parametrize("truncated", [False, True])
+async def test_a_recorded_calls_record_is_accepted_and_its_recording_stored(client, db, tenant, tmp_path, monkeypatch,
+                                                                         truncated):
+    """The payload exactly as CallSession builds it, through the real ingest: the backend stores the file and the
+    call's detail says recorded (with the note for one cut short)."""
+    from backend.config import settings  # noqa: PLC0415
+    from backend.services import call_recording  # noqa: PLC0415
+    from tests.test_call_recording_store import _ogg  # noqa: PLC0415
+    from tests.test_internal_router import SECRET  # noqa: PLC0415
+    monkeypatch.setattr(settings, "recordings_dir", str(tmp_path / "recordings"))
+    session, reader, _ = build()
+    recording(session, FakeRecorder(ogg=_ogg(5), truncated=truncated))
+    payload = await talk_then_hang_up(session, reader)
+    assert_valid_ingest(payload)
+    resp = client.post(f"/internal/calls/ingest?tenant_id={tenant.id}", headers=SECRET, json=payload)
+    assert resp.status_code == 201, resp.text
+    call = _stored(db, tenant)
+    assert call_recording.read(tenant.id, call.recording_name) == _ogg(5)
+    assert call_recording.block(call) == {"state": "recorded", "seconds": 5,
+                                          "reason": "too long" if truncated else None}
+
+
+async def test_a_call_with_no_recording_is_accepted_with_its_reason(client, db, tenant, tmp_path, monkeypatch):
+    from backend.config import settings  # noqa: PLC0415
+    from backend.services import call_recording  # noqa: PLC0415
+    from tests.test_internal_router import SECRET  # noqa: PLC0415
+    monkeypatch.setattr(settings, "recordings_dir", str(tmp_path / "recordings"))
+    session, reader, _ = build()
+    fake = recording(session)
+    fake.failure = "ffmpeg is not installed"
+    payload = await talk_then_hang_up(session, reader)
+    assert_valid_ingest(payload)
+    resp = client.post(f"/internal/calls/ingest?tenant_id={tenant.id}", headers=SECRET, json=payload)
+    assert resp.status_code == 201, resp.text
+    assert call_recording.block(_stored(db, tenant)) == {"state": "not_recorded", "seconds": None,
+                                                         "reason": "ffmpeg is not installed"}
+
+
+@needs_ffmpeg
+async def test_a_real_recording_is_accepted_by_the_backend(client, db, tenant, tmp_path, monkeypatch):
+    """ffmpeg's own Ogg Opus, from a call, through the real ingest: stored, and its length read from the file."""
+    from backend.config import settings  # noqa: PLC0415
+    from backend.services import call_recording  # noqa: PLC0415
+    from tests.test_internal_router import SECRET  # noqa: PLC0415
+    monkeypatch.setattr(settings, "recordings_dir", str(tmp_path / "recordings"))
+    session, reader, _ = build()
+    session.ctx.config["recording"] = dict(ON)
+    session.recorder_factory = lambda: Recorder(FFMPEG)
+    task = asyncio.create_task(session.run())
+    for _ in range(75):  # a second and a half of the caller
+        reader.feed_data(encode_frame(KIND_AUDIO, CALLER_FRAME))
+        await asyncio.sleep(0.02)
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 10)
+    assert isinstance(payload["recording"], str)
+    resp = client.post(f"/internal/calls/ingest?tenant_id={tenant.id}", headers=SECRET, json=payload)
+    assert resp.status_code == 201, resp.text
+    call = _stored(db, tenant)
+    assert call_recording.read(tenant.id, call.recording_name)[:4] == b"OggS"
+    block = call_recording.block(call)
+    assert block["state"] == "recorded" and block["seconds"] >= 1
