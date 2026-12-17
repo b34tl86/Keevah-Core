@@ -1,9 +1,11 @@
 """One phone call: AudioSocket audio <-> Gemini Live, tool handling, transfers, and the final call record."""
 import asyncio
+import base64
 import json
 import logging
 import re
 import os
+import shutil
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
@@ -40,6 +42,7 @@ from telephony.gemini_audio_bridge import (
     is_transient_error,
 )
 from telephony.noise import NoiseSuppressor
+from telephony.recorder import FAILED as RECORDING_FAILED, Recorder
 from telephony.staff_calls import Match, digits, exact, find_contact, match_call, resolve_target
 from telephony.waiting import RING, WaitingAudio, WaitingPlayer, hold_tone_player, mix, transfer_class
 
@@ -76,6 +79,16 @@ BOOKING_ACTIONS = {"find_appointment_slots": "slots", "book_appointment": "book"
 # The model sometimes asks "anything else?" and calls end_call in the same breath. That hang-up is refused
 # until the caller answers; after this many refusals it is obeyed, so the model can't get stuck retrying.
 MAX_REFUSED_HANG_UPS = 3
+# Call recording (#32): the longest the end of a recording may take once the caller's line has been let go; then it's
+# given up ("the recording failed") and the record is sent without it.
+RECORDING_FINISH_SECONDS = 15.0
+EXCLUDED_DEPARTMENT = "an excluded department"
+RECORDING_TOO_LONG = "too long"
+
+
+def default_recorder() -> Recorder:
+    """The call's recorder: ffmpeg from the PATH (none installed: nothing is recorded, and the call log says why)."""
+    return Recorder(shutil.which("ffmpeg"))
 # Staff dialling out: a PIN keyed in on the keypad, ending with #. Two wrong ones end dialling out for the call (the
 # backend also locks a person after five in an hour).
 PIN_TRIES = 2
@@ -246,7 +259,8 @@ class CallSession:
                  transferer: Transferer, summarizer: Summarizer, *, timing: Timing = Timing(),
                  dead_letter_dir: Path | None = None, on_hang_up: Callable[[], None] | None = None,
                  notice: bytes | None = None, consults: Consults | None = None,
-                 waiting: WaitingAudio | None = None, meetings: MeetingRegistry | None = None) -> None:
+                 waiting: WaitingAudio | None = None, meetings: MeetingRegistry | None = None,
+                 recorder_factory: Callable[[], Recorder] | None = None) -> None:
         """on_hang_up: called just before the audio connection closes on a call this session ended on purpose
         (see HANG_UP_REASONS), so the dialplan hangs up instead of ringing the fallback extension.
 
@@ -261,7 +275,10 @@ class CallSession:
         it, the hold tone.
 
         meetings: the service's meetings (telephony/meetings.py), which Add someone on the dashboard turns this call
-        into (start_meeting_on_request); without it, the call can't become one."""
+        into (start_meeting_on_request); without it, the call can't become one.
+
+        recorder_factory: makes the call's recorder (telephony/recorder.py) when the organisation records calls (#32);
+        without it, ffmpeg from the PATH."""
         self.ctx = ctx
         self.bridge = bridge
         self.reader = reader
@@ -275,6 +292,17 @@ class CallSession:
         self.consults = consults
         self.waiting = waiting
         self.meetings = meetings
+        self.recorder_factory = recorder_factory or default_recorder
+        # Call recording (#32), set up as the call starts (_start_recording): the recorder while it's on, the
+        # departments that throw it away (read once: a change mid-call doesn't touch this call), and what came of it.
+        # Nothing about it may delay, fail or change the call: every touch is guarded, and a recorder that misbehaves
+        # once is left alone for the rest of the call.
+        self._recorder: Recorder | None = None
+        self._recorder_starting: asyncio.Task | None = None
+        self._recording_broken = False
+        self._recording_excluded: frozenset[str] = frozenset()
+        self._recording_ogg: bytes | None = None
+        self._recording_note: str | None = None  # why it was thrown away, when the call did that
         # The call became this meeting (#57): the caller is in its room, or on their way there (_admitting). The
         # meeting then sends the call's record, with its people, when it ends.
         self.meeting_uuid: str | None = None
@@ -360,6 +388,7 @@ class CallSession:
     async def run(self) -> dict:
         self._t0 = time.monotonic()
         self.return_call = self._return_call()  # here, not in __init__: from the config as the call starts
+        self._set_up_recording()  # before the pacer: the notice is the recording's first words
         cancelled = False
         try:
             self._pacer = asyncio.create_task(self._pace_outbound(), name="pacer")  # first: the notice starts at once
@@ -492,6 +521,95 @@ class CallSession:
         self.writer.close()
         with suppress(Exception):
             await self.writer.wait_closed()
+        await self._finish_recording()  # only now: the caller's line is let go first, never held up by it
+
+    # ------------------------------------------------------------ call recording (#32)
+
+    def _set_up_recording(self) -> None:
+        """The organisation records calls: a recorder for this one, started in the background so the notice and the
+        AI's connection never wait for it. The setting is read here, once."""
+        try:
+            setting = self.ctx.config.get("recording")
+            if not isinstance(setting, dict) or setting.get("enabled") is not True:
+                return
+            excluded = setting.get("excluded_departments") or []
+            self._recording_excluded = frozenset(name for name in excluded if isinstance(name, str))
+            self._recorder = self.recorder_factory()
+            self._recorder_starting = asyncio.create_task(self._start_recording(), name="recording-start")
+        except Exception:
+            log.exception("Call %s: the recording couldn't be set up; the call carries on", self.ctx.call_uuid)
+            self._recording_broken = True
+
+    async def _start_recording(self) -> None:
+        try:
+            await self._recorder.start()
+        except Exception:
+            log.exception("Call %s: the recording couldn't start; the call carries on", self.ctx.call_uuid)
+            self._recording_broken = True
+
+    def _record(self, caller: bool, frame: bytes) -> None:
+        """A frame of the call's audio for the recording: until the caller is handed over (a transfer, a meeting), then
+        the recording has ended."""
+        recorder = self._recorder
+        if recorder is None or self._recording_broken or self.transferred_to or self.meeting_uuid is not None:
+            return
+        try:
+            if caller:
+                recorder.feed_caller(frame)
+            else:
+                recorder.feed_keeva(frame)
+        except Exception:
+            log.exception("Call %s: the recording stopped taking audio; the call carries on", self.ctx.call_uuid)
+            self._recording_broken = True
+
+    def _not_recorded_for(self, department: str | None) -> None:
+        """A department the organisation never records was chosen (a transfer to it, or it was noted on the call): the
+        recording so far is thrown away and nothing more is recorded."""
+        recorder = self._recorder
+        if recorder is None or not department or department not in self._recording_excluded:
+            return
+        log.info("Call %s: a department that isn't recorded was chosen; the recording is discarded", self.ctx.call_uuid)
+        self._recording_note = self._recording_note or EXCLUDED_DEPARTMENT
+        self._recording_broken = True  # whatever the recorder does, nothing of it is kept
+        try:
+            recorder.discard(EXCLUDED_DEPARTMENT)
+        except Exception:
+            log.exception("Call %s: the recording couldn't be discarded", self.ctx.call_uuid)
+
+    async def _finish_recording(self) -> None:
+        """The encoded recording, once the call's audio is over; never longer than RECORDING_FINISH_SECONDS."""
+        recorder = self._recorder
+        if recorder is None:
+            return
+        try:
+            starting = self._recorder_starting
+            if starting is not None:
+                await asyncio.wait({starting}, timeout=RECORDING_FINISH_SECONDS)
+            ogg = await asyncio.wait_for(recorder.finish(), RECORDING_FINISH_SECONDS)
+            self._recording_ogg = ogg if isinstance(ogg, bytes) and ogg and not self._recording_broken else None
+        except Exception:
+            log.exception("Call %s: the recording couldn't be finished; the call is stored without it",
+                          self.ctx.call_uuid)
+            self._recording_ogg = None
+            self._recording_broken = True
+        finally:
+            starting = self._recorder_starting
+            if starting is not None and not starting.done():
+                starting.cancel()
+
+    def _recording_fields(self) -> dict:
+        """For the call's record: the recording, or why there is none. Nothing when recording was off."""
+        recorder = self._recorder
+        if recorder is None and not self._recording_broken:
+            return {}
+        failure = self._recording_note or getattr(recorder, "failure", None)
+        if self._recording_ogg is None:
+            return {"recording_note": failure if isinstance(failure, str) and failure else RECORDING_FAILED}
+        fields = {"recording": {"seconds": int(getattr(recorder, "seconds", 0) or 0),
+                                "ogg": base64.b64encode(self._recording_ogg).decode("ascii")}}
+        if getattr(recorder, "truncated", False) is True:
+            fields["recording_note"] = RECORDING_TOO_LONG
+        return fields
 
     # ------------------------------------------------------------ audio
 
@@ -511,6 +629,7 @@ class CallSession:
                 return
             kind, payload = frame
             if kind == KIND_AUDIO:
+                self._record(True, payload)  # the caller's line as it came, before anything is done to it
                 audio = self._gate_echo(payload)
                 if denoiser is not None:
                     audio = denoiser.process(audio)  # works in 16 ms blocks, so a frame can yield nothing yet
@@ -607,6 +726,7 @@ class CallSession:
             except ConnectionError:
                 return
             self._out_levels.append((time.monotonic(), frame_rms(frame)))
+            self._record(False, frame)  # what the caller heard: the notice, Keeva, the waiting audio
 
     def _gate_echo(self, frame: bytes) -> bytes:
         """Silence caller audio that is just our own voice leaking back (headsets, speakerphones,
@@ -784,6 +904,7 @@ class CallSession:
             name = _clean(value, 64)
             if name and name in (self.ctx.config.get("department_extensions") or {}):
                 self.department_noted = name
+                self._not_recorded_for(name)
         except Exception:
             log.exception("Call %s: the department could not be noted; the call carries on", self.ctx.call_uuid)
 
@@ -1001,6 +1122,7 @@ class CallSession:
     async def _put_through(self, call: ToolCall, department: str | None, extension: str,
                            person: str | None = None) -> bool:
         """Ring a department, or a person, the way the department is set up: a person without one is Warm, no notes."""
+        self._not_recorded_for(department)  # chosen: an excluded one isn't recorded, whether or not it can be rung
         if not self.ctx.trunk:
             await self.bridge.send_tool_result(call, {
                 "transferring": False,
@@ -1993,6 +2115,10 @@ class CallSession:
             payload["transfer_wait_seconds"] = min(self.transfer_wait_seconds, 86400)
         if self.return_call:  # likewise: a caller a colleague missed-called (#58)
             payload["return_call"] = dict(self.return_call)
+        try:  # likewise: the call's recording, or why there is none (#32); never in the record's way
+            payload.update(self._recording_fields())
+        except Exception:
+            log.exception("Call %s: the recording couldn't be added to the record", self.ctx.call_uuid)
         if self.meeting_uuid is not None:
             # The caller is in the meeting's room (#57): the meeting sends this record, with its people, when it ends,
             # and the live card is the meeting's now.
