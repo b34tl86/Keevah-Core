@@ -63,6 +63,11 @@ describe("CallRecordingSection", () => {
     expect(await screen.findByText("Add that the call is recorded to the AI notice first.")).toBeVisible();
     expect(screen.getByRole("checkbox", { name: "Record calls" })).not.toBeChecked();
     expect(isRecordingProblem("Add that the call is recorded to the AI notice first.")).toBe(true);
+    expect(
+      isRecordingProblem(
+        "Turn off call recording first: after this change callers would hear the standard AI notice, which doesn't say the call is recorded.",
+      ),
+    ).toBe(true);
     expect(isRecordingProblem("Something else")).toBe(false);
   });
 

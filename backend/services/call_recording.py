@@ -33,13 +33,16 @@ log = logging.getLogger(__name__)
 NEEDS_NOTICE = "Add that the call is recorded to the AI notice first."
 KEEP_NOTICE = ("Turn off call recording before removing 'recorded' from the AI notice or switching the notice off: "
                "callers must be told while recording is on.")
+KEEP_NOTICE_DEFAULT = ("Turn off call recording first: after this change callers would hear the standard AI notice, "
+                       "which doesn't say the call is recorded.")
 NEEDS_FFMPEG = "This server can't record calls yet: install ffmpeg."
 
 
 def problem(tenant, ffmpeg_present: bool) -> str | None:
     """Why `tenant` can't switch call recording on, in plain words; None when it can. The notice is judged as the
-    callers hear it: the organisation's own wording, or the default when it has none, and the notice must be on."""
-    if not tenant.ai_notice_enabled or not ai_notice.says_recorded(ai_notice.render(tenant)):
+    callers hear it (the organisation's own wording, or the default it falls back to), on its own words: the names
+    filled into it don't count. The notice must be on."""
+    if not ai_notice.tells_recorded(tenant):
         return NEEDS_NOTICE
     if not ffmpeg_present:
         return NEEDS_FFMPEG

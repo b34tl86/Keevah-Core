@@ -182,6 +182,7 @@ export const isNoticeProblem = (message: string) => NOTICE_PROBLEMS.has(message)
 const RECORDING_PROBLEMS = new Set([
   "Add that the call is recorded to the AI notice first.",
   "Turn off call recording before removing 'recorded' from the AI notice or switching the notice off: callers must be told while recording is on.",
+  "Turn off call recording first: after this change callers would hear the standard AI notice, which doesn't say the call is recorded.",
   "This server can't record calls yet: install ffmpeg.",
 ]);
 export const isRecordingProblem = (message: string) => RECORDING_PROBLEMS.has(message);

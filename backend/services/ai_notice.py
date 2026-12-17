@@ -62,7 +62,8 @@ _FILL = re.compile(
 _LINE_BREAK = re.compile(r"[\n\r\v\f\x1c\x1d\x1e\x85  ]")  # everything str.splitlines() splits on
 _AI = re.compile(r"\bAI\b")
 _TRANSCRIBED = re.compile(r"transcri|record", re.IGNORECASE)
-_RECORDED = re.compile(r"record(ed|ing)", re.IGNORECASE)
+# "recorded" or "recording", but not straight after a negation ("not recorded", "isn't being recorded").
+_RECORDED = re.compile(r"(?<!not )(?<!n't )(?<!never )(?<!not being )(?<!n't being )record(ed|ing)", re.IGNORECASE)
 _KEY = re.compile(r"[0-9a-f]{64}")
 _RECORDING = re.compile(r"[0-9a-f]{64}\.pcm")
 # One lock per key while it is in use (a lock nobody holds goes away), so a wording is recorded once at a time.
@@ -137,18 +138,31 @@ def wording(template: str | None, tenant) -> str:
     """The notice `tenant`'s callers hear with this wording: the default when it is empty, or when it can't be used
     as it stands (e.g. the organisation was renamed and it no longer fits); the default without a name when it
     needs a receptionist name and none is set."""
+    return fill(effective_template(template, tenant), tenant.name, _name(tenant))
+
+
+def effective_template(template: str | None, tenant) -> str:
+    """The wording `wording()` fills in, placeholders and all, after its fallbacks to the default."""
     template = normalise(template)
     if template is not None and validate(template, tenant) is not None:
         template = None
     template = template or DEFAULT
-    name = _name(tenant)
-    if name is None and "{receptionist_name}" in template:
+    if _name(tenant) is None and "{receptionist_name}" in template:
         template = DEFAULT_NO_NAME
-    return fill(template, tenant.name, name)
+    return template
 
 
 def render(tenant) -> str:
     return wording(tenant.ai_notice_template, tenant)
+
+
+def tells_recorded(tenant) -> bool:
+    """Callers of `tenant` are told the call is recorded (#32): the notice is on, and the wording they hear says so in
+    its own words. Judged with the names left out (as validate() judges), so an organisation called "Record Shop"
+    or a receptionist called "Recording Rita" never says it for the notice."""
+    if not tenant.ai_notice_enabled:
+        return False
+    return says_recorded(_PLACEHOLDER.sub(" ", effective_template(tenant.ai_notice_template, tenant)))
 
 
 def for_tenant(tenant, live_model: str) -> Notice:

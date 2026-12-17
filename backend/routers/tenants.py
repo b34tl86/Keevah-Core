@@ -417,11 +417,15 @@ def update_tenant(
     if changes.get("call_recording_excluded_departments") and (
             set(tenant.call_recording_excluded_departments) - set(tenant.department_extensions or {})):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, UNKNOWN_RECORDING_DEPARTMENT)
-    # Recording is never on without the caller being told: judged on the state after this update, so one request may
-    # turn recording off and reword the notice, or turn it on with its new wording.
-    if tenant.call_recording_enabled and ({"ai_notice_template", "ai_notice_enabled"} & set(changes)) and (
-            not tenant.ai_notice_enabled or not ai_notice.says_recorded(ai_notice.render(tenant))):
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, call_recording.KEEP_NOTICE)
+    # Recording is never on without the caller being told: judged on every save while it is on, on the state after
+    # this update, so one request may turn recording off and reword the notice, or turn it on with its new wording.
+    # Clearing the receptionist name a wording needs, or a rename that makes it too long, makes callers hear the
+    # standard notice, which says only "transcribed": refused too. Switching it on is judged just below.
+    if (tenant.call_recording_enabled and changes.get("call_recording_enabled") is not True
+            and not ai_notice.tells_recorded(tenant)):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
+                            call_recording.KEEP_NOTICE if {"ai_notice_template", "ai_notice_enabled"} & set(changes)
+                            else call_recording.KEEP_NOTICE_DEFAULT)
     if changes.get("call_recording_enabled") is True and (
             problem := call_recording.problem(tenant, shutil.which("ffmpeg") is not None)):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, problem)

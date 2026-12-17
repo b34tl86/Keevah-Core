@@ -183,3 +183,87 @@ def test_excluded_departments_are_saved_without_duplicates_in_order(admin_client
     assert resp.status_code == 200 and resp.json()["call_recording_excluded_departments"] == ["support", "billing"]
     assert put(admin_client, tenant, {"call_recording_excluded_departments": ["support", "billing", "billing"]}
                ).status_code == 200
+
+
+# ---- the notice is judged on its own words, as callers hear it, on every save while recording is on
+NAMED_RECORDED = "Hello, you're through to {receptionist_name}, the AI assistant at {organisation}. This call is recorded."
+
+
+def test_says_recorded_does_not_take_a_negation_as_recorded():
+    assert not ai_notice.says_recorded("This call is not recorded.")
+    assert not ai_notice.says_recorded("This call isn't being recorded.")
+    assert not ai_notice.says_recorded("We are never recording.")
+    assert ai_notice.says_recorded("This call is recorded, not shared.")
+
+
+def test_an_organisation_name_does_not_say_recorded_for_the_notice(admin_client, db, tenant, with_ffmpeg):
+    tenant.name = "Northside Recording Studio"
+    db.commit()
+    assert call_recording.problem(tenant, True) == call_recording.NEEDS_NOTICE
+    resp = put(admin_client, tenant, {"call_recording_enabled": True})
+    assert resp.status_code == 422 and resp.json()["detail"] == call_recording.NEEDS_NOTICE
+
+
+def test_a_receptionist_name_does_not_say_recorded_for_the_notice(db, tenant):
+    tenant.receptionist_name = "Recording Rita"
+    db.commit()
+    assert call_recording.problem(tenant, True) == call_recording.NEEDS_NOTICE
+
+
+def test_with_recording_on_clearing_the_receptionist_name_a_wording_needs_is_refused(admin_client, db, tenant,
+                                                                                     with_ffmpeg):
+    assert put(admin_client, tenant, {"receptionist_name": "Sarah", "ai_notice_template": NAMED_RECORDED,
+                                      "call_recording_enabled": True}).status_code == 200
+    resp = put(admin_client, tenant, {"receptionist_name": None})
+    assert resp.status_code == 422 and resp.json()["detail"] == call_recording.KEEP_NOTICE_DEFAULT
+    db.expire_all()
+    assert db.get(Tenant, tenant.id).receptionist_name == "Sarah"
+
+
+def test_with_recording_on_a_rename_that_pushes_the_notice_past_its_length_is_refused(super_admin_client, tenant,
+                                                                                      with_ffmpeg):
+    long_recorded = "Hello from the AI assistant at {organisation}. This call is recorded." + " Thanks." * 18
+    assert put(super_admin_client, tenant, {"ai_notice_template": long_recorded,
+                                      "call_recording_enabled": True}).status_code == 200
+    resp = put(super_admin_client, tenant, {"name": "A much longer organisation name than before, Limited"})
+    assert resp.status_code == 422 and resp.json()["detail"] == call_recording.KEEP_NOTICE_DEFAULT
+
+
+def test_with_recording_on_an_unrelated_save_is_accepted(admin_client, tenant, recording_on):
+    assert put(admin_client, tenant, {"call_recording_keep_days": 30}).status_code == 200
+
+
+def _config(client, tenant, caller=None):
+    params = {"caller": caller} if caller else None
+    return client.get(f"/internal/config/{tenant.id}", headers=SECRET, params=params).json()["recording"]
+
+
+def test_the_telephony_config_says_off_when_callers_would_not_hear_recorded(client, db, tenant):
+    # However the organisation got here (an older save, a restore), the telephony service never records under a
+    # notice that doesn't say so.
+    tenant.call_recording_enabled = True
+    tenant.ai_notice_template = NAMED_RECORDED
+    tenant.receptionist_name = None  # callers hear the default without a name: "transcribed"
+    db.commit()
+    assert _config(client, tenant)["enabled"] is False
+    tenant.receptionist_name = "Sarah"
+    db.commit()
+    assert _config(client, tenant)["enabled"] is True
+    tenant.ai_notice_enabled = False
+    db.commit()
+    assert _config(client, tenant)["enabled"] is False
+
+
+def test_the_telephony_config_says_off_for_a_caller_on_the_do_not_record_list(client, db, tenant):
+    from backend.models import CallerOptOut
+    from backend.services import caller_data
+    from backend.services.phone_numbers import e164
+
+    tenant.call_recording_enabled = True
+    tenant.ai_notice_template = RECORDED
+    db.add(CallerOptOut(tenant_id=tenant.id,
+                        number_hash=caller_data.opt_out_hash(tenant.id, e164("+15550001234", tenant.country_code))))
+    db.commit()
+    assert _config(client, tenant, "+15550001234")["enabled"] is False
+    assert _config(client, tenant, "+15550009999")["enabled"] is True
+    assert _config(client, tenant)["enabled"] is True  # a withheld number: nobody to look up

@@ -39,6 +39,8 @@ from backend.services import (
     ai_notice,
     audit_service,
     call_blocking,
+    caller_data,
+    caller_numbers,
     contacts,
     gemini_key,
     return_calls,
@@ -125,6 +127,19 @@ def _return_call(db: Session, tenant: Tenant, caller: str | None) -> dict | None
         return None
 
 
+def _records(db: Session, tenant: Tenant, caller: str | None) -> bool:
+    """Whether this call is recorded (#32): recording is on, callers hear a notice that says so (whatever route got
+    the organisation here), and the caller isn't on the do-not-record list (#37), so no file of theirs is ever made.
+    A failed lookup records nothing: the call itself goes on."""
+    if not tenant.call_recording_enabled or not ai_notice.tells_recorded(tenant):
+        return False
+    try:
+        return not caller_data.is_opted_out(db, tenant.id, caller_numbers.normalise(caller, tenant.country_code))
+    except Exception:
+        log.exception("Tenant %s: couldn't check the do-not-record list; this call isn't recorded", tenant.id)
+        return False
+
+
 @router.get("/config/{tenant_id}", response_model=TelephonyConfig)
 @limiter.exempt
 def telephony_config(tenant_id: int, request: Request, caller: str | None = Query(None, max_length=200),
@@ -157,7 +172,7 @@ def telephony_config(tenant_id: int, request: Request, caller: str | None = Quer
         meetings_notes_minutes=tenant.meetings_notes_minutes or 60,
         meeting_notice_key=ai_notice.meeting_notice_key(tenant.ai_voice or ai_notice.DEFAULT_VOICE, models.live_model)
         if tenant.meetings_enabled else None,
-        recording={"enabled": bool(tenant.call_recording_enabled),
+        recording={"enabled": _records(db, tenant, caller),
                    "excluded_departments": list(tenant.call_recording_excluded_departments or [])},
         frustration_detection=tenant.frustration_detection is not False,
         frustration_action="transfer" if tenant.frustration_action == "transfer" else "offer",
