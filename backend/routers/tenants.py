@@ -1,4 +1,5 @@
 import functools
+import shutil
 
 import anyio.from_thread
 from cryptography.fernet import InvalidToken
@@ -46,6 +47,7 @@ from backend.services import (
     ami_events,
     asterisk_config,
     audit_service,
+    call_recording,
     memberships,
     org_erasure,
     platform_defaults,
@@ -276,8 +278,11 @@ def get_tenant(
 
 
 NULLABLE_FIELDS = {"notification_email", "receptionist_name", "opening_hours", "retention_days", "ai_notice_template",
-                   "sip_extension", "staff_extension_length", "waiting_audio",
+                   "sip_extension", "staff_extension_length", "waiting_audio", "call_recording_keep_days",
                    *WIRING_FIELDS}
+RECORDING_FIELDS = ("call_recording_enabled", "call_recording_keep_days", "call_recording_excluded_departments",
+                    "call_recording_in_backups")
+UNKNOWN_RECORDING_DEPARTMENT = "Choose departments this organisation has."
 
 
 def _record_notice(db: Session, tenant: Tenant, background: BackgroundTasks) -> None:
@@ -395,6 +400,12 @@ def update_tenant(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, problem)
     if changes.get("waiting_audio") and (problem := waiting_audio.problem(db, tenant, tenant.waiting_audio)):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, problem)
+    if changes.get("call_recording_excluded_departments") and (
+            set(tenant.call_recording_excluded_departments) - set(tenant.department_extensions or {})):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, UNKNOWN_RECORDING_DEPARTMENT)
+    if changes.get("call_recording_enabled") is True and (
+            problem := call_recording.problem(tenant, shutil.which("ffmpeg") is not None)):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, problem)
     # Switching return calls on signs in once first, so a wrong password shows here and not as a silent stop. The
     # check is async: this route runs in a worker thread, so it is handed to the event loop.
     switched_on = changes.get("return_calls_enabled") is True and before.get("return_calls_enabled") is False
@@ -434,6 +445,9 @@ def update_tenant(
     waiting_before = changed.pop("waiting_audio", None)  # and this, as what was chosen
     share_mode_changed = "staff_share_mode" in changed
     share_mode_before = changed.pop("staff_share_mode", None)  # and who calls can be emailed to
+    recording_changed = sorted(f for f in RECORDING_FIELDS if f in changed)  # audited on its own: names, not values
+    for f in recording_changed:
+        changed.pop(f)
     wiring = {f: [changed.pop(f), getattr(tenant, f)] for f in (*WIRING_FIELDS, "sip_extension") if f in changed}
     details: dict = {}
     if plain := {f: [old, getattr(tenant, f)] for f, old in changed.items() if f not in LONG_TEXT_FIELDS}:
@@ -460,6 +474,8 @@ def update_tenant(
         _audit(db, "tenant.waiting_audio_changed", scope, tenant, request,
                details={"before": waiting_audio.summary(waiting_before),
                         "after": waiting_audio.summary(tenant.waiting_audio)})
+    if recording_changed:
+        _audit(db, "recording.settings_changed", scope, tenant, request, details={"fields": recording_changed})
     if share_mode_changed:
         _audit(db, "tenant.staff_share_mode_changed", scope, tenant, request,
                details={"field": "staff_share_mode", "from": share_mode_before, "to": tenant.staff_share_mode})

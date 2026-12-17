@@ -295,6 +295,8 @@ TENANT_FIELD_CAPS: dict[str, Cap | tuple[Cap, ...] | None] = {
     "return_calls_enabled": Cap.SETTINGS_RECEPTION, "return_calls_window_hours": Cap.SETTINGS_RECEPTION,
     "meetings_enabled": Cap.SETTINGS_RECEPTION, "meetings_max_people": Cap.SETTINGS_RECEPTION,
     "meetings_notes_minutes": Cap.SETTINGS_RECEPTION,
+    "call_recording_enabled": Cap.RECORDINGS_MANAGE, "call_recording_keep_days": Cap.RECORDINGS_MANAGE,
+    "call_recording_excluded_departments": Cap.RECORDINGS_MANAGE, "call_recording_in_backups": Cap.RECORDINGS_MANAGE,
 }
 
 NO_DEPARTMENTS = "Choose at least one department, or All departments"

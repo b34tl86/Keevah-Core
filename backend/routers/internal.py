@@ -157,6 +157,8 @@ def telephony_config(tenant_id: int, request: Request, caller: str | None = Quer
         meetings_notes_minutes=tenant.meetings_notes_minutes or 60,
         meeting_notice_key=ai_notice.meeting_notice_key(tenant.ai_voice or ai_notice.DEFAULT_VOICE, models.live_model)
         if tenant.meetings_enabled else None,
+        recording={"enabled": bool(tenant.call_recording_enabled),
+                   "excluded_departments": list(tenant.call_recording_excluded_departments or [])},
         frustration_detection=tenant.frustration_detection is not False,
         frustration_action="transfer" if tenant.frustration_action == "transfer" else "offer",
         ring_seconds=tenant.ring_seconds, max_call_minutes=tenant.max_call_minutes,

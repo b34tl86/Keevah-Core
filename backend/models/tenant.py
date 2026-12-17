@@ -85,6 +85,12 @@ class Tenant(Base):
     meetings_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     meetings_max_people: Mapped[int] = mapped_column(Integer, default=6, server_default="6")
     meetings_notes_minutes: Mapped[int] = mapped_column(Integer, default=60, server_default="60")
+    # Call recording (#32): off until the organisation turns it on (needs the AI notice to say the call is recorded).
+    # keep_days 30/90/180/365 or None (kept until deleted); the excluded departments' calls are never recorded.
+    call_recording_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    call_recording_keep_days: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    call_recording_excluded_departments: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+    call_recording_in_backups: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     # Notice frustrated callers (issue #42): on by default. What Keeva does then: "offer" a person, or "transfer"
     # (put them through straight away: the right department if she knows it, else the fallback).
     frustration_detection: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")

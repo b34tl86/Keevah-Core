@@ -62,6 +62,7 @@ _FILL = re.compile(
 _LINE_BREAK = re.compile(r"[\n\r\v\f\x1c\x1d\x1e\x85  ]")  # everything str.splitlines() splits on
 _AI = re.compile(r"\bAI\b")
 _TRANSCRIBED = re.compile(r"transcri|record", re.IGNORECASE)
+_RECORDED = re.compile(r"record(ed|ing)", re.IGNORECASE)
 _KEY = re.compile(r"[0-9a-f]{64}")
 _RECORDING = re.compile(r"[0-9a-f]{64}\.pcm")
 # One lock per key while it is in use (a lock nobody holds goes away), so a wording is recorded once at a time.
@@ -104,6 +105,11 @@ def fill(template: str, organisation: str, receptionist_name: str | None) -> str
         return possessive(values[match.group(1)])
 
     return " ".join(_FILL.sub(replace, template).split())
+
+
+def says_recorded(text: str) -> bool:
+    """The wording says the call is recorded ("recorded" or "recording"), for call recording (#32)."""
+    return bool(_RECORDED.search(text or ""))
 
 
 def validate(template: str, tenant) -> str | None:
