@@ -577,25 +577,38 @@ class CallSession:
             log.exception("Call %s: the recording couldn't be discarded", self.ctx.call_uuid)
 
     async def _finish_recording(self) -> None:
-        """The encoded recording, once the call's audio is over; never longer than RECORDING_FINISH_SECONDS."""
+        """The encoded recording, once the call's audio is over. Starting and finishing share one deadline,
+        RECORDING_FINISH_SECONDS from now. However this ends without a recording (an error, the deadline, or the call
+        being cancelled meanwhile), the recorder is discarded, so its encoder is killed and nothing is left running."""
         recorder = self._recorder
         if recorder is None:
             return
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + RECORDING_FINISH_SECONDS
+        finished = False
         try:
             starting = self._recorder_starting
-            if starting is not None:
+            if starting is not None and not starting.done():
                 await asyncio.wait({starting}, timeout=RECORDING_FINISH_SECONDS)
-            ogg = await asyncio.wait_for(recorder.finish(), RECORDING_FINISH_SECONDS)
+                if not starting.done():
+                    raise TimeoutError("the recording didn't start in time")
+            ogg = await asyncio.wait_for(recorder.finish(), max(0.0, deadline - loop.time()))
             self._recording_ogg = ogg if isinstance(ogg, bytes) and ogg and not self._recording_broken else None
+            finished = True
         except Exception:
             log.exception("Call %s: the recording couldn't be finished; the call is stored without it",
                           self.ctx.call_uuid)
             self._recording_ogg = None
             self._recording_broken = True
-        finally:
+        finally:  # a cancellation too: clean up, then it carries on out of here
             starting = self._recorder_starting
             if starting is not None and not starting.done():
                 starting.cancel()
+            if not finished:
+                try:
+                    recorder.discard(RECORDING_FAILED)  # synchronous: kills the encoder, cancels its tasks
+                except Exception:
+                    log.exception("Call %s: the recording couldn't be cleaned up", self.ctx.call_uuid)
 
     def _recording_fields(self) -> dict:
         """For the call's record: the recording, or why there is none. Nothing when recording was off."""

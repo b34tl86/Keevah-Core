@@ -11,7 +11,7 @@ from telephony.audiosocket import KIND_AUDIO, encode_frame
 from telephony.recorder import Recorder
 from tests.test_call_session import (FakeBridge, FakeTransferer, assert_valid_ingest, build, hang_up, notice_audio,
                                      until, with_options)
-from tests.test_recorder import encoder
+from tests.test_recorder import STALL, encoder
 
 CALLER_FRAME = b"\x01\x02" * 160  # 20 ms of the caller at 8 kHz
 ON = {"enabled": True, "excluded_departments": []}
@@ -21,11 +21,11 @@ class FakeRecorder:
     """Records what the call does with it; each feed notes whether the caller had been handed over by then."""
 
     def __init__(self, ogg=b"OggS-recording", seconds=3, start_error=None, feed_error=None, finish_error=None,
-                 finish_hangs=False, truncated=False):
+                 finish_hangs=False, truncated=False, start_hangs=False):
         self.session = None
         self.ogg, self.seconds, self.truncated = ogg, seconds, truncated
         self.start_error, self.feed_error, self.finish_error = start_error, feed_error, finish_error
-        self.finish_hangs = finish_hangs
+        self.finish_hangs, self.start_hangs = finish_hangs, start_hangs
         self.failure: str | None = None
         self.started = False
         self.caller, self.keeva, self.discards = [], [], []
@@ -36,6 +36,8 @@ class FakeRecorder:
         self.started = True
         if self.start_error:
             raise self.start_error
+        if self.start_hangs:
+            await asyncio.Event().wait()
 
     def _fed(self, into, pcm):
         into.append((pcm, self.session.transferred_to))
@@ -249,6 +251,67 @@ async def test_a_recorder_that_hangs_at_the_end_is_given_up_on(monkeypatch):
     assert time.monotonic() - began < 2
     assert fake.writer_closed_at_finish is True
     assert payload["recording_note"] == "the recording failed"
+
+
+async def test_starting_and_finishing_share_one_deadline(monkeypatch):
+    monkeypatch.setattr(call_session, "RECORDING_FINISH_SECONDS", 0.5)
+    session, reader, writer = build()
+    fake = recording(session, FakeRecorder(start_hangs=True, finish_hangs=True))
+    task = asyncio.create_task(session.run())
+    await until(lambda: fake.started)
+    hang_up(reader)
+    await until(lambda: writer.closed)
+    began = time.monotonic()
+    payload = await asyncio.wait_for(task, 3)
+    assert time.monotonic() - began < 0.85  # one 0.5 s deadline, not two after each other
+    assert payload["recording_note"] == "the recording failed" and fake.discards == ["the recording failed"]
+
+
+class StartsThenHangs(Recorder):
+    """A recorder whose encoder is running, but whose start() never returns."""
+
+    async def start(self):
+        await super().start()
+        await asyncio.Event().wait()
+
+
+async def assert_cleaned_up(session, recorder):
+    await asyncio.sleep(0.3)
+    assert recorder._proc is not None and recorder._proc.returncode is not None  # the encoder was killed
+    assert all(t.done() for t in recorder._tasks)
+    assert session._recorder_starting.done()
+
+
+async def test_a_call_cancelled_while_its_recording_starts_leaves_no_encoder_behind(tmp_path):
+    session, reader, writer = build()
+    session.ctx.config["recording"] = dict(ON)
+    recorder = StartsThenHangs(encoder(tmp_path))
+    session.recorder_factory = lambda: recorder
+    task = asyncio.create_task(session.run())
+    await until(lambda: recorder._proc is not None)
+    hang_up(reader)
+    await until(lambda: writer.closed)
+    await asyncio.sleep(0.05)  # waiting for the start, in the teardown
+    task.cancel()  # the service is shutting down
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await assert_cleaned_up(session, recorder)
+
+
+async def test_a_call_cancelled_while_its_recording_finishes_leaves_no_encoder_behind(tmp_path):
+    session, reader, _ = build()
+    session.ctx.config["recording"] = dict(ON)
+    recorder = Recorder(encoder(tmp_path, STALL))  # finish() waits for it
+    session.recorder_factory = lambda: recorder
+    task = asyncio.create_task(session.run())
+    await until(lambda: recorder._proc is not None)
+    hang_up(reader)
+    await until(lambda: recorder._finished)
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await assert_cleaned_up(session, recorder)
 
 
 async def test_a_recorder_that_breaks_while_starting_or_feeding_never_touches_the_call():

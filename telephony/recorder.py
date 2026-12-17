@@ -133,7 +133,7 @@ class Recorder:
         try:
             if not self._accepting or not pcm:
                 return
-            side.extend(pcm)
+            side.extend(pcm[:len(pcm) & ~1])  # whole 16-bit samples only, so the two sides stay aligned
             excess = len(side) - SIDE_FRAMES * FRAME_BYTES
             if excess > 0:
                 del side[:excess + (-excess % FRAME_BYTES)]  # whole frames, so the samples stay aligned

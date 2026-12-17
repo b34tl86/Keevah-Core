@@ -210,6 +210,17 @@ async def test_finish_twice_and_feeding_after_finish_are_harmless(tmp_path):
     assert recorder._proc.returncode is not None
 
 
+async def test_an_odd_byte_never_shifts_the_samples(tmp_path):
+    recorder = Recorder(encoder(tmp_path))
+    await recorder.start()
+    recorder.feed_caller(tone(300)[:-1])  # a frame ending in half a sample: that half is dropped...
+    recorder.feed_caller(tone(440))  # ...so the next frame's samples aren't shifted by a byte
+    await asyncio.sleep(0.1)
+    left, _ = channels(await recorder.finish())
+    samples = left.astype("<i2").tobytes()
+    assert any(samples[i:i + 320] == tone(440) for i in range(0, len(samples) - 319, 2))  # on a sample boundary
+
+
 async def test_finish_without_start_is_harmless(tmp_path):
     recorder = Recorder(encoder(tmp_path))
     recorder.feed_caller(tone(440))
