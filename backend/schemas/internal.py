@@ -81,6 +81,7 @@ class TelephonyConfig(BaseModel):
     # Notice frustrated callers (issue #42), and what Keeva does then: "offer" a person or "transfer" at once.
     frustration_detection: bool = True
     frustration_action: Literal["offer", "transfer"] = "offer"
+    press_zero_enabled: bool = False  # a caller pressing 0 reaches the fallback extension
     ring_seconds: int = 25
     max_call_minutes: int = 30
     silence_prompt_seconds: int = 15

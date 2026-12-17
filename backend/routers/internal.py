@@ -161,6 +161,7 @@ def telephony_config(tenant_id: int, request: Request, caller: str | None = Quer
                    "excluded_departments": list(tenant.call_recording_excluded_departments or [])},
         frustration_detection=tenant.frustration_detection is not False,
         frustration_action="transfer" if tenant.frustration_action == "transfer" else "offer",
+        press_zero_enabled=bool(tenant.press_zero_enabled),
         ring_seconds=tenant.ring_seconds, max_call_minutes=tenant.max_call_minutes,
         silence_prompt_seconds=tenant.silence_prompt_seconds, silence_hangup_seconds=tenant.silence_hangup_seconds,
         live_model=models.live_model, summary_model=models.summary_model,

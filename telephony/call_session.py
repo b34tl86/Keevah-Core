@@ -667,6 +667,9 @@ class CallSession:
 
     def _caller_wants_a_person(self) -> bool:
         """The caller pressed 0. True = stop the AI here, and run() puts them through to the fallback extension."""
+        if not self.ctx.config.get("press_zero_enabled"):
+            log.debug("Call %s: 0 pressed, but pressing 0 is switched off", self.ctx.call_uuid)
+            return False  # off: a stray key does nothing, and the AI is not told
         if not self.ctx.config.get("ai_fallback_extension"):
             self._spawn(self._tell_ai(
                 "[System notice: the caller pressed 0 to reach a person, but nobody can be reached that way on "

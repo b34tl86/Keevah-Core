@@ -342,6 +342,7 @@ class TenantUpdate(BaseModel):
     call_recording_in_backups: bool | None = None
     frustration_detection: bool | None = None
     frustration_action: FrustrationAction | None = None
+    press_zero_enabled: bool | None = None
     outside_line_prefix: OutsideLinePrefix | None = None
     # What callers hear while they wait (Settings -> Waiting audio, and each department's own); null: the hold tone.
     waiting_audio: WaitingAudioSettings | None = None
@@ -451,6 +452,7 @@ class TenantOut(BaseModel):
     # Notice frustrated callers (issue #42), and what Keeva does then.
     frustration_detection: bool = True
     frustration_action: str = "offer"
+    press_zero_enabled: bool = False
     outside_line_prefix: str = ""
     waiting_audio: dict | None = None  # backend/schemas/waiting_audio.py WaitingAudioSettings; null: the hold tone
     # Who on the staff list has a dial-out PIN (never the PIN). Filled in by the router.

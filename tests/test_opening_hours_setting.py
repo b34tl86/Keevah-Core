@@ -57,7 +57,7 @@ def _bridge_at(monkeypatch, iso: str, **config_overrides):
     from telephony.server import build_service
 
     monkeypatch.setattr(telephony.hours, "_now", lambda: datetime.fromisoformat(iso).replace(tzinfo=UTC))
-    config = {"tenant_id": 1, "tenant_name": "Acme", "ai_persona_prompt": "Be kind.", "ai_fallback_extension": "100",
+    config = {"tenant_id": 1, "tenant_name": "Acme", "ai_persona_prompt": "Be kind.", "ai_fallback_extension": "100", "press_zero_enabled": True,
               "department_extensions": {"billing": "1001"}, "time_zone": "Asia/Dubai", "opening_hours": WEEK,
               **config_overrides}
     return build_service().bridge_factory(config)

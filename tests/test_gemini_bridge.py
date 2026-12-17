@@ -835,14 +835,14 @@ def test_a_colleague_fallback_says_how_to_reach_one():
 # The instruction as it was before the AI notice, plus the confidentiality rule (issue #7) and the contact-details
 # rules (issue #29), as sha256 of the output.
 UNCHANGED = [
-    (("Be kind.", "Acme", {}), {}, "fee54573ff93c83db18baf392aef911551a6ea39164b0d73ead8e260dfc3ad94"),
+    (("Be kind.", "Acme", {}), {}, "b5e5e9a9d1e134abe374d9276cded49622265f0a22f380a2f25d843898e88095"),
     (("Be kind.", "Acme", {"billing": "1001", "Sales": "1002"}),
      {"caller_number": "+971 50 123 4567", "receptionist_name": "Sarah", "press_zero": True},
-     "8a8b713b59f1771c67facb4dcb276f13900b8bb5b188ba501f82af884d92356a"),
+     "20fbb0c409a5fe23d645e44172a4bc4f41c6a31afafd747da6b0e6bf8b2f59a0"),
     (("Be kind.", "Acme", {"Sales": "1"}),
      {"receptionist_name": "Sarah", "press_zero": True, "knowledge": True, "sales_department": "Sales"},
-     "6eb6944455110a5020337f05d7cffc996e23259ed79d29aeb4c5382e481a1ca0"),
-    (("P", "Globex", {}), {"knowledge": True}, "cfb7229950b9c0d4304ad2a29170399189b666343ed87e718b616ae1e9ecde41"),
+     "015673791b018477696e4487bc7f40c96399aca0f520dbbf6c45d44e6aa6921d"),
+    (("P", "Globex", {}), {"knowledge": True}, "1bf0e810b11433c164d8c3b66beb385a01ec79f324fce078beaf207306da74b8"),
 ]
 
 
@@ -1170,3 +1170,10 @@ async def test_no_correction_while_she_is_speaking_or_without_a_language():
     await plain.correct_language("en")
     assert len(plain_session.client_content) == 1, "no language, no hint"
     await plain.close()
+
+
+def test_the_ai_gets_the_callers_name_company_and_reason_before_any_transfer():
+    for kwargs in ({"departments": {"sales": "1001"}}, {"departments": {}, "staff": [{"name": "Christine", "extension": "201"}]}):
+        text = build_system_instruction("x", "Acme", kwargs.pop("departments"), **kwargs)
+        assert "Before you transfer a caller" in text and "name, their company and the reason" in text
+    assert "Before you transfer a caller" not in build_system_instruction("x", "Acme", {})  # nobody to transfer to

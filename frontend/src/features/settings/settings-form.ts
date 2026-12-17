@@ -109,6 +109,7 @@ export const FIELD_SECTIONS: Record<string, SectionId> = {
   ai_notice_template: "notice",
   ai_notice_enabled: "notice",
   ai_fallback_extension: "fallback",
+  press_zero_enabled: "fallback",
   allow_live_transfer: "fallback",
   ring_seconds: "call-handling",
   max_call_minutes: "call-handling",
@@ -710,6 +711,7 @@ export function makeSchema(isSuper: boolean) {
           }
         }
       }),
+    press_zero_enabled: z.boolean(),
     ai_fallback_extension: z
       .string()
       .trim()
@@ -814,6 +816,7 @@ export function valuesFrom(tenant: Tenant): SettingsValues {
       DAYS.map(([day]) => [day, dayHours(tenant.opening_hours?.[day] ?? (tenant.opening_hours ? [] : undefined), !["sat", "sun"].includes(day))]),
     ) as Record<Day, DayHours>,
     ai_fallback_extension: tenant.ai_fallback_extension,
+    press_zero_enabled: tenant.press_zero_enabled ?? false,
     notification_email: tenant.notification_email ?? "",
     email_trigger: tenant.email_trigger ?? "all",
     departments: Object.entries(tenant.department_extensions ?? {}).map(([name, extension]) =>
@@ -926,6 +929,7 @@ export function buildPayload(values: SettingsValues, me: Me, saved: Tenant): Ten
       ? Object.fromEntries(DAYS.map(([day]) => [day, values.hours[day].open ? [[values.hours[day].from, values.hours[day].to]] : []]))
       : null,
     ai_fallback_extension: values.ai_fallback_extension.trim(),
+    press_zero_enabled: values.press_zero_enabled,
     notification_email: values.notification_email?.trim() || null,
     email_trigger: values.email_trigger,
     email_include_transcript: values.email_include_transcript,
@@ -1003,6 +1007,7 @@ const FIELD_CAPS: Record<string, Capability> = {
   ai_notice_template: "settings.ai_notice",
   opening_hours: "settings.hours",
   ai_fallback_extension: "settings.departments",
+  press_zero_enabled: "settings.departments",
   allow_live_transfer: "settings.departments",
   department_extensions: "settings.departments",
   department_options: "settings.departments",
@@ -1077,6 +1082,7 @@ const DIRECT_FIELDS = [
   "time_zone",
   "retention_days",
   "ai_fallback_extension",
+  "press_zero_enabled",
   "notification_email",
   "email_trigger",
   "report_attachment_domains",
@@ -1123,6 +1129,7 @@ const FIELD_LABELS: Record<string, string> = {
   call_recording_excluded_departments: "Departments that are not recorded",
   call_recording_in_backups: "Include recordings in backups",
   ai_fallback_extension: "Fallback extension",
+  press_zero_enabled: "Callers can press 0 for a person",
   allow_live_transfer: "Let staff send live calls to the fallback",
   notification_email: "Send call summaries to",
   email_trigger: "Which calls",

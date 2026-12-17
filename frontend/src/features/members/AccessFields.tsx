@@ -69,8 +69,9 @@ export function AccessFields({
     const next = on ? withImpliedView([...extras, cap]) : extras.filter((c) => c !== cap);
     onChange({ ...value, extra_caps: next });
   };
-  // View can't be taken away while adding, editing or deleting still needs it.
+  // View can't be taken away while adding, editing, deleting or managing still needs it.
   const needsView = extras.includes("contacts.edit") || extras.includes("contacts.delete");
+  const needsBookings = extras.includes("appointments.manage");
 
   const toggle = (name: string, on: boolean) => {
     const current = chosen ?? [];
@@ -135,7 +136,7 @@ export function AccessFields({
           <div className="grid gap-3">
             {grantable.map((e) => {
               const boxId = `${id}-extra-${e.cap}`;
-              const locked = e.cap === "contacts.view" && needsView;
+              const locked = (e.cap === "contacts.view" && needsView) || (e.cap === "appointments.view" && needsBookings);
               return (
                 <div key={e.cap} className="flex items-start gap-3">
                   <Checkbox
@@ -151,7 +152,11 @@ export function AccessFields({
                       {e.label}
                     </Label>
                     <p id={`${boxId}-hint`} className="text-xs text-muted-foreground">
-                      {locked ? "Needed for adding, editing, merging and deleting." : e.hint}
+                      {locked
+                        ? e.cap === "appointments.view"
+                          ? "Needed for managing appointments."
+                          : "Needed for adding, editing, merging and deleting."
+                        : e.hint}
                     </p>
                   </div>
                 </div>

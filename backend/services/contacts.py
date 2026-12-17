@@ -128,3 +128,22 @@ def merge(contact: Contact, other: Contact) -> None:
         contact.last_dialled_at, contact.last_dialled_by = other.last_dialled_at, other.last_dialled_by
     if contact.suggested_name is None and other.suggested_name and other.suggested_name.lower() != contact.name.lower():
         contact.suggested_name = other.suggested_name
+
+
+def names_for(db: Session, tenant_id: int, numbers) -> dict[str, str]:
+    """{E.164 number: the contact's name} for the numbers that are contacts, own number or merged in. A contact saved
+    with just a number as its name has no name to show, so it is left out."""
+    wanted = {n for n in numbers if n}
+    if not wanted:
+        return {}
+    found = list(db.scalars(select(Contact).where(Contact.tenant_id == tenant_id, Contact.number.in_(wanted))))
+    for contact in db.scalars(select(Contact).where(Contact.tenant_id == tenant_id, Contact.other_numbers.is_not(None))):
+        if wanted.intersection(contact.other_numbers or []):
+            found.append(contact)
+    names: dict[str, str] = {}
+    for contact in found:
+        if any(ch.isalpha() for ch in contact.name):
+            for number in (contact.number, *(contact.other_numbers or [])):
+                if number in wanted:
+                    names.setdefault(number, contact.name)
+    return names

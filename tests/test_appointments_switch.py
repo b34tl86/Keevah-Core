@@ -36,6 +36,26 @@ def test_list_needs_appointments_view(db, tenant, app, manager_client):
     assert authenticate(TestClient(app), granted).get("/api/appointments").status_code == 200
 
 
+def test_manage_appointments_can_be_given_to_one_person(db, tenant, app, manager_client):
+    """The booking settings are for Owners and Admins; an admin can give them to one named member, who also gets the
+    bookings list. Everyone else with the same role stays without them."""
+    path = f"/api/tenants/{tenant.id}/appointment-settings"
+    assert manager_client.get(path).status_code == 403
+    granted = make_member(db, tenant, "booking@test.com", "manager", extra_caps=["appointments.manage"])
+    client = authenticate(TestClient(app), granted)
+    assert client.get(path).status_code == 200
+    assert client.get("/api/appointments").status_code == 200
+    assert manager_client.get(path).status_code == 403
+
+
+def test_receptionist_sees_the_bookings_not_the_booking_settings(db, tenant, app):
+    rec = make_member(db, tenant, "front@test.com", "receptionist")
+    client = authenticate(TestClient(app), rec)
+    assert client.get("/api/appointments").status_code == 200
+    assert client.get(f"/api/tenants/{tenant.id}/appointment-settings").status_code == 403
+    assert client.get(f"/api/tenants/{tenant.id}/calendars").status_code == 403
+
+
 @pytest.mark.parametrize("who", ["admin_client", "super_admin_client"])
 def test_switch_off_refuses_with_message(request, db, tenant, who):
     client = request.getfixturevalue(who)
