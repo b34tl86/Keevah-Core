@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- When meetings can't ring anyone because `[keevah-meeting]` is missing from Asterisk's `extensions.conf`, the telephony log now says so, with the fix, instead of only noting that nobody answered.
+
 ## [1.30.1] - 2026-12-17
 
 Keeva waits for callers to finish speaking before she answers.

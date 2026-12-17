@@ -71,6 +71,18 @@ async def test_ring_in_no_answer_is_false():
     await server.stop()
 
 
+async def test_ring_in_without_the_meeting_context_says_so_once(caplog):
+    """Asterisk refuses the Originate when [keevah-meeting] isn't in extensions.conf: nobody rings, and the log says why."""
+    server = await server_with(errors={"Originate": "Extension does not exist."})
+    rooms = rooms_for(server)
+    with caplog.at_level(logging.WARNING, "telephony.rooms"):
+        for _ in range(2):
+            assert await rooms.ring_in("acme-pbx", "1001", ROOM, CONSULT, "Sam", channel_id=LEG) is False
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1 and "[keevah-meeting]" in warnings[0] and "dialplan reload" in warnings[0]
+    await server.stop()
+
+
 @pytest.mark.parametrize("trunk,dial,room,consult_id,channel_id", [
     ("acme-pbx", "1001", "keevah-a,EVIL=1", CONSULT, LEG),
     ("acme-pbx", "10#01", ROOM, CONSULT, LEG),
