@@ -82,6 +82,7 @@ export const EXTRA_ACCESS: ReadonlyArray<{ cap: Capability; label: string; hint:
   { cap: "contacts.edit", label: "Add and edit contacts", hint: "Add, change and answer name suggestions. Includes viewing." },
   { cap: "contacts.delete", label: "Merge and delete contacts", hint: "Merge duplicates and delete contacts. Includes viewing." },
   { cap: "appointments.view", label: "View appointments", hint: "See the Appointments list and the ones on each call." },
+  { cap: "appointments.manage", label: "Manage appointments", hint: "Connect calendars and set the bookable hours and booking rules under Settings → Appointments. Includes viewing." },
   { cap: "branding.manage", label: "Manage branding", hint: "Change the theme, colours, typeface and font files, logo and email footer under Settings → Branding." },
   { cap: "settings.staff", label: "Manage staff directory", hint: "See and edit the staff list (names, extensions, departments and email addresses). Not dial-out PINs." },
   { cap: "settings.sharing", label: "Manage who calls can be emailed to", hint: "Choose whether calls can be emailed to people on the staff directory, and to which of them, under Settings → Staff directory." },
@@ -92,10 +93,11 @@ export const EXTRA_ACCESS: ReadonlyArray<{ cap: Capability; label: string; hint:
 ];
 const EXTRA_CAPS = new Set<Capability>(EXTRA_ACCESS.map((e) => e.cap));
 
-/** Contacts edit and delete include view, and Ask for help includes About Keevah, as the API stores them. */
+/** Contacts edit and delete include view, Manage appointments includes View appointments, and Ask for help includes About Keevah, as the API stores them. */
 export function withImpliedView(extras: readonly Capability[]): Capability[] {
   const out = new Set(extras);
   if (out.has("contacts.edit") || out.has("contacts.delete")) out.add("contacts.view");
+  if (out.has("appointments.manage")) out.add("appointments.view");
   if (out.has("guide.ask")) out.add("guide.view");
   if (out.has("calls.meetings_outside")) out.add("calls.meetings");
   return [...out].sort();
@@ -113,7 +115,8 @@ export function accessSummary(
   const extras = m.extra_caps ?? [];
   const contacts = extras.includes("contacts.delete") ? "delete" : extras.includes("contacts.edit") ? "edit" : extras.includes("contacts.view") ? "view" : null;
   if (contacts) parts.push(`Contacts: ${contacts}`);
-  if (extras.includes("appointments.view")) parts.push("Appointments");
+  if (extras.includes("appointments.manage")) parts.push("Appointments: manage");
+  else if (extras.includes("appointments.view")) parts.push("Appointments");
   if (extras.includes("branding.manage")) parts.push("Branding");
   if (extras.includes("settings.staff")) parts.push("Staff directory");
   if (extras.includes("settings.sharing")) parts.push("Emailing calls");

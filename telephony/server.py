@@ -108,7 +108,8 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
             build_system_instruction(persona, config["tenant_name"], departments,
                                      caller_number=config.get("caller_number"),
                                      receptionist_name=config.get("receptionist_name"),
-                                     press_zero=is_open and bool(config.get("ai_fallback_extension")),
+                                     press_zero=is_open and bool(config.get("press_zero_enabled"))
+                                     and bool(config.get("ai_fallback_extension")),
                                      knowledge=knowledge, sales_department=sales_department,
                                      notice_played=notice_played, notice_text=notice_text, staff=staff,
                                      caller_staff=caller_staff, dial_out=dial_out, frustration=frustration,

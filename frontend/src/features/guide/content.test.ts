@@ -79,6 +79,6 @@ describe("the guide's steps and cards", () => {
     expect(ids("owner")).toHaveLength(9);
     expect(ids("manager")).toEqual(["live-calls", "call-logs", "messages", "knowledge", "staff-directory", "reports"]);
     expect(ids("staff")).toEqual(["live-calls", "call-logs", "messages"]);
-    expect(ids("receptionist")).toEqual(["live-calls", "call-logs", "messages"]);
+    expect(ids("receptionist")).toEqual(["live-calls", "call-logs", "messages", "appointments"]);
   });
 });

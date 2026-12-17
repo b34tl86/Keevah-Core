@@ -6,6 +6,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.30.0] - 2026-12-17
+
+Reception gets a Directory in the sidebar, pressing 0 becomes a switch, Keeva asks who is calling before a transfer, and Call logs name callers who are already contacts.
+
+### Added — Directory in the sidebar
+
+- Reception in the sidebar now has a **Directory** heading with Staff directory, Contacts and Blocked numbers indented under it, so they are one click away instead of inside Settings. Each shows only to people who can open it, the heading shows while any of them does, and on a phone they are listed on the More page. The pages themselves, and where they also appear in Settings, are unchanged.
+- **Manage appointments** can be given to one person: Settings → Members → Edit → Extra access has a new switch, so an Owner or Admin can let a named member open Settings → Appointments (calendars, bookable hours, booking rules) without making a custom role. Everyone else stays without it, and it includes viewing the bookings list.
+- The built-in **Receptionist** role can now view the contact list and the appointments list (view only: editing contacts, and the Appointments settings page with its calendars, bookable hours and booking rules, stay with managers and admins). Receptionists no longer get a Settings entry in the sidebar just for Contacts and Blocked numbers: those two are under Directory. A custom role holding only those permissions is the same.
+
+### Changed
+
+- **Keeva asks who is calling before she transfers.** Her built-in rules now tell her to get the caller's name, company and reason (one question at a time, skipping what she was already told) before she puts a caller through to a department or a named person. She does not ask first in an emergency, or when the organisation's own instructions say to transfer at once.
+- **Pressing 0 is now a switch, off by default.** Under Settings → Departments, "Let callers press 0 to reach a person" decides whether a caller pressing 0 is put through to the fallback extension. While it is off, pressing 0 does nothing and Keeva never mentions it, so a stray key can no longer send a caller to the fallback. Organisations that relied on press 0 need to turn it on.
+
+### Fixed
+
+- **Call logs name a caller who is already a contact.** A call from a saved contact no longer shows "Unknown caller" when the caller did not give their name on that call: the list and the call detail show the contact name (including calls already logged), and new calls are stored under it. A name the caller gave on the call still wins, a number saved only as digits has no name to show, and a caller who asked not to be recorded is never named.
+
 ## [1.29.0] - 2026-12-17
 
 Every titled card gets the dark board header, and two My account text problems are fixed.

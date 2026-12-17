@@ -35,7 +35,8 @@ MANAGER = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_
 STAFF = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_EXPORT, Cap.CALLS_MARK_RETURNED,
          Cap.GUIDE_VIEW, Cap.GUIDE_ASK}
 RECEPTIONIST = {Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TRANSCRIPTS, Cap.CALLS_MARK_RETURNED,
-                Cap.CALLS_TAKE_OVER, Cap.CALLS_TAKE, Cap.CALLS_BLOCK, Cap.CALLS_MEETINGS, Cap.GUIDE_VIEW, Cap.GUIDE_ASK}
+                Cap.CALLS_TAKE_OVER, Cap.CALLS_TAKE, Cap.CALLS_BLOCK, Cap.CONTACTS_VIEW, Cap.APPOINTMENTS_VIEW, Cap.CALLS_MEETINGS,
+                Cap.GUIDE_VIEW, Cap.GUIDE_ASK}
 
 
 def builtin(key: str) -> RoleSpec:
@@ -130,7 +131,8 @@ def test_every_tenant_update_field_has_a_capability():
     assert {f for f, c in TENANT_FIELD_CAPS.items() if c is None} == SUPER_ADMIN_TENANT_FIELDS
     assert {f for f, c in TENANT_FIELD_CAPS.items() if c == Cap.SETTINGS_DEPARTMENTS} == {
         "department_extensions", "department_options", "ai_fallback_extension",
-        "allow_live_transfer", "staff_extension_length", "staff_strip_prefixes", "staff_match_caller_name"}
+        "allow_live_transfer", "press_zero_enabled", "staff_extension_length", "staff_strip_prefixes",
+        "staff_match_caller_name"}
     assert TENANT_FIELD_CAPS["staff_directory"] == (Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_STAFF)  # either will do
     assert TENANT_FIELD_CAPS["opening_hours"] == Cap.SETTINGS_HOURS
     assert TENANT_FIELD_CAPS["ai_notice_template"] == Cap.SETTINGS_AI_NOTICE
@@ -178,15 +180,29 @@ def test_contacts_and_appointments_view_are_explained():
 
 def test_person_grantable_is_the_extras_and_no_limited_built_in_has_them():
     assert PERSON_GRANTABLE == (Cap.CONTACTS_VIEW, Cap.CONTACTS_EDIT, Cap.CONTACTS_DELETE, Cap.APPOINTMENTS_VIEW,
-                                Cap.BRANDING_MANAGE, Cap.SETTINGS_STAFF, Cap.SETTINGS_SHARING, Cap.GUIDE_VIEW,
+                                Cap.APPOINTMENTS_MANAGE, Cap.BRANDING_MANAGE, Cap.SETTINGS_STAFF, Cap.SETTINGS_SHARING, Cap.GUIDE_VIEW,
                                 Cap.GUIDE_ASK, Cap.CALLS_MEETINGS, Cap.CALLS_MEETINGS_OUTSIDE)
     # Every built-in role holds the two help permissions, Managers already edit staff, and Managers and Receptionists
     # start meetings (only Managers add outside numbers)
     help_caps = {Cap.GUIDE_VIEW, Cap.GUIDE_ASK}
     assert ROLE_CAPS["manager"] & set(PERSON_GRANTABLE) == help_caps | {
         Cap.SETTINGS_STAFF, Cap.CALLS_MEETINGS, Cap.CALLS_MEETINGS_OUTSIDE}
-    assert ROLE_CAPS["receptionist"] & set(PERSON_GRANTABLE) == help_caps | {Cap.CALLS_MEETINGS}
+    assert ROLE_CAPS["receptionist"] & set(PERSON_GRANTABLE) == help_caps | {Cap.CALLS_MEETINGS, Cap.CONTACTS_VIEW,
+                                                                                        Cap.APPOINTMENTS_VIEW}
     assert ROLE_CAPS["staff"] & set(PERSON_GRANTABLE) == help_caps
+
+
+def test_receptionist_can_view_contacts_but_not_change_them():
+    assert Cap.CONTACTS_VIEW in ROLE_CAPS["receptionist"]
+    assert Cap.CONTACTS_EDIT not in ROLE_CAPS["receptionist"]
+    assert Cap.CONTACTS_DELETE not in ROLE_CAPS["receptionist"]
+    assert Cap.CONTACTS_VIEW not in ROLE_CAPS["staff"]
+
+
+def test_receptionist_sees_the_bookings_but_cannot_change_how_booking_works():
+    assert Cap.APPOINTMENTS_VIEW in ROLE_CAPS["receptionist"]
+    assert Cap.APPOINTMENTS_MANAGE not in ROLE_CAPS["receptionist"]
+    assert Cap.APPOINTMENTS_VIEW not in ROLE_CAPS["staff"]
 
 
 def test_meeting_caps_by_role():

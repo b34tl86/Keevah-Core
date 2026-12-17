@@ -119,8 +119,39 @@ export function FallbackSection({ form }: { form: UseFormReturn<SettingsValues> 
         />
         <FieldError id="ai-fallback-error">{errors.ai_fallback_extension?.message}</FieldError>
       </Field>
+      <PressZeroField form={form} />
       <LiveTransferField form={form} />
     </SettingsSection>
+  );
+}
+
+/** A caller pressing 0 to reach a person. Off by default, so a stray key press never puts anyone through. */
+function PressZeroField({ form }: { form: UseFormReturn<SettingsValues> }) {
+  const on = useWatch({ control: form.control, name: "press_zero_enabled" }) ?? false;
+  const fallback = (useWatch({ control: form.control, name: "ai_fallback_extension" }) ?? "").trim();
+  return (
+    <Field orientation="horizontal" className="mt-5 items-start gap-3">
+      <Checkbox
+        id="press-zero"
+        className="mt-0.5"
+        checked={on}
+        aria-describedby={describedBy("press-zero-description", !fallback && "press-zero-needs")}
+        onCheckedChange={(checked) => form.setValue("press_zero_enabled", checked === true, { shouldDirty: true })}
+      />
+      <div className="grid gap-1">
+        <div className="flex items-center gap-1">
+          <FieldLabel htmlFor="press-zero" className="cursor-pointer">
+            Let callers press 0 to reach a person
+          </FieldLabel>
+          <InfoTip label="Let callers press 0 to reach a person" id="press-zero-description">
+            When this is on, a caller who presses 0 is put through to the fallback extension
+            {fallback ? ` ${fallback}` : ""}, and the receptionist can tell a stuck caller about it while the office
+            is open. When it's off, pressing 0 does nothing.
+          </InfoTip>
+        </div>
+        {!fallback && <FieldDescription id="press-zero-needs">Set a fallback extension above first.</FieldDescription>}
+      </div>
+    </Field>
   );
 }
 

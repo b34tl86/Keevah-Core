@@ -334,6 +334,11 @@ def build_system_instruction(persona: str, tenant_name: str, departments: dict[s
             "- If more than one person matches the name the caller gives, ask which one they mean, naming their "
             "departments. If the caller asks for someone who isn't listed, say you can't find them, then offer the "
             "department that fits or to take a message.")
+    if departments or staff:
+        routing += ("\n- Before you transfer a caller to a department or a person, get their name, their company and "
+                    "the reason for the call: ask for whatever you are still missing, one question at a time, then "
+                    "transfer and give the reason. Skip a detail the caller has already given. Do not ask first in an "
+                    "emergency, or when your instructions above say to transfer at once.")
     if press_zero:
         routing += ("\n- If the caller is stuck, or wants a person and you cannot put them through, tell them they "
                     "can press 0 at any time to reach a member of staff.")
@@ -382,7 +387,7 @@ def build_system_instruction(persona: str, tenant_name: str, departments: dict[s
 - {opening} Then let the caller explain in their own words before you ask for anything.
 - Ask one question at a time and wait for the answer. Never ask for several details in one sentence.
 - Only ask for what you still need. If the caller has already given their name, company or reason, don't ask again; use what they told you.
-- Once you know why they are calling, ask for their name naturally, for example before you put them through or take a message. Ask for their company only when it matters for the request.
+- Once you know why they are calling, ask for their name naturally, for example before you put them through or take a message. Ask for their company when it matters for the request, and always before you transfer them.
 - Acknowledge what the caller says before moving on ("Sure", "Of course", "Got it, thanks"), vary your wording, and use contractions. Once you know the caller's name, use it now and then.
 - If you only missed part of what the caller said, ask them to repeat just that part.
 - For phone numbers and invoice, order, account or ticket numbers, ask the caller to say them slowly, digit by digit. Read them back digit by digit in small groups (for example "zero five eight, eight eight three, seven seven seven seven") and ask whether that is correct. If they correct you, read back the corrected version and keep checking until they confirm it.{callback}

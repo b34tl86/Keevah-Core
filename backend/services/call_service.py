@@ -10,7 +10,8 @@ from sqlalchemy.orm import Session, selectinload
 
 from backend.models import CallLog, Disposition, Tenant, Transcript
 from backend.schemas.call_log import CallLogIngest
-from backend.services import call_blocking, call_facts, call_tally, caller_data, local_time, returning_callers, test_calls
+from backend.services import (
+    call_blocking, call_facts, call_tally, caller_data, contacts, local_time, returning_callers, test_calls)
 from backend.services.knowledge import questions as knowledge_questions
 
 logger = logging.getLogger(__name__)
@@ -172,6 +173,22 @@ def get_call_log(db: Session, scope: "OrgScope", call_id: int, detail: str = CAL
     return log
 
 
+def contact_names(db: Session, logs: list[CallLog]) -> dict[int, str]:
+    """{call id: the caller's name from Contacts} for the calls that have no name of their own: the number is a
+    contact, so Call logs show who it is instead of "Unknown caller". A caller who asked not to be recorded (#37) is
+    never named here. One look-up per organisation on the page."""
+    unnamed: dict[int, list[CallLog]] = {}
+    for log in logs:
+        if not log.caller_name and log.caller_e164:
+            unnamed.setdefault(log.tenant_id, []).append(log)
+    out: dict[int, str] = {}
+    for tenant_id, calls in unnamed.items():
+        numbers = {c.caller_e164 for c in calls}
+        names = contacts.names_for(db, tenant_id, numbers - caller_data.opted_out_numbers(db, tenant_id, numbers))
+        out.update({c.id: names[c.caller_e164] for c in calls if c.caller_e164 in names})
+    return out
+
+
 def _remember_caller(db: Session, tenant_id: int, log: CallLog) -> None:
     """Count the call on the caller's contact, or save them as one (issue #41). Its own savepoint: a problem here is
     logged and never loses the call."""
@@ -205,6 +222,8 @@ def ingest_call(db: Session, tenant_id: int, data: CallLogIngest) -> tuple[CallL
     # A number that asked not to be recorded or transcribed (issue #37): the call keeps its time and outcome only,
     # its questions aren't kept, and the caller is never saved as a contact.
     private = caller_data.is_opted_out(db, tenant_id, log.caller_e164)
+    if not private and not log.caller_name and log.caller_e164:  # a saved contact: their name, as saved
+        log.caller_name = contacts.names_for(db, tenant_id, [log.caller_e164]).get(log.caller_e164)
     if private:
         caller_data.keep_private(log)
         if log.meeting:  # their name stays out of the meeting's people too (#57); no notes are emailed either
