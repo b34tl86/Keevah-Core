@@ -153,6 +153,7 @@ def first_run_settings(data_dir: Path, gemini_api_key: str) -> dict[str, str]:
         "KNOWLEDGE_DIR": inside("knowledge"),
         "AI_NOTICE_DIR": inside("ai-notice"),
         "WAITING_AUDIO_DIR": inside("waiting-audio"),
+        "RECORDINGS_DIR": inside("recordings"),
         "SCHEDULER_LOCK_FILE": inside("scheduler.lock"),
         "LOG_DIR": inside("logs"),
     }
@@ -471,6 +472,8 @@ def service_environment(data_dir: Path, port: int, *, telephony: bool) -> dict[s
     # the data folder too, never inside the app.
     if "WAITING_AUDIO_DIR" not in shadowing:
         env["WAITING_AUDIO_DIR"] = (data_dir / "waiting-audio").as_posix()
+    if "RECORDINGS_DIR" not in shadowing:  # call recordings (#32), likewise
+        env["RECORDINGS_DIR"] = (data_dir / "recordings").as_posix()
     for name in NO_INPUT_VARIABLES[1:]:
         env.pop(name, None)  # the first run's answers, the password among them, stay in this process
     return env
