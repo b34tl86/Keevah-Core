@@ -2445,10 +2445,10 @@ describe("SettingsPage: what each person can change", () => {
     expect(Object.keys(puts[0]!).sort()).toEqual([
       "ai_fallback_extension",
       "allow_live_transfer",
-      "press_zero_enabled",
       "department_extensions",
       "department_options",
       "opening_hours",
+      "press_zero_enabled",
       "staff_directory",
       "staff_extension_length",
       "staff_match_caller_name",
