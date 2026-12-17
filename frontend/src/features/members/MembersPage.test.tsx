@@ -244,7 +244,7 @@ describe("MembersPage: extra access", () => {
   });
 
   it("lists only what the person making the change holds", async () => {
-    const admin = withCaps(makeMe("admin"), { remove: ["appointments.view", "contacts.delete"] });
+    const admin = withCaps(makeMe("admin"), { remove: ["appointments.view", "appointments.manage", "contacts.delete"] });
     const { dialog } = await openEdit(admin);
     const boxes = within(dialog)
       .getAllByRole("checkbox")
@@ -262,6 +262,16 @@ describe("MembersPage: extra access", () => {
     expect(view).toBeChecked();
     expect(view).toBeDisabled();
     await user.click(within(dialog).getByRole("checkbox", { name: "Add and edit contacts" }));
+    expect(view).toBeEnabled();
+  });
+
+  it("ticks View appointments when Manage appointments is ticked, and keeps it while it's needed", async () => {
+    const { user, dialog } = await openEdit();
+    await user.click(within(dialog).getByRole("checkbox", { name: "Manage appointments" }));
+    const view = within(dialog).getByRole("checkbox", { name: "View appointments" });
+    expect(view).toBeChecked();
+    expect(view).toBeDisabled();
+    await user.click(within(dialog).getByRole("checkbox", { name: "Manage appointments" }));
     expect(view).toBeEnabled();
   });
 

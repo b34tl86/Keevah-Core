@@ -9,7 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added — Directory in the sidebar
 
 - Reception in the sidebar now has a **Directory** heading with Staff directory, Contacts and Blocked numbers indented under it, so they are one click away instead of inside Settings. Each shows only to people who can open it, the heading shows while any of them does, and on a phone they are listed on the More page. The pages themselves, and where they also appear in Settings, are unchanged.
-- The built-in **Receptionist** role can now view the contact list (view only; editing and deleting stay with managers and admins). Receptionists no longer get a Settings entry in the sidebar just for Contacts and Blocked numbers: those two are under Directory. A custom role holding only those permissions is the same.
+- **Manage appointments** can be given to one person: Settings → Members → Edit → Extra access has a new switch, so an Owner or Admin can let a named member open Settings → Appointments (calendars, bookable hours, booking rules) without making a custom role. Everyone else stays without it, and it includes viewing the bookings list.
+- The built-in **Receptionist** role can now view the contact list and the appointments list (view only: editing contacts, and the Appointments settings page with its calendars, bookable hours and booking rules, stay with managers and admins). Receptionists no longer get a Settings entry in the sidebar just for Contacts and Blocked numbers: those two are under Directory. A custom role holding only those permissions is the same.
 
 ## [1.29.0] - 2026-12-17
 

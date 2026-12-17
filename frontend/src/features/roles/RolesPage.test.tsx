@@ -85,7 +85,7 @@ describe("RolesPage", () => {
     await waitFor(() => expect(created).toHaveLength(1));
     expect(created[0]!.name).toBe("Front desk nights");
     expect(created[0]!.caps).toEqual(
-      ["calls.block", "calls.export", "calls.mark_returned", "calls.meetings", "calls.take", "calls.take_over", "calls.transcripts", "calls.view", "contacts.view", "dashboard.view", "guide.ask", "guide.view"],
+      ["appointments.view", "calls.block", "calls.export", "calls.mark_returned", "calls.meetings", "calls.take", "calls.take_over", "calls.transcripts", "calls.view", "contacts.view", "dashboard.view", "guide.ask", "guide.view"],
     );
   });
 

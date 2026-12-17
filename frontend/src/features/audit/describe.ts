@@ -283,6 +283,7 @@ const EXTRA_ACCESS: Record<string, string> = {
   "contacts.edit": "Add and edit contacts",
   "contacts.delete": "Merge and delete contacts",
   "appointments.view": "View appointments",
+  "appointments.manage": "Manage appointments",
   "branding.manage": "Manage branding",
   "settings.staff": "Manage staff directory",
   "settings.sharing": "Manage who calls can be emailed to",

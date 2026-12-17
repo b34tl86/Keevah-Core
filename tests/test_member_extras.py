@@ -18,7 +18,7 @@ from backend.permissions import (
 from tests.conftest import authenticate, make_member
 
 H = {"X-CSRF-Token": "test-csrf-token"}
-ALL_GRANTABLE = ["appointments.view", "branding.manage", "calls.meetings", "calls.meetings_outside", "contacts.delete",
+ALL_GRANTABLE = ["appointments.manage", "appointments.view", "branding.manage", "calls.meetings", "calls.meetings_outside", "contacts.delete",
                  "contacts.edit", "contacts.view", "guide.ask", "guide.view", "settings.sharing",
                  "settings.staff"]  # all the grantable ones
 
@@ -38,9 +38,9 @@ def target(tenant, user) -> str:
 
 @pytest.fixture
 def near_admin(db, tenant):
-    """A custom role holding everything except appointments.view: manages people, but can't give Appointments."""
+    """A custom role holding everything except the Appointments permissions (managing includes viewing): manages people, but can't give Appointments."""
     role = Role(tenant_id=tenant.id, name="Office lead", description="", is_builtin=False,
-                caps=sorted(c.value for c in Cap if c != Cap.APPOINTMENTS_VIEW))
+                caps=sorted(c.value for c in Cap if c not in (Cap.APPOINTMENTS_VIEW, Cap.APPOINTMENTS_MANAGE)))
     db.add(role)
     db.commit()
     return make_member(db, tenant, "office.lead@test.com", role)
@@ -146,7 +146,7 @@ def test_extras_change_is_audited(owner_client, db, tenant, staff):
     assert len(db.scalars(select(AuditEvent).where(AuditEvent.action == "user.access_changed")).all()) == count
 
 
-def test_operator_can_grant_all_four(super_admin_client, db, tenant, staff):
+def test_operator_can_grant_everything(super_admin_client, db, tenant, staff):
     assert sorted(c.value for c in PERSON_GRANTABLE) == ALL_GRANTABLE
     resp = super_admin_client.put(target(tenant, staff), headers=H, json={"extra_caps": ALL_GRANTABLE})
     assert resp.status_code == 200 and resp.json()["extra_caps"] == ALL_GRANTABLE
@@ -180,7 +180,8 @@ def test_meeting_caps_are_grantable_extras(owner_client, db, tenant, staff):
 def test_built_ins_get_none_of_the_extras_but_help_meetings_contacts_for_the_front_desk_and_the_staff_list_for_managers():
     help_caps = {Cap.GUIDE_VIEW, Cap.GUIDE_ASK}  # every built-in role holds both help caps
     assert ROLE_CAPS["staff"] & set(PERSON_GRANTABLE) == help_caps, "staff"
-    assert ROLE_CAPS["receptionist"] & set(PERSON_GRANTABLE) == help_caps | {Cap.CALLS_MEETINGS, Cap.CONTACTS_VIEW}, "receptionist"
+    assert ROLE_CAPS["receptionist"] & set(PERSON_GRANTABLE) == help_caps | {
+        Cap.CALLS_MEETINGS, Cap.CONTACTS_VIEW, Cap.APPOINTMENTS_VIEW}, "receptionist"
     assert ROLE_CAPS["manager"] & set(PERSON_GRANTABLE) == help_caps | {
         Cap.SETTINGS_STAFF, Cap.CALLS_MEETINGS, Cap.CALLS_MEETINGS_OUTSIDE}, "manager"
     assert BUILTIN_ROLES["admin"].caps >= set(PERSON_GRANTABLE) <= BUILTIN_ROLES["owner"].caps

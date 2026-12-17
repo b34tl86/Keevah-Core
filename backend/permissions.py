@@ -167,16 +167,18 @@ class Access:
 
 # What an admin may give one person without changing their role (#60, #61). Nothing else can be an extra.
 PERSON_GRANTABLE: tuple[Cap, ...] = (Cap.CONTACTS_VIEW, Cap.CONTACTS_EDIT, Cap.CONTACTS_DELETE, Cap.APPOINTMENTS_VIEW,
-                                     Cap.BRANDING_MANAGE, Cap.SETTINGS_STAFF, Cap.SETTINGS_SHARING, Cap.GUIDE_VIEW,
+                                     Cap.APPOINTMENTS_MANAGE, Cap.BRANDING_MANAGE, Cap.SETTINGS_STAFF, Cap.SETTINGS_SHARING, Cap.GUIDE_VIEW,
                                      Cap.GUIDE_ASK, Cap.CALLS_MEETINGS, Cap.CALLS_MEETINGS_OUTSIDE)
 
 
 def with_implied(caps: Iterable[Cap]) -> frozenset[Cap]:
-    """`caps` plus what they need to be any use: adding or deleting contacts always comes with seeing them, and anyone
+    """`caps` plus what they need to be any use: adding or deleting contacts always comes with seeing them, managing appointments comes with the bookings list, and anyone
     who edits departments can always open the staff list (the staff directory is part of that page's work)."""
     caps = frozenset(caps)
     if caps & {Cap.CONTACTS_EDIT, Cap.CONTACTS_DELETE}:
         caps |= {Cap.CONTACTS_VIEW}
+    if Cap.APPOINTMENTS_MANAGE in caps:
+        caps |= {Cap.APPOINTMENTS_VIEW}
     if Cap.GUIDE_ASK in caps:
         caps |= {Cap.GUIDE_VIEW}
     if Cap.CALLS_MEETINGS_OUTSIDE in caps:
@@ -225,6 +227,7 @@ _RECEPTIONIST_CAPS = frozenset({Cap.DASHBOARD_VIEW, Cap.CALLS_VIEW, Cap.CALLS_TR
                                 Cap.CALLS_MEETINGS,
                                 Cap.CALLS_BLOCK,  # they see the spam first (#35)
                                 Cap.CONTACTS_VIEW,  # the front desk looks callers up; viewing only, no edit or delete (#61)
+                                Cap.APPOINTMENTS_VIEW,  # the bookings list, never the booking settings (#60)
                                 Cap.GUIDE_VIEW, Cap.GUIDE_ASK})
 _MANAGER_CAPS = _STAFF_CAPS | {Cap.SETTINGS_VIEW, Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_STAFF, Cap.SETTINGS_HOURS,
                                Cap.CALLS_TAKE_OVER,

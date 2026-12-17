@@ -51,6 +51,13 @@ describe("NAV_GROUPS", () => {
     expect(labels(makeMe("manager"))).toContain("Settings");
   });
 
+  it("gives the front desk (Receptionist) the bookings list, not the booking settings", () => {
+    const me = makeMe("receptionist");
+    expect(labels(me)).toContain("Appointments");
+    expect(me.active?.capabilities).toContain("appointments.view");
+    expect(me.active?.capabilities).not.toContain("appointments.manage");
+  });
+
   it("gives the front desk (Receptionist) the contact list and blocked numbers, but no Settings or Staff directory", () => {
     const me = makeMe("receptionist");
     expect(labels(me)).not.toContain("Settings");
