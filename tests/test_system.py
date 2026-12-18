@@ -156,3 +156,92 @@ def test_a_new_policy_applies_to_the_next_sign_in(super_admin_client, client, ad
         login(client, admin.email, "Wrong!Password1")
     assert login(client, admin.email).status_code == 429
 
+
+
+# ------------------------------------------------------------------ the meeting dialplan check
+
+
+class _FakeAmi:
+    """Stands in for the manager connection: answers ShowDialPlan with `events`, or raises `error`."""
+    events: list[dict] = []
+    error: Exception | None = None
+    asked: list[dict] = []
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return None
+
+    async def action_list(self, name, **fields):
+        type(self).asked.append({"action": name, **fields})
+        if type(self).error is not None:
+            raise type(self).error
+        return type(self).events
+
+
+@pytest.fixture
+def meeting_ami(monkeypatch):
+    from backend.config import settings
+
+    monkeypatch.setattr(settings, "asterisk_ami_username", "keevah")
+    monkeypatch.setattr(system_status, "AmiClient", _FakeAmi)
+    monkeypatch.setattr(system_status, "_meeting_checked", (0.0, None))
+    _FakeAmi.events, _FakeAmi.error, _FakeAmi.asked = [], None, []
+    return _FakeAmi
+
+
+def test_the_meeting_dialplan_check_warns_when_the_context_is_missing(meeting_ami):
+    from backend.services.ami_service import AmiError
+
+    meeting_ami.error = AmiError("Did not find context keevah-meeting")
+    check = asyncio.run(system_status.check_meeting_dialplan())
+    assert (check.name, check.label, check.status) == ("meeting_dialplan", "Meeting dialplan", "warning")
+    assert "[keevah-meeting]" in check.detail and "rings nobody" in check.detail
+    assert "scripts/fix-asterisk.sh" in check.detail
+    assert meeting_ami.asked == [{"action": "ShowDialPlan", "Context": "keevah-meeting"}]
+
+
+def test_the_meeting_dialplan_check_warns_when_asterisk_lists_nothing(meeting_ami):
+    assert asyncio.run(system_status.check_meeting_dialplan()).status == "warning"
+
+
+def test_the_meeting_dialplan_check_notices_an_older_copy_without_keevas_line(meeting_ami):
+    meeting_ami.events = [{"Extension": "_X."}, {"Extension": "_X."}]
+    check = asyncio.run(system_status.check_meeting_dialplan())
+    assert check.status == "warning" and "older copy" in check.detail
+
+
+def test_the_meeting_dialplan_check_is_ok_with_the_current_context(meeting_ami):
+    meeting_ami.events = [{"Extension": "_X."}, {"Extension": "keeva"}]
+    check = asyncio.run(system_status.check_meeting_dialplan())
+    assert check.status == "ok" and "[keevah-meeting]" in check.detail
+
+
+def test_the_meeting_dialplan_check_says_nothing_when_it_cannot_ask(meeting_ami, monkeypatch):
+    from backend.config import settings
+    from backend.services.ami_service import AmiAuthError, AmiError
+
+    for error in (AmiError("Permission denied"), AmiAuthError("Authentication failed"), ConnectionRefusedError(),
+                  TimeoutError()):
+        monkeypatch.setattr(system_status, "_meeting_checked", (0.0, None))
+        meeting_ami.error = error
+        assert asyncio.run(system_status.check_meeting_dialplan()) is None, error
+    monkeypatch.setattr(settings, "asterisk_ami_username", "")
+    meeting_ami.error = None
+    assert asyncio.run(system_status.check_meeting_dialplan()) is None
+
+
+def test_the_meeting_dialplan_check_asks_asterisk_once_a_minute(meeting_ami):
+    meeting_ami.events = [{"Extension": "keeva"}]
+    asyncio.run(system_status.check_meeting_dialplan())
+    asyncio.run(system_status.check_meeting_dialplan())
+    assert len(meeting_ami.asked) == 1
+
+
+def test_the_system_page_lists_the_meeting_dialplan_when_it_is_missing(super_admin_client, meeting_ami):
+    body = super_admin_client.get("/api/system/status").json()
+    assert _check(body, "meeting_dialplan")["status"] == "warning"
