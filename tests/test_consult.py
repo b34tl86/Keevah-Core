@@ -441,6 +441,31 @@ async def test_a_yes_before_keeva_has_asked_puts_nobody_through():
     assert spoken(writer) == []
 
 
+async def test_a_yes_with_no_answer_after_keevas_question_puts_nobody_through():
+    """Keeva tells the colleague who's calling, then the model reports a yes although the colleague said nothing after
+    it: nobody was asked and answered, so the caller isn't put through. She is told to ask and wait instead."""
+    writer = FakeWriter()
+    script = [[heard("Hello, billing, Sam speaking."), Pause(), KEEVA,
+               said("Hi Sam, John Doe from Globex is calling about a disputed invoice."), complete()],
+              [When(lambda: len(spoken(writer)) >= 10), decision(person=True, accept=True)],
+              [KEEVA, said("Can you take the call?")]]
+    consult, result, writer, session = await leg(script, writer=writer, timing=replace(T, consult_decision=0.8))
+    assert result != ConsultResult(ACCEPTED) and consult.result.result().outcome != ACCEPTED
+    first = session.tool_responses[0][0]
+    assert first.name == "report_decision" and "Can you take the call?" in first.response["next_step"]
+
+
+async def test_a_yes_after_keevas_question_is_still_a_yes():
+    writer = FakeWriter()
+    script = [[heard("Hello, billing."), Pause(), KEEVA,
+               said("Hi, John Doe from Globex is calling about a disputed invoice. Can you take the call?"), complete()],
+              [When(lambda: len(spoken(writer)) >= 10), Pause(0.05), heard("Yes, put them through."),
+               decision(person=True, accept=True)],
+              [KEEVA, said("Thanks, putting them through now.")]]
+    consult, result, writer, session = await leg(script, writer=writer)
+    assert result == ConsultResult(ACCEPTED)
+
+
 # ------------------------------------------------------------------ the round trip, through the service
 
 CONFIG = {"tenant_id": 3, "tenant_name": "Acme", "ai_persona_prompt": "Be kind.", "ai_fallback_extension": "100",
