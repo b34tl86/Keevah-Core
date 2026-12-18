@@ -495,6 +495,8 @@ export interface DepartmentOptions {
   notes_email: string | null;
   /** "ask": only on a warm transfer, when the colleague says yes to the notes. Anything but "never" needs an email. */
   send_notes: "always" | "ask" | "never";
+  /** "fallback": the call rings the fallback extension, and the receptionist still names the department. */
+  ring?: "department" | "fallback";
 }
 
 // ---- Waiting audio (backend/schemas/waiting_audio.py): what callers hear while they wait.

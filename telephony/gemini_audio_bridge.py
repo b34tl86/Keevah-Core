@@ -340,9 +340,6 @@ def build_system_instruction(persona: str, tenant_name: str, departments: dict[s
                     "the reason for the call: ask for whatever you are still missing, one question at a time, then "
                     "transfer and give the reason. Skip a detail the caller has already given. Do not ask first in an "
                     "emergency, or when your instructions above say to transfer at once.")
-    if press_zero:
-        routing += ("\n- If the caller is stuck, or wants a person and you cannot put them through, tell them they "
-                    "can press 0 at any time to reach a member of staff.")
     if note_departments:  # at any hour: what the call was about, for reports, whether or not it can be transferred
         routing += (f"\n- When you know which department the call is about ({', '.join(sorted(note_departments))}), "
                     "include it as `department` when you call `collect_caller_info` or `leave_voicemail_note`.")
@@ -360,8 +357,6 @@ def build_system_instruction(persona: str, tenant_name: str, departments: dict[s
     if knowledge:
         if sales_department:
             fallback = f"put them through to {sales_department}"
-        elif press_zero:
-            fallback = "put them through to a colleague: tell them they can press 0"
         else:
             fallback = "take a message"
         lookup = (

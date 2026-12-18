@@ -42,6 +42,7 @@ const dept = (name: string, extension: string, options: Partial<DepartmentRow> =
   transfer: "warm",
   notes_email: "",
   send_notes: "never",
+  ring: "department",
   ...options,
 });
 
@@ -209,8 +210,8 @@ describe("buildPayload", () => {
     );
     expect(body.department_extensions).toEqual({ sales_team: "1003", billing: "1001", support: "1002" });
     expect(body.department_options).toEqual({
-      sales_team: { transfer: "cold", notes_email: "sales@acme.test", send_notes: "always" },
-      support: { transfer: "warm", notes_email: "support@acme.test", send_notes: "never" },
+      sales_team: { transfer: "cold", notes_email: "sales@acme.test", send_notes: "always", ring: "department" },
+      support: { transfer: "warm", notes_email: "support@acme.test", send_notes: "never", ring: "department" },
     });
   });
 

@@ -72,7 +72,7 @@ def test_during_opening_hours_calls_can_be_transferred_and_the_ai_knows_the_time
     assert "request_warm_transfer" in _tools(bridge)
     assert "Sunday 25 October 2026, 09:30" in bridge.system_instruction
     assert "closed" not in bridge.system_instruction
-    assert "press 0" in bridge.system_instruction  # staff are in, so the fallback extension is a person
+    assert "press 0" not in bridge.system_instruction  # Keeva offers the transfer herself
 
 
 def test_after_hours_the_ai_takes_a_message_instead_of_ringing_an_empty_office(monkeypatch):

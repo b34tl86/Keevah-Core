@@ -321,7 +321,7 @@ describe("KnowledgePage", () => {
     expect(within(how).getByText(/never from general knowledge/)).toBeInTheDocument();
     expect(within(how).getByText(/let me check that for you/)).toBeInTheDocument();
     expect(
-      within(how).getByText("A sales question it can't answer is offered a colleague (press 0)."),
+      within(how).getByText("A sales question it can't answer becomes a message."),
     ).toBeInTheDocument();
     expect(within(how).getByText("Nothing here is ever shared with another organisation.")).toBeInTheDocument();
   });
@@ -748,7 +748,7 @@ describe("KnowledgePage", () => {
     await user.type(field, "Do you sell boats?");
     await user.click(within(ask).getByRole("button", { name: "Ask" }));
     expect(
-      await within(ask).findByText("I couldn't find that in Acme Corp's knowledge. A caller asking this would be told they can press 0 for a colleague."),
+      await within(ask).findByText("I couldn't find that in Acme Corp's knowledge. A caller asking this would be offered to leave a message."),
     ).toBeInTheDocument();
 
     limited = true;
@@ -881,8 +881,8 @@ describe("where an unanswered sales question goes", () => {
     {
       name: "only a fallback extension",
       tenant: { department_extensions: { billing: "1" }, ai_fallback_extension: "100", opening_hours: HOURS },
-      ask: "A caller asking this would be told they can press 0 for a colleague.",
-      how: "A sales question it can't answer is offered a colleague (press 0), or a message outside opening hours.",
+      ask: "A caller asking this would be offered to leave a message.",
+      how: "A sales question it can't answer becomes a message.",
     },
     {
       name: "neither",

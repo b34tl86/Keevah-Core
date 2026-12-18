@@ -391,13 +391,14 @@ export function normaliseDepartmentName(value: string): string {
 }
 
 /** One department in the form: its name and extension, and how it takes a transfer (notes_email "" for none). */
-export type DepartmentRow = { name: string; extension: string } & Omit<DepartmentOptions, "notes_email"> & {
+export type DepartmentRow = { name: string; extension: string } & Omit<DepartmentOptions, "notes_email" | "ring"> & {
   notes_email: string;
+  ring: "department" | "fallback";
 };
 type DepartmentField = keyof DepartmentRow;
 /** In page order: the fields of one department row. */
-const ROW_FIELDS = ["name", "extension", "transfer", "notes_email", "send_notes"] as const satisfies DepartmentField[];
-const OPTION_FIELDS = new Set<string>(["transfer", "notes_email", "send_notes"]);
+const ROW_FIELDS = ["name", "extension", "ring", "transfer", "notes_email", "send_notes"] as const satisfies DepartmentField[];
+const OPTION_FIELDS = new Set<string>(["ring", "transfer", "notes_email", "send_notes"]);
 
 /** A department with no options saved takes a warm transfer, with no notes email and no notes (as the API). */
 export function departmentRow(name = "", extension = "", options?: DepartmentOptions): DepartmentRow {
@@ -407,6 +408,7 @@ export function departmentRow(name = "", extension = "", options?: DepartmentOpt
     transfer: options?.transfer ?? "warm",
     notes_email: options?.notes_email ?? "",
     send_notes: options?.send_notes ?? "never",
+    ring: options?.ring ?? "department",
   };
 }
 
@@ -566,6 +568,7 @@ const departmentRows = z
       transfer: z.enum(["cold", "warm"]),
       notes_email: z.string(),
       send_notes: z.enum(["always", "ask", "never"]),
+      ring: z.enum(["department", "fallback"]),
     }),
   )
   .superRefine((rows, ctx) => {
@@ -850,8 +853,13 @@ export function departmentOptionsDict(rows: DepartmentRow[]): Record<string, Dep
   for (const row of rows) {
     if (isBlankRow(row)) continue;
     const notes_email = row.notes_email.trim() || null;
-    if (row.transfer === "warm" && !notes_email && row.send_notes === "never") continue;
-    out[normaliseDepartmentName(row.name)] = { transfer: row.transfer, notes_email, send_notes: row.send_notes };
+    if (row.transfer === "warm" && !notes_email && row.send_notes === "never" && row.ring === "department") continue;
+    out[normaliseDepartmentName(row.name)] = {
+      transfer: row.transfer,
+      notes_email,
+      send_notes: row.send_notes,
+      ring: row.ring,
+    };
   }
   return out;
 }

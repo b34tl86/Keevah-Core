@@ -41,6 +41,7 @@ class DepartmentOptions(BaseModel):
     transfer: Literal["cold", "warm"] = "warm"
     notes_email: EmailStr | None = None
     send_notes: Literal["always", "ask", "never"] = "never"
+    ring: Literal["department", "fallback"] = "department"  # whose phone rings: its own extension, or the fallback
 
     @field_validator("notes_email", mode="before")
     @classmethod
@@ -53,7 +54,7 @@ class DepartmentOptions(BaseModel):
 DepartmentOptionsMap = Annotated[dict[DepartmentKey, DepartmentOptions], Field(max_length=50)]
 
 
-def department_options_problem(options: dict, departments: dict) -> str | None:
+def department_options_problem(options: dict, departments: dict, fallback: str = "") -> str | None:
     """Why these options can't be saved with these departments, in plain words; None when they can."""
     for name, option in options.items():
         if name not in departments:
@@ -62,6 +63,8 @@ def department_options_problem(options: dict, departments: dict) -> str | None:
             return "Choose a notes email before sending notes."
         if option["transfer"] == "cold" and option["send_notes"] == "ask":
             return "A cold transfer can't ask the colleague."
+        if option.get("ring") == "fallback" and not (fallback or "").strip():
+            return "Set a fallback extension before sending a department's calls there."
     return None
 
 

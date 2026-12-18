@@ -1428,13 +1428,13 @@ describe("SettingsPage: how each department takes a transfer", () => {
     });
     return input.closest("li")!;
   };
-  const group = (row: HTMLElement, name: "Transfer" | "Send notes") =>
+  const group = (row: HTMLElement, name: "Rings" | "Transfer" | "Send notes") =>
     within(row).getByRole("radiogroup", { name: new RegExp(`^${name} for `) });
-  const choices = (row: HTMLElement, name: "Transfer" | "Send notes") =>
+  const choices = (row: HTMLElement, name: "Rings" | "Transfer" | "Send notes") =>
     within(group(row, name))
       .getAllByRole("radio")
       .map((radio) => radio.closest("label")?.textContent);
-  const chosen = (row: HTMLElement, name: "Transfer" | "Send notes") =>
+  const chosen = (row: HTMLElement, name: "Rings" | "Transfer" | "Send notes") =>
     within(group(row, name))
       .getAllByRole("radio")
       .filter((radio) => (radio as HTMLInputElement).checked)
@@ -1515,8 +1515,31 @@ describe("SettingsPage: how each department takes a transfer", () => {
     await user.click(saveButton());
     await screen.findByText(SAVED);
     expect(puts[0]?.department_options).toEqual({
-      billing: { transfer: "warm", notes_email: "accounts@acme.test", send_notes: "always" },
-      support: { transfer: "warm", notes_email: "help@acme.test", send_notes: "never" },
+      billing: { transfer: "warm", notes_email: "accounts@acme.test", send_notes: "always", ring: "department" },
+      support: { transfer: "warm", notes_email: "help@acme.test", send_notes: "never", ring: "department" },
+    });
+  });
+
+  it("a department can ring the fallback extension instead of its own phone", async () => {
+    const { puts } = mockTenantApi({
+      tenant: makeTenant({
+        department_options: { support: { transfer: "warm", notes_email: null, send_notes: "never", ring: "fallback" } },
+      }),
+    });
+    const { user } = renderSettings({ page: "departments" });
+
+    const support = await findRow("support");
+    expect(choices(support, "Rings")).toEqual(["Department", "Fallback"]);
+    expect(chosen(support, "Rings")).toEqual(["Fallback"]);
+    const billing = await findRow("billing");
+    expect(chosen(billing, "Rings")).toEqual(["Department"]); // the start for a department saved without a choice
+
+    await user.click(within(group(billing, "Rings")).getByRole("radio", { name: "Fallback" }));
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    expect(puts[0]?.department_options).toMatchObject({
+      billing: { ring: "fallback" },
+      support: { ring: "fallback" },
     });
   });
 
@@ -1543,8 +1566,8 @@ describe("SettingsPage: how each department takes a transfer", () => {
     await user.click(saveButton());
     await screen.findByText(SAVED);
     expect(puts[0]?.department_options).toEqual({
-      billing: { transfer: "cold", notes_email: "billing@acme.test", send_notes: "never" },
-      support: { transfer: "cold", notes_email: "support@acme.test", send_notes: "always" },
+      billing: { transfer: "cold", notes_email: "billing@acme.test", send_notes: "never", ring: "department" },
+      support: { transfer: "cold", notes_email: "support@acme.test", send_notes: "always", ring: "department" },
     });
   });
 
@@ -1576,8 +1599,8 @@ describe("SettingsPage: how each department takes a transfer", () => {
     await user.click(saveButton());
     await screen.findByText(SAVED);
     expect(puts[0]?.department_options).toEqual({
-      billing: { transfer: "warm", notes_email: "billing@acme.test", send_notes: "ask" },
-      support: { transfer: "cold", notes_email: "support@acme.test", send_notes: "always" },
+      billing: { transfer: "warm", notes_email: "billing@acme.test", send_notes: "ask", ring: "department" },
+      support: { transfer: "cold", notes_email: "support@acme.test", send_notes: "always", ring: "department" },
     });
   });
 
@@ -1625,7 +1648,7 @@ describe("SettingsPage: how each department takes a transfer", () => {
     await screen.findByText(SAVED);
     expect(puts[0]?.department_extensions).toEqual({ accounts: "1001" });
     expect(puts[0]?.department_options).toEqual({
-      accounts: { transfer: "cold", notes_email: "billing@acme.test", send_notes: "always" },
+      accounts: { transfer: "cold", notes_email: "billing@acme.test", send_notes: "always", ring: "department" },
     });
   });
 

@@ -161,16 +161,13 @@ export function salesRoute(tenant: {
 }
 
 /** What a caller would be offered when Ask Keevah finds nothing. */
-export function salesAdvice({ department, fallback }: SalesRoute): string {
+export function salesAdvice({ department }: SalesRoute): string {
   if (department) return `A caller asking this would be offered ${department}.`;
-  if (fallback) return "A caller asking this would be told they can press 0 for a colleague.";
   return "A caller asking this would be offered to leave a message.";
 }
 
 /** The "How it answers" rule for a sales question it can't answer. */
-export function salesRule({ department, fallback, hours }: SalesRoute): string {
-  const after = hours ? ", or a message outside opening hours" : "";
+export function salesRule({ department, hours }: SalesRoute): string {
   if (department) return `A sales question it can't answer goes to ${department}${hours ? ", or becomes a message outside opening hours" : ""}.`;
-  if (fallback) return `A sales question it can't answer is offered a colleague (press 0)${after}.`;
   return "A sales question it can't answer becomes a message.";
 }

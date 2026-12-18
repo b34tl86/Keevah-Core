@@ -359,7 +359,8 @@ def update_tenant(
     if changes.get("department_options") is not None:
         changes["department_options"] = {name: dict(option) for name, option in changes["department_options"].items()}
         if problem := department_options_problem(
-                changes["department_options"], changes.get("department_extensions", tenant.department_extensions) or {}):
+                changes["department_options"], changes.get("department_extensions", tenant.department_extensions) or {},
+                changes.get("ai_fallback_extension", tenant.ai_fallback_extension)):
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, problem)
     if "department_extensions" in changes and changes["department_extensions"] is not None:
         # Renamed or deleted departments take their options with them, so a name coming back starts fresh.

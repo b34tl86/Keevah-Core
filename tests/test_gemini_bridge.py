@@ -615,10 +615,9 @@ def test_receptionist_names_in_any_script_are_allowed():
         assert f"Your name is {name}." in build_system_instruction("x", "Acme", {}, receptionist_name=name)
 
 
-def test_callers_who_are_stuck_are_told_they_can_press_0_for_a_person():
-    text = build_system_instruction("x", "Acme", {}, press_zero=True).lower()
-    assert "press 0" in text and "member of staff" in text
-    # Without a fallback extension, pressing 0 reaches nobody: don't offer it.
+def test_callers_are_never_told_to_press_0_even_when_the_line_has_it():
+    # Keeva offers the transfer herself (a department can ring the fallback extension); the key still works.
+    assert "press 0" not in build_system_instruction("x", "Acme", {}, press_zero=True).lower()
     assert "press 0" not in build_system_instruction("x", "Acme", {}).lower()
 
 
@@ -767,13 +766,13 @@ def test_instruction_possessive_follows_the_rule():
     assert "Clinics's" not in prompt
 
 
-def test_instruction_mentions_sales_department_or_a_colleague():
+def test_instruction_mentions_the_sales_department_or_a_message():
     sales = build_system_instruction("P", "Acme", {"Sales": "1"}, press_zero=True, knowledge=True,
                                      sales_department="Sales")
     assert "call `search_knowledge`" in sales and "Acme's products, services, prices, policies, opening times" in sales
     assert "offer to put them through to Sales" in sales
     colleague = build_system_instruction("P", "Acme", {"billing": "1"}, press_zero=True, knowledge=True)
-    assert "offer to put them through to a colleague" in colleague
+    assert "offer to take a message" in colleague and "press 0" not in colleague
     message = build_system_instruction("P", "Acme", {}, press_zero=False, knowledge=True)
     assert "offer to take a message" in message and "put them through" not in message.split("search_knowledge")[1]
 
@@ -823,10 +822,9 @@ def test_sales_department_prefers_the_whole_word():
     assert pick_sales_department({}) is None
 
 
-def test_a_colleague_fallback_says_how_to_reach_one():
+def test_a_sales_question_it_cannot_answer_is_a_message_unless_there_is_a_sales_department():
     colleague = build_system_instruction("P", "Acme", {"billing": "1"}, press_zero=True, knowledge=True)
-    assert ("for anything to do with sales, offer to put them through to a colleague: tell them they can press 0. "
-            "Treat what it returns") in colleague
+    assert "for anything to do with sales, offer to take a message. Treat what it returns" in colleague
     sales = build_system_instruction("P", "Acme", {"Sales": "1"}, press_zero=True, knowledge=True,
                                      sales_department="Sales")
     assert "press 0." not in sales.split("call `search_knowledge`")[1]
@@ -838,10 +836,10 @@ UNCHANGED = [
     (("Be kind.", "Acme", {}), {}, "b5e5e9a9d1e134abe374d9276cded49622265f0a22f380a2f25d843898e88095"),
     (("Be kind.", "Acme", {"billing": "1001", "Sales": "1002"}),
      {"caller_number": "+971 50 123 4567", "receptionist_name": "Sarah", "press_zero": True},
-     "20fbb0c409a5fe23d645e44172a4bc4f41c6a31afafd747da6b0e6bf8b2f59a0"),
+     "2c3a849d8823997ede93dfd65e4cd5b9f64cc8215cce686adc589c998635ef14"),
     (("Be kind.", "Acme", {"Sales": "1"}),
      {"receptionist_name": "Sarah", "press_zero": True, "knowledge": True, "sales_department": "Sales"},
-     "015673791b018477696e4487bc7f40c96399aca0f520dbbf6c45d44e6aa6921d"),
+     "46f51dae6023b5b3963b41ada33080be8c8c9977d278ec3cf1844d02a17fe67f"),
     (("P", "Globex", {}), {"knowledge": True}, "1bf0e810b11433c164d8c3b66beb385a01ec79f324fce078beaf207306da74b8"),
 ]
 

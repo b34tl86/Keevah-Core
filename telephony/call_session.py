@@ -1061,6 +1061,12 @@ class CallSession:
                 "reason": f"Unknown department. Available: {', '.join(sorted(departments)) or 'none'}.",
             })
             return False
+        # A department set to ring the fallback extension is still named to the caller and recorded as the department
+        # in the call log; only the phone that rings is different. Without a fallback it rings its own extension.
+        fallback = (self.ctx.config.get("ai_fallback_extension") or "").strip()
+        option = (self.ctx.config.get("department_options") or {}).get(department) or {}
+        if option.get("ring") == "fallback" and fallback:
+            extension = fallback
 
         if self._tried(department=department):
             await self.bridge.send_tool_result(call, {
