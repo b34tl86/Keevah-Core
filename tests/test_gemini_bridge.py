@@ -833,14 +833,14 @@ def test_a_sales_question_it_cannot_answer_is_a_message_unless_there_is_a_sales_
 # The instruction as it was before the AI notice, plus the confidentiality rule (issue #7) and the contact-details
 # rules (issue #29), as sha256 of the output.
 UNCHANGED = [
-    (("Be kind.", "Acme", {}), {}, "b5e5e9a9d1e134abe374d9276cded49622265f0a22f380a2f25d843898e88095"),
+    (("Be kind.", "Acme", {}), {}, "9ee406b1b57de568dd9f486fd707930e14a3181a329d5b4f167a901a71089a5e"),
     (("Be kind.", "Acme", {"billing": "1001", "Sales": "1002"}),
      {"caller_number": "+971 50 123 4567", "receptionist_name": "Sarah", "press_zero": True},
-     "2c3a849d8823997ede93dfd65e4cd5b9f64cc8215cce686adc589c998635ef14"),
+     "1fd7be8330e9a10ab6434d7ff5cc7a421b29441397831faed4007827ca1f29d1"),
     (("Be kind.", "Acme", {"Sales": "1"}),
      {"receptionist_name": "Sarah", "press_zero": True, "knowledge": True, "sales_department": "Sales"},
-     "46f51dae6023b5b3963b41ada33080be8c8c9977d278ec3cf1844d02a17fe67f"),
-    (("P", "Globex", {}), {"knowledge": True}, "1bf0e810b11433c164d8c3b66beb385a01ec79f324fce078beaf207306da74b8"),
+     "276b32f5a382ac7f5a4c0354a3fccf2d7c75c39922c437fc82fa7c606d8649cc"),
+    (("P", "Globex", {}), {"knowledge": True}, "6c9ee069c3243fbe3bbcbe8f6ddfbdbf66e680c43520495d719dfefa2ebb4d3b"),
 ]
 
 
@@ -1177,3 +1177,9 @@ def test_the_ai_gets_the_callers_name_company_and_reason_before_any_transfer():
         text = build_system_instruction("x", "Acme", kwargs.pop("departments"), **kwargs)
         assert "Before you transfer a caller" in text and "name, their company and the reason" in text
     assert "Before you transfer a caller" not in build_system_instruction("x", "Acme", {})  # nobody to transfer to
+
+
+def test_the_ai_is_told_to_stop_after_a_question_and_wait_for_the_answer():
+    text = build_system_instruction("x", "Acme", {"billing": "1"})
+    assert "at most one question" in text and "stop speaking and wait for the caller's answer" in text
+    assert "ask one, wait for the answer, then ask the next" in text

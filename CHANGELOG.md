@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Keeva waits for the answer to a question.** She could ask a second question before the caller had answered the first. Her rules now say a turn holds at most one question, that it is the last thing she says, and that she waits for the answer before asking the next one, including the name, company and reason she asks for before a transfer.
+
 ## [1.31.1] - 2026-12-18
 
 A department can ring the fallback extension, and the receptionist no longer tells callers to press 0.
