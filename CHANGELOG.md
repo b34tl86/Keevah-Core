@@ -24,6 +24,14 @@ Keeva can record calls, so you can listen back.
 
 - **The packaged app keeps recordings in its data folder.** `RECORDINGS_DIR` now defaults to a folder in the app's data folder, as the waiting audio does, so recordings never land inside the app itself.
 
+## [1.30.6] - 2026-12-18
+
+Three more voices for the receptionist: Daro, Hali and Fola.
+
+### Added
+
+- Three more voices for the receptionist: Daro (confident, low), Hali (calm, medium-high) and Fola (friendly, medium), from Google's newer voice library. Settings → Receptionist → Voice lists them with a sample. They may not exist on every Live model: if a sample can't be played, that voice is not available on your model, so pick another or change the model in Settings → AI models.
+
 ## [1.30.5] - 2026-12-18
 
 System health tells you when Asterisk is missing what a conference call needs.

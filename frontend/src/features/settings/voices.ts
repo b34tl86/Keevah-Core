@@ -20,6 +20,9 @@ export const VOICE_OPTIONS: VoiceInfo[] = [
   { id: "Puck", name: "Puck", gender: "Male", tone: "Upbeat", description: "Cheerful and positive; quick and friendly." },
   { id: "Achird", name: "Achird", gender: "Male", tone: "Friendly", description: "Approachable and kind; a natural host." },
   { id: "Algieba", name: "Algieba", gender: "Male", tone: "Smooth", description: "Smooth and steady; relaxed and professional." },
+  { id: "Daro", name: "Daro", gender: "Male", tone: "Confident", description: "Confident and clear; a steady, low voice." },
+  { id: "Hali", name: "Hali", gender: "Female", tone: "Calm", description: "Calm and comforting; a medium-high voice." },
+  { id: "Fola", name: "Fola", gender: "Not stated", tone: "Friendly", description: "Clear and friendly; a medium-pitched voice." },
 ];
 
 export const voiceKeys = {

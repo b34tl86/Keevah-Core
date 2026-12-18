@@ -23,12 +23,13 @@ def synth(monkeypatch):
     return calls
 
 
-def test_ten_voices_five_female_five_male_with_googles_descriptions(admin_client):
+def test_thirteen_voices_with_googles_descriptions(admin_client):
     voices = {v["id"]: v for v in admin_client.get("/api/voices").json()}
-    assert len(voices) == 10
-    assert sorted(v["gender"] for v in voices.values()) == ["Female"] * 5 + ["Male"] * 5
+    assert len(voices) == 13
+    assert sorted(v["gender"] for v in voices.values()) == ["Female"] * 6 + ["Male"] * 6 + ["Not stated"]
     assert voices["Kore"]["tone"] == "Firm" and voices["Fenrir"]["tone"] == "Excitable"
     assert voices["Charon"]["tone"] == "Informative" and voices["Sulafat"]["tone"] == "Warm"
+    assert (voices["Daro"]["tone"], voices["Hali"]["tone"], voices["Fola"]["tone"]) == ("Confident", "Calm", "Friendly")
 
 
 def test_a_preview_is_spoken_in_the_chosen_voice_and_cached(admin_client, synth):
