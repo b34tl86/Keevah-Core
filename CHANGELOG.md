@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.31.1] - 2026-12-18
+
+A department can ring the fallback extension, and the receptionist no longer tells callers to press 0.
+
 ### Added
 
 - **A department can ring the fallback extension.** In Settings → Departments each department has a new **Rings** choice, **Department** (the start, as before) or **Fallback**. A department set to Fallback sends its calls to the fallback extension, so one colleague can take Sales, Support and the rest. The receptionist still tells the caller she's putting them through to that department, she takes their name, company and reason first, and the call log still shows the department. Setting Fallback needs a fallback extension. If nobody answers, she offers to take a message, as for any department.
