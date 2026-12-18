@@ -833,14 +833,14 @@ def test_a_sales_question_it_cannot_answer_is_a_message_unless_there_is_a_sales_
 # The instruction as it was before the AI notice, plus the confidentiality rule (issue #7) and the contact-details
 # rules (issue #29), as sha256 of the output.
 UNCHANGED = [
-    (("Be kind.", "Acme", {}), {}, "9ee406b1b57de568dd9f486fd707930e14a3181a329d5b4f167a901a71089a5e"),
+    (("Be kind.", "Acme", {}), {}, "5ead2c6291725e015285f2e3beb0a2ff4883bb301170ee78e1b6f130e2451dbd"),
     (("Be kind.", "Acme", {"billing": "1001", "Sales": "1002"}),
      {"caller_number": "+971 50 123 4567", "receptionist_name": "Sarah", "press_zero": True},
-     "1fd7be8330e9a10ab6434d7ff5cc7a421b29441397831faed4007827ca1f29d1"),
+     "ff112f45c1889267d4b87465c2640f27f09c5b9c6ae0742ccbf4e5225d3702fc"),
     (("Be kind.", "Acme", {"Sales": "1"}),
      {"receptionist_name": "Sarah", "press_zero": True, "knowledge": True, "sales_department": "Sales"},
-     "276b32f5a382ac7f5a4c0354a3fccf2d7c75c39922c437fc82fa7c606d8649cc"),
-    (("P", "Globex", {}), {"knowledge": True}, "6c9ee069c3243fbe3bbcbe8f6ddfbdbf66e680c43520495d719dfefa2ebb4d3b"),
+     "37243ffa17201e6c63dc24207a8fc41e85b9b412e8e8d849074e152a45248343"),
+    (("P", "Globex", {}), {"knowledge": True}, "0e54d1fa3de83e17f81d6e5974dc01f2573231023d8e779f02c62432413b6588"),
 ]
 
 
@@ -1089,13 +1089,13 @@ async def test_other_bridges_are_unchanged():
 
 async def test_the_connection_asks_for_calmer_activity_detection():
     from telephony.gemini_audio_bridge import (
-        END_OF_SPEECH_SENSITIVITY, PREFIX_PADDING_MS, SILENCE_DURATION_MS, START_OF_SPEECH_SENSITIVITY)
+        END_OF_SPEECH_SENSITIVITY, SILENCE_DURATION_MS)
     bridge = await make_bridge(FakeSession([]), language=LanguageTracker())
     ((_, config),) = bridge._connect.calls
     assert config["realtime_input_config"] == {"automatic_activity_detection": {
-        "start_of_speech_sensitivity": START_OF_SPEECH_SENSITIVITY,
-        "end_of_speech_sensitivity": END_OF_SPEECH_SENSITIVITY,
-        "prefix_padding_ms": PREFIX_PADDING_MS, "silence_duration_ms": SILENCE_DURATION_MS}}
+        "end_of_speech_sensitivity": END_OF_SPEECH_SENSITIVITY, "silence_duration_ms": SILENCE_DURATION_MS}}
+    # Nothing about how speech starts: a less sensitive start missed short answers on a phone line.
+    assert "start_of_speech_sensitivity" not in config["realtime_input_config"]["automatic_activity_detection"]
     types.LiveConnectConfig.model_validate(config["realtime_input_config"] and {
         "realtime_input_config": config["realtime_input_config"]})  # the SDK accepts the shape
     await bridge.close()

@@ -16,6 +16,7 @@ Keeva waits for the answer to a question before she asks the next.
 
 ### Fixed
 
+- **Keeva no longer misses short answers.** The calmer voice detection made Gemini less sensitive to the start of speech, which could clip the first syllable of a short answer such as a name or "yes" on a phone line, so she asked again or went on to the next question. How speech starts is back to Gemini's own setting; the longer wait before she decides the caller has finished stays.
 - **Keeva waits for the answer to a question.** She could ask a second question before the caller had answered the first. Her rules now say a turn holds at most one question, that it is the last thing she says, and that she waits for the answer before asking the next one, including the name, company and reason she asks for before a transfer.
 
 ## [1.31.1] - 2026-12-18

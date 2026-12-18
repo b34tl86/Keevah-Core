@@ -151,7 +151,7 @@ def test_the_closed_office_prompt_without_a_return_call_is_unchanged():
     # Byte for byte the instruction from before return calls (cb230cb), with the office closed.
     for prompt in (_closed_prompt(), _closed_prompt(return_call=None), _closed_prompt(return_call={"extension": "x"})):
         assert hashlib.sha256(prompt.encode()).hexdigest() == \
-            "2bbe644c75a66ac6982612df571a6c4fb1717d558015eea3f0f632769492e23c"
+            "0ae2f8afb1d452feefce63f3cf10ff3b02e70600e898aa7250f156b5f0356b9d"
         assert OVERRIDE not in prompt
 
 
