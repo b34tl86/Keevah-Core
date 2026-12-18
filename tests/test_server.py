@@ -53,8 +53,8 @@ def test_bridge_factory_tells_the_ai_the_callers_number():
     assert "+971501234567" in bridge.system_instruction
 
 
-def test_the_ai_offers_press_0_only_when_the_organisation_has_a_fallback_extension():
-    assert "press 0" in build_service().bridge_factory(CONFIG).system_instruction
+def test_the_ai_never_tells_callers_to_press_0():
+    assert "press 0" not in build_service().bridge_factory(CONFIG).system_instruction
     assert "press 0" not in build_service().bridge_factory({**CONFIG, "ai_fallback_extension": None}).system_instruction
     assert "press 0" not in build_service().bridge_factory({**CONFIG, "press_zero_enabled": False}).system_instruction
 

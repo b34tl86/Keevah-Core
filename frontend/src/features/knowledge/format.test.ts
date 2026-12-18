@@ -33,10 +33,10 @@ describe("sales wording", () => {
     expect(salesAdvice(base)).toBe("A caller asking this would be offered Sales.");
     expect(salesRule(base)).toBe("A sales question it can't answer goes to Sales, or becomes a message outside opening hours.");
   });
-  it("offers a colleague when there is no department", () => {
+  it("takes a message when there is only a fallback extension (nobody is told to press 0)", () => {
     const route = { ...base, department: null };
-    expect(salesAdvice(route)).toBe("A caller asking this would be told they can press 0 for a colleague.");
-    expect(salesRule(route)).toBe("A sales question it can't answer is offered a colleague (press 0), or a message outside opening hours.");
+    expect(salesAdvice(route)).toBe("A caller asking this would be offered to leave a message.");
+    expect(salesRule(route)).toBe("A sales question it can't answer becomes a message.");
   });
   it("takes a message with neither", () => {
     const route = { department: null, fallback: false, hours: true };
@@ -45,8 +45,6 @@ describe("sales wording", () => {
   });
   it("leaves out opening hours when none are set", () => {
     expect(salesRule({ ...base, hours: false })).toBe("A sales question it can't answer goes to Sales.");
-    expect(salesRule({ department: null, fallback: true, hours: false })).toBe(
-      "A sales question it can't answer is offered a colleague (press 0).",
-    );
+    expect(salesRule({ department: null, fallback: true, hours: false })).toBe("A sales question it can't answer becomes a message.");
   });
 });

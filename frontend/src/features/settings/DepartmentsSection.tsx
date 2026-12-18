@@ -34,7 +34,7 @@ import { SettingsSection } from "./SettingsSection";
 const ROW_GRID = "grid grid-cols-[minmax(0,1fr)_minmax(0,7rem)_2rem] items-start gap-2 sm:grid-cols-[minmax(0,1fr)_10rem_2rem]";
 // From 50rem of list width each department is one line: its two stacked parts join one grid, headed once.
 // The header uses it with "!" so it wins over ROW_GRID's own columns at that width.
-const WIDE_COLUMNS = "@min-[50rem]/depts:grid-cols-[minmax(0,0.8fr)_5.5rem_7.5rem_minmax(0,1.2fr)_17rem_2rem]!";
+const WIDE_COLUMNS = "@min-[50rem]/depts:grid-cols-[minmax(0,0.8fr)_5.5rem_8rem_7.5rem_minmax(0,1.2fr)_17rem_2rem]!";
 const UNSAVED = "Save or discard your changes first.";
 const HELP_ID = "dept-transfer-help";
 const helpFor = (receptionist: string) =>
@@ -42,6 +42,11 @@ const helpFor = (receptionist: string) =>
 
 type Transfer = DepartmentOptions["transfer"];
 type SendNotes = DepartmentOptions["send_notes"];
+type Ring = NonNullable<DepartmentOptions["ring"]>;
+const RINGS: Array<Choice<Ring>> = [
+  { value: "department", label: "Department" },
+  { value: "fallback", label: "Fallback" },
+];
 const TRANSFERS: Array<Choice<Transfer>> = [
   { value: "cold", label: "Cold" },
   { value: "warm", label: "Warm" },
@@ -313,6 +318,9 @@ export function DepartmentsSection({
             <div className={`${ROW_GRID} pt-2 text-sm font-medium ${WIDE_COLUMNS}`}>
               <SortHeader inForm label="Department name" sortKey="name" controls={controls} />
               <SortHeader inForm label="Extension" sortKey="extension" controls={controls} />
+              <span aria-hidden="true" data-column-head="" className="hidden self-center @min-[50rem]/depts:block">
+                Rings
+              </span>
               <SortHeader inForm label="Transfer" sortKey="transfer" controls={controls} className="hidden @min-[50rem]/depts:block" />
               {["Notes email", "Send notes"].map((head) => (
                 <span key={head} aria-hidden="true" data-column-head="" className="hidden self-center @min-[50rem]/depts:block">
@@ -396,6 +404,7 @@ function DepartmentItem({
   const nameError = rowErrors?.name?.message;
   const extensionError = rowErrors?.extension?.message;
   const transferError = rowErrors?.transfer?.message;
+  const ringError = rowErrors?.ring?.message;
   const emailError = rowErrors?.notes_email?.message;
   const sendError = rowErrors?.send_notes?.message;
   const path = `departments.${index}` as const;
@@ -414,7 +423,7 @@ function DepartmentItem({
     <li
       className={cn(
         "group/dept relative space-y-1 py-4 first:pt-0 last:pb-0",
-        "@min-[50rem]/depts:grid @min-[50rem]/depts:grid-cols-[minmax(0,0.8fr)_5.5rem_7.5rem_minmax(0,1.2fr)_17rem_2rem] @min-[50rem]/depts:items-start @min-[50rem]/depts:gap-x-2 @min-[50rem]/depts:gap-y-1 @min-[50rem]/depts:space-y-0 @min-[50rem]/depts:py-2.5",
+        "@min-[50rem]/depts:grid @min-[50rem]/depts:grid-cols-[minmax(0,0.8fr)_5.5rem_8rem_7.5rem_minmax(0,1.2fr)_17rem_2rem] @min-[50rem]/depts:items-start @min-[50rem]/depts:gap-x-2 @min-[50rem]/depts:gap-y-1 @min-[50rem]/depts:space-y-0 @min-[50rem]/depts:py-2.5",
       )}
     >
       <span id={rowLabelId} hidden>
@@ -470,6 +479,29 @@ function DepartmentItem({
       */}
       <div className="@container pt-2 sm:mr-10 @min-[50rem]/depts:contents">
         <div className="@min-[50rem]/depts:contents grid items-start gap-x-3 gap-y-3 @min-[24rem]:grid-cols-[auto_minmax(0,1fr)] @min-[40rem]:grid-cols-[auto_minmax(0,1fr)_17rem]">
+          <Controller
+            control={control}
+            name={`${path}.ring`}
+            render={({ field }) => (
+              <Segmented
+                legend="Rings"
+                labelledBy={rowLabelId}
+                name={`${id}-ring`}
+                choices={RINGS}
+                value={field.value}
+                inputRef={field.ref}
+                invalid={!!ringError}
+                describedBy={describedBy(ringError && `${id}-ring-error`)}
+                className="@min-[24rem]:col-span-2 @min-[40rem]:col-span-3 @min-[50rem]/depts:col-span-1"
+                error={<FieldError id={`${id}-ring-error`}>{ringError}</FieldError>}
+                onChange={(next) => {
+                  field.onChange(next);
+                  clearErrors(`${path}.ring`);
+                }}
+              />
+            )}
+          />
+
           <Controller
             control={control}
             name={`${path}.transfer`}

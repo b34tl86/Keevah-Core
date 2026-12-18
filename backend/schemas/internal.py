@@ -13,6 +13,7 @@ class DepartmentTransfer(BaseModel):
     """What telephony needs to know about a department; never the notes address."""
     transfer: Literal["cold", "warm"]
     send_notes: Literal["always", "ask", "never"]
+    ring: Literal["department", "fallback"] = "department"  # fallback: the call rings the fallback extension
 
 
 class StaffPerson(BaseModel):

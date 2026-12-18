@@ -3,7 +3,7 @@ from backend.config import settings
 
 H = {"X-CSRF-Token": "test-csrf-token"}
 SECRET = {"X-Internal-Secret": settings.internal_api_secret}
-WARM = {"transfer": "warm", "notes_email": "billing@acme.example.com", "send_notes": "always"}
+WARM = {"transfer": "warm", "notes_email": "billing@acme.example.com", "send_notes": "always", "ring": "department"}
 
 
 def save(client, tenant, options, **more):
@@ -87,7 +87,32 @@ def test_telephony_config_has_no_email_addresses(client, db, tenant):
     db.commit()
     resp = client.get(f"/internal/config/{tenant.id}", headers=SECRET)
     assert resp.json()["department_options"] == {
-        "billing": {"transfer": "warm", "send_notes": "always"},
-        "support": {"transfer": "cold", "send_notes": "never"},
+        "billing": {"transfer": "warm", "send_notes": "always", "ring": "department"},
+        "support": {"transfer": "cold", "send_notes": "never", "ring": "department"},
     }
     assert "acme.example.com" not in resp.text and "notes_email" not in resp.text
+
+
+def test_a_department_can_ring_the_fallback_extension(admin_client, tenant):
+    resp = admin_client.put(f"/api/tenants/{tenant.id}", headers=H, json={
+        "ai_fallback_extension": "100", "department_options": {"billing": {**WARM, "ring": "fallback"}}})
+    assert resp.status_code == 200, resp.json()
+    assert resp.json()["department_options"]["billing"]["ring"] == "fallback"
+
+
+def test_ringing_the_fallback_needs_a_fallback_extension(admin_client, db, tenant):
+    tenant.ai_fallback_extension = ""
+    db.commit()
+    resp = save(admin_client, tenant, {"billing": {**WARM, "ring": "fallback"}})
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == "Set a fallback extension before sending a department's calls there."
+
+
+def test_telephony_is_told_which_phone_a_department_rings(client, db, tenant):
+    tenant.department_options = {"billing": {**WARM, "ring": "fallback"}, "support": {**WARM, "notes_email": None,
+                                                                                    "send_notes": "never"}}
+    tenant.department_extensions = {"billing": "1001", "support": "1002"}
+    db.commit()
+    options = client.get(f"/internal/config/{tenant.id}", headers=SECRET).json()["department_options"]
+    assert options["billing"]["ring"] == "fallback"
+    assert options["support"]["ring"] == "department"  # saved before the choice existed: its own phone

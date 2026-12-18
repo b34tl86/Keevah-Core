@@ -158,7 +158,8 @@ def telephony_config(tenant_id: int, request: Request, caller: str | None = Quer
         ai_fallback_extension=tenant.ai_fallback_extension,
         department_extensions=tenant.department_extensions or {},
         department_options={
-            name: {"transfer": option.get("transfer", "warm"), "send_notes": option.get("send_notes", "never")}
+            name: {"transfer": option.get("transfer", "warm"), "send_notes": option.get("send_notes", "never"),
+                  "ring": option.get("ring", "department")}
             for name, option in (tenant.department_options or {}).items()
             if name in (tenant.department_extensions or {})},
         staff_directory=_staff_list(tenant),

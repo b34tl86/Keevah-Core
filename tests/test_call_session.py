@@ -2937,3 +2937,29 @@ async def test_a_third_request_on_one_call_is_refused():
     assert rooms.rung == [] and session.meetings.meetings == {}
     hang_up(reader)
     await asyncio.wait_for(call, 3)
+
+
+async def test_a_department_set_to_ring_the_fallback_still_goes_by_its_own_name():
+    bridge = FakeBridge()
+    transferer = FakeTransferer()
+    session, _reader, _ = build(bridge, transferer=transferer)  # the fallback extension is 100
+    with_options(session, billing={"transfer": "cold", "send_notes": "never", "ring": "fallback"})
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing", reason="Invoice")
+    payload = await asyncio.wait_for(task, 3)
+    assert transferer.cold_calls == [(CHANNEL, "100")]
+    assert transfer_result(bridge)["transferring"] is True
+    assert payload["transfer_attempts"][0]["department"] == "billing"
+    assert payload["transferred_to_extension"] == "100"
+
+
+async def test_a_department_set_to_ring_the_fallback_rings_its_own_phone_when_there_is_no_fallback():
+    bridge = FakeBridge()
+    transferer = FakeTransferer()
+    session, _reader, _ = build(bridge, transferer=transferer)
+    session.ctx.config["ai_fallback_extension"] = ""
+    with_options(session, billing={"transfer": "cold", "send_notes": "never", "ring": "fallback"})
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing", reason="Invoice")
+    await asyncio.wait_for(task, 3)
+    assert transferer.cold_calls == [(CHANNEL, "1001")]

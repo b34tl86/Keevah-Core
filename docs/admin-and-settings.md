@@ -54,7 +54,7 @@ today:
 | Organisation | Show server status on its dashboard: its staff see plain states (calls answered, their own AI and email problems), never addresses, ports, model names or other organisations | Per organisation (super admin, Settings → Phone system → Organisation) | Added |
 | Phone system | PBX host/port, AMI login, connection test | Per organisation | Working |
 | AI receptionist | Persona and instructions, fallback extension, departments | Per organisation | Working |
-| AI receptionist | Departments: Transfer (Cold · Warm), Notes email, Send notes (Always · Ask the colleague · Never) | Per organisation (admins and super admins) | Added |
+| AI receptionist | Departments: Rings (Department · Fallback), Transfer (Cold · Warm), Notes email, Send notes (Always · Ask the colleague · Never) | Per organisation (admins and super admins) | Added |
 | AI receptionist | Staff: people callers can ask for by name (name, extension, department, optional email), up to 200 | Per organisation (admins and super admins) | Added |
 | AI receptionist | Voice: thirteen voices with samples | Per organisation | Added |
 | AI receptionist | Receptionist name ("this is Sarah speaking") | Per organisation | Added |
@@ -378,15 +378,17 @@ doesn't look after those settings, callers hear the phone system's own music on 
 
 ### Departments and transfers
 
-Settings → Departments. Each department has a name, an extension and three choices:
+Settings → Departments. Each department has a name, an extension and four choices:
 
 | Field | Choices | Rule |
 |---|---|---|
+| Rings | Department · Fallback | **Department** rings the department's own extension (the start). **Fallback** rings the organisation's fallback extension instead, so one person can take several departments' calls; the receptionist still tells the caller she's putting them through to the department (Sales, say), the call log still shows that department, and the transfer follows the Transfer and Send notes choices below. Fallback needs a fallback extension (the API refuses with "Set a fallback extension before sending a department's calls there."); with none, the call rings the department's own extension. |
 | Transfer | Cold · Warm | **Cold** puts the caller straight through. **Warm**: the receptionist asks the colleague first. Use Cold for ring groups, queues or menus, where nobody can answer a question. |
 | Notes email | An address | Where call notes go. Only this saved address is ever used; nothing the colleague or the caller says can change it. |
 | Send notes | Always · Ask the colleague · Never | "Ask the colleague" is offered on Warm only. Always and Ask need a notes email (the API refuses with "Choose a notes email before sending notes."; Cold with Ask is refused with "A cold transfer can't ask the colleague."). Without an email the choice is Never and disabled. |
 
-- **Existing departments are Warm with no notes**, so nothing changes for notes until someone edits them.
+- **The receptionist never tells callers to press 0.** She offers to put them through to a department herself (or to take a message). Pressing 0 still works where Let callers press 0 is on.
+- **Existing departments are Warm with no notes, and ring their own extension**, so nothing changes for notes until someone edits them.
 - **Who can edit:** Owners, Admins and Managers (unless limited to some departments) of their organisation, and super admins. Staff can't open these pages. Changes appear in the audit log with the before and after.
 - **One try per department per call.** A department that didn't take the call, or didn't answer, isn't rung again in that call; the receptionist offers a message.
 - **What the caller hears on a warm transfer:** the receptionist says she's checking and the waiting audio plays (the department's own, or the organisation's; a soft hold tone unless changed). If the colleague takes the call, the caller is put through. If not, the receptionist comes back and offers to take a message.
