@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.30.6] - 2026-12-18
+
+Three more voices for the receptionist: Daro, Hali and Fola.
+
+### Added
+
+- Three more voices for the receptionist: Daro (confident, low), Hali (calm, medium-high) and Fola (friendly, medium), from Google's newer voice library. Settings → Receptionist → Voice lists them with a sample. They may not exist on every Live model: if a sample can't be played, that voice is not available on your model, so pick another or change the model in Settings → AI models.
+
 ## [1.30.5] - 2026-12-18
 
 System health tells you when Asterisk is missing what a conference call needs.

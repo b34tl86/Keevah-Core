@@ -22,7 +22,7 @@ export const MAX_STAFF = 200;
 export const STAFF_NAME_MAX = 50;
 // Same ids as backend/voice_catalog.py.
 export const SUPPORTED_VOICES = [
-  "Aoede", "Kore", "Leda", "Sulafat", "Despina", "Charon", "Fenrir", "Puck", "Achird", "Algieba",
+  "Aoede", "Kore", "Leda", "Sulafat", "Despina", "Charon", "Fenrir", "Puck", "Achird", "Algieba", "Daro", "Hali", "Fola",
 ] as const;
 export type SupportedVoice = (typeof SUPPORTED_VOICES)[number];
 
