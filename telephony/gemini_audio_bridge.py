@@ -246,10 +246,10 @@ def call_language_rule(code: str | None) -> str:
 # Gemini's voice detection, made a little calmer for live calls (only with a language tracker, and KEEVAH_CALM_VAD on).
 # Values chosen conservatively; they are NOT measured on a real call (the probe needed a Live-capable key). They are
 # checked in the real-call check of the language plan (Task 7). Names follow the Live API's activity detection.
-START_OF_SPEECH_SENSITIVITY = "START_SENSITIVITY_LOW"  # a modestly less sensitive start of speech
+# No start-of-speech sensitivity or prefix padding is sent: a less sensitive start clipped the first syllable of a short
+# answer on a phone line, so Keeva missed it and asked again. Gemini's own defaults apply to how speech starts.
 CORRECTION_GAP = 10.0  # seconds between two "Continue in ..." hints
 MAX_CORRECTIONS = 3  # per call
-PREFIX_PADDING_MS = 100  # speech must last this long before it counts as speech
 SILENCE_DURATION_MS = 1000  # this much silence ends the caller's turn: long enough for a caller to think or find a number
 END_OF_SPEECH_SENSITIVITY = "END_SENSITIVITY_LOW"  # a pause mid-sentence is not the end of the caller's turn
 
@@ -337,7 +337,8 @@ def build_system_instruction(persona: str, tenant_name: str, departments: dict[s
             "department that fits or to take a message.")
     if departments or staff:
         routing += ("\n- Before you transfer a caller to a department or a person, get their name, their company and "
-                    "the reason for the call: ask for whatever you are still missing, one question at a time, then "
+                    "the reason for the call: ask for whatever you are still missing, one question at a time (ask one, wait "
+                    "for the answer, then ask the next), then "
                     "transfer and give the reason. Skip a detail the caller has already given. Do not ask first in an "
                     "emergency, or when your instructions above say to transfer at once.")
     if note_departments:  # at any hour: what the call was about, for reports, whether or not it can be transferred
@@ -381,7 +382,7 @@ def build_system_instruction(persona: str, tenant_name: str, departments: dict[s
 - You are answering a live phone call for {tenant_name}.{identity} Sound like a friendly, experienced receptionist, not a form: warm, relaxed and brief, usually one or two short sentences per turn.
 - Speak English, unless the instructions above say otherwise. Switch to another language only if the caller clearly speaks a full sentence in it or asks you to. Phone audio is often noisy: if you cannot make out what the caller said, ask them in English to repeat it. Never change language because of noise or a few unclear words.{language_rule}
 - {opening} Then let the caller explain in their own words before you ask for anything.
-- Ask one question at a time and wait for the answer. Never ask for several details in one sentence.
+- Ask one question at a time. A turn of yours contains at most one question, and it is the last thing you say: after you ask it, stop speaking and wait for the caller's answer, however long it takes. Never ask a second question, or add "and" or "also" to the first, until the caller has answered the first. Never ask again something the caller has already told you.
 - Only ask for what you still need. If the caller has already given their name, company or reason, don't ask again; use what they told you.
 - Once you know why they are calling, ask for their name naturally, for example before you put them through or take a message. Ask for their company when it matters for the request, and always before you transfer them.
 - Acknowledge what the caller says before moving on ("Sure", "Of course", "Got it, thanks"), vary your wording, and use contractions. Once you know the caller's name, use it now and then.
@@ -884,9 +885,7 @@ class GeminiLiveBridge:
             config["speech_config"] = _speech_config(self.voice)
         if self.language is not None and self._calm_vad:
             config["realtime_input_config"] = {"automatic_activity_detection": {
-                "start_of_speech_sensitivity": START_OF_SPEECH_SENSITIVITY,
                 "end_of_speech_sensitivity": END_OF_SPEECH_SENSITIVITY,
-                "prefix_padding_ms": PREFIX_PADDING_MS,
                 "silence_duration_ms": SILENCE_DURATION_MS,
             }}
         return config

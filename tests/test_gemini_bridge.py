@@ -833,14 +833,14 @@ def test_a_sales_question_it_cannot_answer_is_a_message_unless_there_is_a_sales_
 # The instruction as it was before the AI notice, plus the confidentiality rule (issue #7) and the contact-details
 # rules (issue #29), as sha256 of the output.
 UNCHANGED = [
-    (("Be kind.", "Acme", {}), {}, "b5e5e9a9d1e134abe374d9276cded49622265f0a22f380a2f25d843898e88095"),
+    (("Be kind.", "Acme", {}), {}, "5ead2c6291725e015285f2e3beb0a2ff4883bb301170ee78e1b6f130e2451dbd"),
     (("Be kind.", "Acme", {"billing": "1001", "Sales": "1002"}),
      {"caller_number": "+971 50 123 4567", "receptionist_name": "Sarah", "press_zero": True},
-     "2c3a849d8823997ede93dfd65e4cd5b9f64cc8215cce686adc589c998635ef14"),
+     "ff112f45c1889267d4b87465c2640f27f09c5b9c6ae0742ccbf4e5225d3702fc"),
     (("Be kind.", "Acme", {"Sales": "1"}),
      {"receptionist_name": "Sarah", "press_zero": True, "knowledge": True, "sales_department": "Sales"},
-     "46f51dae6023b5b3963b41ada33080be8c8c9977d278ec3cf1844d02a17fe67f"),
-    (("P", "Globex", {}), {"knowledge": True}, "1bf0e810b11433c164d8c3b66beb385a01ec79f324fce078beaf207306da74b8"),
+     "37243ffa17201e6c63dc24207a8fc41e85b9b412e8e8d849074e152a45248343"),
+    (("P", "Globex", {}), {"knowledge": True}, "0e54d1fa3de83e17f81d6e5974dc01f2573231023d8e779f02c62432413b6588"),
 ]
 
 
@@ -1089,13 +1089,13 @@ async def test_other_bridges_are_unchanged():
 
 async def test_the_connection_asks_for_calmer_activity_detection():
     from telephony.gemini_audio_bridge import (
-        END_OF_SPEECH_SENSITIVITY, PREFIX_PADDING_MS, SILENCE_DURATION_MS, START_OF_SPEECH_SENSITIVITY)
+        END_OF_SPEECH_SENSITIVITY, SILENCE_DURATION_MS)
     bridge = await make_bridge(FakeSession([]), language=LanguageTracker())
     ((_, config),) = bridge._connect.calls
     assert config["realtime_input_config"] == {"automatic_activity_detection": {
-        "start_of_speech_sensitivity": START_OF_SPEECH_SENSITIVITY,
-        "end_of_speech_sensitivity": END_OF_SPEECH_SENSITIVITY,
-        "prefix_padding_ms": PREFIX_PADDING_MS, "silence_duration_ms": SILENCE_DURATION_MS}}
+        "end_of_speech_sensitivity": END_OF_SPEECH_SENSITIVITY, "silence_duration_ms": SILENCE_DURATION_MS}}
+    # Nothing about how speech starts: a less sensitive start missed short answers on a phone line.
+    assert "start_of_speech_sensitivity" not in config["realtime_input_config"]["automatic_activity_detection"]
     types.LiveConnectConfig.model_validate(config["realtime_input_config"] and {
         "realtime_input_config": config["realtime_input_config"]})  # the SDK accepts the shape
     await bridge.close()
@@ -1177,3 +1177,9 @@ def test_the_ai_gets_the_callers_name_company_and_reason_before_any_transfer():
         text = build_system_instruction("x", "Acme", kwargs.pop("departments"), **kwargs)
         assert "Before you transfer a caller" in text and "name, their company and the reason" in text
     assert "Before you transfer a caller" not in build_system_instruction("x", "Acme", {})  # nobody to transfer to
+
+
+def test_the_ai_is_told_to_stop_after_a_question_and_wait_for_the_answer():
+    text = build_system_instruction("x", "Acme", {"billing": "1"})
+    assert "at most one question" in text and "stop speaking and wait for the caller's answer" in text
+    assert "ask one, wait for the answer, then ask the next" in text
