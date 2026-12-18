@@ -250,7 +250,8 @@ START_OF_SPEECH_SENSITIVITY = "START_SENSITIVITY_LOW"  # a modestly less sensiti
 CORRECTION_GAP = 10.0  # seconds between two "Continue in ..." hints
 MAX_CORRECTIONS = 3  # per call
 PREFIX_PADDING_MS = 100  # speech must last this long before it counts as speech
-SILENCE_DURATION_MS = 500  # this much silence ends the caller's turn
+SILENCE_DURATION_MS = 1000  # this much silence ends the caller's turn: long enough for a caller to think or find a number
+END_OF_SPEECH_SENSITIVITY = "END_SENSITIVITY_LOW"  # a pause mid-sentence is not the end of the caller's turn
 
 
 def _speech_config(voice: str) -> dict:
@@ -430,6 +431,7 @@ def _meeting_instruction(tenant_name: str, receptionist_name: str | None, depart
   - say who is on the call: call `who_is_here`, then say what its result says;
   - stop taking notes and leave: call `stop_notes`, then say what its result says;
   - answer whether you're still there: "Yes, I'm still here, taking notes."
+  - introduce yourself, or explain what you do here, when they ask: say it in two short sentences. Say that you are {name}, the AI receptionist for {tenant_name}, that you're taking notes on this call, and that you can add a colleague or a department or tell them who is here when they ask. Nothing more: no other abilities, no promises, no summary of the meeting.
 - For anything else, say exactly: "{MEETING_ONLY}"
 - Outside phone numbers can't be added by voice. If someone asks, say exactly: "{MEETING_NO_OUTSIDE}" Never repeat a phone number, a PIN or any code you hear.
 - Keep every reply to one short sentence. Speak English unless they speak to you in another language.
@@ -888,6 +890,7 @@ class GeminiLiveBridge:
         if self.language is not None and self._calm_vad:
             config["realtime_input_config"] = {"automatic_activity_detection": {
                 "start_of_speech_sensitivity": START_OF_SPEECH_SENSITIVITY,
+                "end_of_speech_sensitivity": END_OF_SPEECH_SENSITIVITY,
                 "prefix_padding_ms": PREFIX_PADDING_MS,
                 "silence_duration_ms": SILENCE_DURATION_MS,
             }}

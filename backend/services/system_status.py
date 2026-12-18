@@ -22,7 +22,7 @@ from backend.database import utcnow
 from backend.models import AuditEvent, CallLog, Tenant
 from backend.services import asterisk_config, gemini_key
 from backend.services.ai_models import AiModels
-from backend.services.ami_service import check_ami
+from backend.services.ami_service import AmiAuthError, AmiClient, AmiError, AmiProtocolError, check_ami
 from backend.services.live_calls import registry
 
 PROJECT_DIR = Path(__file__).resolve().parents[2]
@@ -233,6 +233,49 @@ def check_asterisk_config(db: Session) -> Check:
     return Check(name, label, "ok", f"{wired} organisation{'s' if wired != 1 else ''} wired to Asterisk")
 
 
+MEETING_CONTEXT = "keevah-meeting"
+MEETING_FIX = "run: sudo bash scripts/fix-asterisk.sh (or update Keevah, which runs it)"
+_MEETING_CHECK_SECONDS = 60.0
+_meeting_checked: tuple[float, Check | None] = (0.0, None)
+
+
+async def check_meeting_dialplan() -> Check | None:
+    """Asterisk has the [keevah-meeting] context a conference call is rung into (asterisk/extensions.conf.example).
+    Updates never edit a hand-made extensions.conf, so an install from before meetings can lack it, and then nobody
+    rings. Asked of Asterisk's manager (ShowDialPlan, which the manager user's "reporting" permission allows) and
+    remembered for a minute. None, so no row, when it can't be asked: no manager set up, not reachable, refused."""
+    global _meeting_checked
+    if not settings.asterisk_ami_username:
+        return None
+    asked, last = _meeting_checked
+    if time.monotonic() - asked < _MEETING_CHECK_SECONDS:
+        return last
+    name, label = "meeting_dialplan", "Meeting dialplan"
+    result: Check | None
+    try:
+        async with AmiClient(settings.asterisk_ami_host, settings.asterisk_ami_port, settings.asterisk_ami_username,
+                             settings.asterisk_ami_secret, timeout=PROBE_TIMEOUT) as ami:
+            events = await ami.action_list("ShowDialPlan", Context=MEETING_CONTEXT)
+    except (AmiAuthError, AmiProtocolError, OSError, TimeoutError):
+        result = None
+    except AmiError as exc:
+        said = str(exc).lower()
+        result = (Check(name, label, "warning", f"Asterisk has no [{MEETING_CONTEXT}] context, so a conference call "
+                                                f"rings nobody; {MEETING_FIX}")
+                  if "context" in said and "permission" not in said else None)
+    else:
+        if not events:
+            result = Check(name, label, "warning", f"Asterisk has no [{MEETING_CONTEXT}] context, so a conference "
+                                                   f"call rings nobody; {MEETING_FIX}")
+        elif not any(e.get("Extension") == "keeva" for e in events):
+            result = Check(name, label, "warning", f"[{MEETING_CONTEXT}] is an older copy without Keeva's note-taking "
+                                                   f"line; copy it again from asterisk/extensions.conf.example")
+        else:
+            result = Check(name, label, "ok", f"[{MEETING_CONTEXT}] is in Asterisk's dialplan")
+    _meeting_checked = (time.monotonic(), result)
+    return result
+
+
 def check_live_calls() -> Check:
     count = len(registry.active(None))
     return Check("live_calls", "Calls in progress", "ok", f"{count} right now")
@@ -259,7 +302,9 @@ async def local_checks(db: Session) -> list[Check]:
     checks = [check_database(db), check_disk(), await check_telephony(), check_failed_ingest(),
               check_live_calls(), check_ai_problems(db), check_email(db), check_alerts(db), check_ai_notice(db),
               check_waiting_audio(db), check_asterisk_config(db), check_recordings_storage(db)]
-    return [check for check in checks if check is not None]
+    checks = [check for check in checks if check is not None]
+    meeting = await check_meeting_dialplan()
+    return checks + [meeting] if meeting else checks
 
 
 async def check_gemini(chosen: "AiModels", api_key: str | None = None) -> list[Check]:

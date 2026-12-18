@@ -688,7 +688,7 @@ export function makeSchema(isSuper: boolean) {
     return_calls_window_hours: z.enum(["24", "48", "72"]),
     meetings_enabled: z.boolean(),
     meetings_max_people: z.enum(["3", "4", "5", "6", "7", "8", "9", "10"]),
-    meetings_notes_minutes: z.enum(["10", "15", "20", "30", "45", "60"]),
+    meetings_notes_minutes: z.enum(["10", "15", "20", "30", "45", "60", "0"]),
     call_recording_enabled: z.boolean(),
     call_recording_keep_days: z.enum(["30", "90", "180", "365", ""]), // "" keeps recordings until they are deleted
     call_recording_excluded_departments: z.array(z.string()),

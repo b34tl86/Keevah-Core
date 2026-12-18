@@ -50,6 +50,7 @@ JOIN_CHECK_SECONDS = 0.25  # how often a yes (or the caller's move) is looked fo
 _NUMBER = re.compile(r"[+0-9]{1,20}")  # what the record and the live card accept as a number
 _SECRET_SETTINGS = ("gemini_api_key",)  # in memory for the legs' Gemini sessions; never in a state file
 DEFAULT_NOTES_MINUTES, MIN_NOTES_MINUTES, MAX_NOTES_MINUTES = 60, 10, 60  # Keeva's notes, per session
+UNTIL_THE_MEETING_ENDS_MINUTES = 240  # meetings_notes_minutes 0: no time limit but this safety one, so a stuck meeting can't run on
 NOTES_ENDINGS = ("asked", "limit", "meeting_ended", "failed")  # MeetingRecord.notes_ended_reason
 NOTES_STOP_SECONDS = 20.0  # the longest Keeva's notes are waited for to stop: a hang must never hold up the record
 
@@ -228,9 +229,11 @@ def _max_people(config: dict) -> int:
 
 def notes_seconds(config: dict) -> int:
     """How long Keeva may take notes: the organisation's meetings_notes_minutes, kept within 10 to 60 whatever the
-    config says (60 when it says nothing usable)."""
+    config says (60 when it says nothing usable). 0 means until the meeting ends, which is a four-hour safety limit."""
     value = config.get("meetings_notes_minutes")
     usable = isinstance(value, int) and not isinstance(value, bool)
+    if usable and value == 0:
+        return UNTIL_THE_MEETING_ENDS_MINUTES * 60
     minutes = min(max(value, MIN_NOTES_MINUTES), MAX_NOTES_MINUTES) if usable else DEFAULT_NOTES_MINUTES
     return minutes * 60
 

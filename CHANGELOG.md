@@ -6,7 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-### Added — Call recording
+## [1.31.0] - 2026-12-18
+
+Keeva can record calls, so you can listen back.
+
+### Added
 
 - **Keeva can now record calls, so you can listen back.** Settings → Receptionist → **Call recording** has a **Record calls** box, off by default. Recording starts when the call starts, so the AI notice is part of it. Only the Keeva part of the call is recorded: the stretch after a transfer to a person or department is **not** recorded (that is tracked separately). A call that becomes a meeting keeps the recording of its Keeva part, before the meeting; nothing in the meeting itself is recorded, and neither are colleagues rung during a transfer or staff dial-out calls. Each recording is stereo, the caller on one side and Keeva on the other, and is kept for at most two hours of talk.
 - **Callers must be told.** Switching recording on is refused until the AI notice is on and says the call is recorded (the standard wording says only "transcribed", so reword it first), and while recording is on the notice can't be switched off or reworded to drop "recorded". The notice is judged on its own words, as callers hear it: an organisation or receptionist name with "Recording" in it doesn't count, nor does "not recorded". While recording is on, any save that would leave callers hearing the standard notice instead (clearing the receptionist name your wording uses, or a rename that makes it too long) is refused too, and a call is never recorded while the notice callers hear doesn't say so. It is also refused if the server has no `ffmpeg`.
@@ -19,6 +23,51 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - **The packaged app keeps recordings in its data folder.** `RECORDINGS_DIR` now defaults to a folder in the app's data folder, as the waiting audio does, so recordings never land inside the app itself.
+
+## [1.30.5] - 2026-12-18
+
+System health tells you when Asterisk is missing what a conference call needs.
+
+### Added
+
+- System health shows a "Meeting dialplan" row when Asterisk has no `[keevah-meeting]` context (so a conference call would ring nobody), or has an older copy without Keeva's note-taking line. The row says to run `scripts/fix-asterisk.sh`, which updating does for you. It is asked of Asterisk's manager once a minute and shows nothing when Asterisk can't be asked.
+
+## [1.30.4] - 2026-12-17
+
+Keeva introduces herself in a meeting when asked, and can take notes until the meeting ends.
+
+### Added
+
+- Keeva can take notes until the meeting ends. Settings → Receptionist → Meetings has a new choice under "Longest time Keeva takes notes": "Until the meeting ends". It has no limit but a safety one of four hours.
+- In a meeting, Keeva introduces herself when someone says her name and asks her to: two short sentences saying she is the AI receptionist, that she is taking notes, and what she can do for them in the meeting. She is still silent otherwise.
+
+## [1.30.3] - 2026-12-17
+
+Updating fixes a conference call that rings nobody, by itself, and the log says why when it can't.
+
+### Added
+
+- **Updating now adds the Asterisk parts meetings and warm transfers need, by itself.** An update never rewrote `extensions.conf`, so an older install could lack `[keevah-meeting]` and a conference call rang nobody. The installer (so updating from System health too) now runs `scripts/fix-asterisk.sh`, which adds `[keevah-consult]` and `[keevah-meeting]` if they are missing and gives Keevah's manager user `call,originate,system,reporting`. You can also run it yourself: `sudo bash scripts/fix-asterisk.sh` (`--check` only reports). It keeps a dated copy of every file it changes, reloads Asterisk and checks the result, is safe to run again, and never edits a section you already have.
+
+### Fixed
+
+- When meetings can't ring anyone because `[keevah-meeting]` is missing from Asterisk's `extensions.conf`, the telephony log now says so, with the fix, instead of only noting that nobody answered.
+
+## [1.30.2] - 2026-12-17
+
+Send to… is on the live call window and panel of the dashboard.
+
+### Added
+
+- "Send to…" is on the live call window and the live calls panel, next to Take call, so an administrator can send a call on to a department or person from the dashboard as well as from Reception.
+
+## [1.30.1] - 2026-12-17
+
+Keeva waits for callers to finish speaking before she answers.
+
+### Fixed
+
+- Keeva waits longer for the caller to finish. A pause to think, or to find a number, no longer counts as the end of the turn, so she stops answering over callers who are still speaking. She now waits a full second of silence, and a pause in the middle of a sentence no longer ends the turn.
 
 ## [1.30.0] - 2026-12-17
 

@@ -671,6 +671,7 @@ def test_the_notes_limit_is_kept_between_10_and_60_minutes():
     assert notes_seconds({"meetings_notes_minutes": 600}) == 60 * 60
     assert notes_seconds({}) == notes_seconds({"meetings_notes_minutes": "45"}) == 60 * 60
     assert notes_seconds({"meetings_notes_minutes": True}) == 60 * 60
+    assert notes_seconds({"meetings_notes_minutes": 0}) == 4 * 60 * 60  # until the meeting ends, with a safety limit
 
 
 # ------------------------------------------------------------------ her leg
@@ -782,6 +783,13 @@ def test_the_meeting_instruction_keeps_her_silent_unless_named():
     assert "Outside numbers can only be added from the dashboard." in text
     assert "Ahmed Saleh" in text and "customer service" in text and "Keeva" in text
     assert "sell things" not in text and "1002" not in text  # no persona, never an extension
+
+
+def test_the_meeting_instruction_lets_her_introduce_herself_when_asked():
+    text = build_system_instruction("Be cheerful.", "Acme", {"customer_service": "2000"},
+                                    receptionist_name="Keeva", staff=STAFF, meeting=True)
+    assert "introduce yourself" in text and "the AI receptionist for Acme" in text
+    assert "Speak only when someone says your name, Keeva" in text  # still silent unless named
 
 
 def test_the_service_builds_her_bridge_with_the_meeting_instruction():

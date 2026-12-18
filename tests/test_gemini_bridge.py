@@ -1090,11 +1090,13 @@ async def test_other_bridges_are_unchanged():
 
 
 async def test_the_connection_asks_for_calmer_activity_detection():
-    from telephony.gemini_audio_bridge import PREFIX_PADDING_MS, SILENCE_DURATION_MS, START_OF_SPEECH_SENSITIVITY
+    from telephony.gemini_audio_bridge import (
+        END_OF_SPEECH_SENSITIVITY, PREFIX_PADDING_MS, SILENCE_DURATION_MS, START_OF_SPEECH_SENSITIVITY)
     bridge = await make_bridge(FakeSession([]), language=LanguageTracker())
     ((_, config),) = bridge._connect.calls
     assert config["realtime_input_config"] == {"automatic_activity_detection": {
         "start_of_speech_sensitivity": START_OF_SPEECH_SENSITIVITY,
+        "end_of_speech_sensitivity": END_OF_SPEECH_SENSITIVITY,
         "prefix_padding_ms": PREFIX_PADDING_MS, "silence_duration_ms": SILENCE_DURATION_MS}}
     types.LiveConnectConfig.model_validate(config["realtime_input_config"] and {
         "realtime_input_config": config["realtime_input_config"]})  # the SDK accepts the shape
