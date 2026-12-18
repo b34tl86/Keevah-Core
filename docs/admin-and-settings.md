@@ -56,7 +56,7 @@ today:
 | AI receptionist | Persona and instructions, fallback extension, departments | Per organisation | Working |
 | AI receptionist | Departments: Transfer (Cold · Warm), Notes email, Send notes (Always · Ask the colleague · Never) | Per organisation (admins and super admins) | Added |
 | AI receptionist | Staff: people callers can ask for by name (name, extension, department, optional email), up to 200 | Per organisation (admins and super admins) | Added |
-| AI receptionist | Voice: ten voices with samples | Per organisation | Added |
+| AI receptionist | Voice: thirteen voices with samples | Per organisation | Added |
 | AI receptionist | Receptionist name ("this is Sarah speaking") | Per organisation | Added |
 | AI receptionist | Background-noise reduction on callers' audio | Per organisation | Added |
 | AI receptionist | Write call summaries in English (on by default): the summary, action items and reason for the call are in English whatever language the caller spoke. The transcript stays in the language spoken | Per organisation (Edit reception settings) | Added (#54) |
@@ -1282,7 +1282,7 @@ two sidebar items, and a "My account" menu item.
 ### Second round (2026-10-24)
 
 Backend:
-- `backend/voice_catalog.py`: the one list of the ten voices. Samples come from `backend/services/voice_service.py`.
+- `backend/voice_catalog.py`: the one list of the thirteen voices. Samples come from `backend/services/voice_service.py`.
 - `backend/schemas/tenant.py`: `receptionist_name`, `time_zone`, `opening_hours` and `retention_days`, each validated (real time zones only; hours must open before they close and not overlap; 7 to 3650 days).
 - `backend/services/local_time.py`: an organisation's calendar. Used for "calls today", the call-log and audit-log date filters, and `time_zone` in `/auth/me`.
 - `backend/services/retention.py`: the hourly purge, started from `backend/main.py`.

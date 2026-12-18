@@ -16,6 +16,11 @@ VOICES: dict[str, dict[str, str]] = {
     "Puck": {"gender": "Male", "tone": "Upbeat", "description": "Cheerful and positive; quick and friendly."},
     "Achird": {"gender": "Male", "tone": "Friendly", "description": "Approachable and kind; a natural host."},
     "Algieba": {"gender": "Male", "tone": "Smooth", "description": "Smooth and steady; relaxed and professional."},
+    # From Google's newer voice library (AI Studio). It gives pitch, not gender: Daro is low, Hali medium-high, Fola
+    # medium, so Fola is "Not stated". They may not exist on every Live model: a sample that can't be spoken says so.
+    "Daro": {"gender": "Male", "tone": "Confident", "description": "Confident and clear; a steady, low voice."},
+    "Hali": {"gender": "Female", "tone": "Calm", "description": "Calm and comforting; a medium-high voice."},
+    "Fola": {"gender": "Not stated", "tone": "Friendly", "description": "Clear and friendly; a medium-pitched voice."},
 }
 DEFAULT_VOICE = "Aoede"
 

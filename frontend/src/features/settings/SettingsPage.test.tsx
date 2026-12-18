@@ -1775,17 +1775,17 @@ describe("SettingsPage: voice selection", () => {
     expect(screen.queryByRole("radio", { name: /Kore/ })).not.toBeInTheDocument();
   });
 
-  it("offers ten voices grouped by gender, each with gender and style, and marks the default", async () => {
+  it("offers thirteen voices grouped by gender, each with gender and style, and marks the default", async () => {
     mockTenantApi({ tenant: makeTenant({ ai_voice: "Kore" }) });
     renderSettings();
 
     const select = await voiceSelect();
     const options = within(select).getAllByRole("option");
-    expect(options).toHaveLength(10);
+    expect(options).toHaveLength(13);
     expect(within(select).getByRole("option", { name: "Kore — Female · Firm" })).toBeInTheDocument();
     expect(within(select).getByRole("option", { name: "Aoede — Female · Breezy (Default)" })).toBeInTheDocument();
     expect(options.filter((o) => o.textContent?.includes("(Default)"))).toHaveLength(1);
-    expect(within(select).getAllByRole("group").map((g) => g.getAttribute("label"))).toEqual(["Female", "Male"]);
+    expect(within(select).getAllByRole("group").map((g) => g.getAttribute("label"))).toEqual(["Female", "Male", "Not stated"]);
   });
 
   it("doesn't save a newly picked voice until Save is pressed", async () => {
