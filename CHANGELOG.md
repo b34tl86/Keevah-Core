@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.30.5] - 2026-12-18
+
+System health tells you when Asterisk is missing what a conference call needs.
+
 ### Added
 
 - System health shows a "Meeting dialplan" row when Asterisk has no `[keevah-meeting]` context (so a conference call would ring nobody), or has an older copy without Keeva's note-taking line. The row says to run `scripts/fix-asterisk.sh`, which updating does for you. It is asked of Asterisk's manager once a minute and shows nothing when Asterisk can't be asked.
