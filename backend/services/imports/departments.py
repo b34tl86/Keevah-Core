@@ -1,8 +1,11 @@
-"""Uploading departments: Name, Extension, Transfer (warm or cold) and Notes email.
+"""Uploading departments: Name, Extension and Transfer (warm or cold).
 
 Preview works out what each row would do and stores nothing. Apply works it out again from the same file and saves.
 Uploads only add or update: a department is never removed, and an update keeps what the file doesn't say (a blank
-Transfer or Notes email cell, and the department's other options).
+Transfer cell, and the department's other options).
+
+Call notes are set for each person on the staff directory now (#74): an older file's Notes email column still reads,
+and is ignored, with a message that says so (NOTES_IGNORED).
 """
 import re
 from typing import Literal
@@ -10,22 +13,25 @@ from typing import Literal
 from sqlalchemy.orm import Session
 
 from backend.models import Tenant
-from backend.schemas.tenant import department_options_problem
+from backend.schemas.tenant import department_options_problem, staff_notes_problem
 from backend.services import audit_service
 from backend.services.imports import validators
 from backend.services.scope import OrgScope
 
-COLUMNS = ["Name", "Extension", "Transfer", "Notes email"]
+COLUMNS = ["Name", "Extension", "Transfer"]
+OLD_NOTES = "Notes email"
+READ_COLUMNS = [*COLUMNS, OLD_NOTES]  # an older file's column, read only to say it's ignored
+NOTES_IGNORED = ("The Notes email column isn't used any more, so it was ignored. Call notes are set for each person "
+                 "in the Staff directory now.")
 MAX_DEPARTMENTS = 50
 
 BAD_NAME = "Department names start with a letter and use letters, numbers and spaces, up to 50 characters."
 BAD_EXTENSION = "Extensions are digits only."
 BAD_TRANSFER = "Transfer is warm or cold."
-BAD_EMAIL = "That isn't an email address."
 TWICE = "Appears twice in this file."
 OVER_LIMIT = f"Over the {MAX_DEPARTMENTS}-department limit."
 
-_DEFAULTS = {"transfer": "warm", "notes_email": None, "send_notes": "never"}
+_DEFAULTS = {"transfer": "warm"}
 
 
 def normalise_department(name: str) -> str | None:
@@ -56,7 +62,6 @@ def _classify(tenant: Tenant, rows) -> list[dict]:
         key = normalise_department(values["Name"])
         extension = values["Extension"]
         transfer = values["Transfer"].lower()
-        notes = values["Notes email"]
         if key is None:
             entry["reason"] = BAD_NAME
             continue
@@ -66,11 +71,6 @@ def _classify(tenant: Tenant, rows) -> list[dict]:
         if transfer and transfer not in ("warm", "cold"):
             entry["reason"] = BAD_TRANSFER
             continue
-        if notes:
-            notes = validators.email(notes)
-            if notes is None:
-                entry["reason"] = BAD_EMAIL
-                continue
         if key in seen:
             entry["reason"] = TWICE
             continue
@@ -82,8 +82,10 @@ def _classify(tenant: Tenant, rows) -> list[dict]:
             entry["over_limit"] = True
             continue
         before = _option(tenant, key)
-        option = {**before, "transfer": transfer or before["transfer"], "notes_email": notes or before["notes_email"]}
-        problem = department_options_problem({key: option}, {key: extension})
+        option = {**before, "transfer": transfer or before["transfer"]}
+        problem = department_options_problem({key: option}, {key: extension}) or staff_notes_problem(
+            [p for p in tenant.staff_directory or [] if isinstance(p, dict) and p.get("department") == key],
+            {key: option})
         if problem:
             entry["reason"] = problem
             continue
@@ -97,6 +99,11 @@ def _classify(tenant: Tenant, rows) -> list[dict]:
     return out
 
 
+def _notice(rows) -> str | None:
+    """NOTES_IGNORED when an older file has addresses in its Notes email column."""
+    return NOTES_IGNORED if any((cells.get(OLD_NOTES) or "").strip() for _, cells in rows) else None
+
+
 def preview(tenant: Tenant, rows) -> dict:
     entries = _classify(tenant, rows)
     counts = {s: sum(1 for e in entries if e["status"] == s) for s in ("new", "update", "same", "error")}
@@ -105,6 +112,7 @@ def preview(tenant: Tenant, rows) -> dict:
                  for e in entries],
         "counts": counts,
         "over_limit": sum(1 for e in entries if e.get("over_limit")),
+        "notice": _notice(rows),
     }
 
 
@@ -137,12 +145,12 @@ def apply(db: Session, scope: OrgScope, rows, mode: Literal["add", "add_update"]
                             details={"file": file_name, "mode": mode, "added": added, "updated": updated,
                                      "skipped": skipped})
     db.commit()
-    return {"added": added, "updated": updated, "skipped": skipped, "errors": errors}
+    return {"added": added, "updated": updated, "skipped": skipped, "errors": errors, "notice": _notice(rows)}
 
 
 def current_rows(tenant: Tenant) -> list[list[str]]:
     rows = []
     for key, extension in (tenant.department_extensions or {}).items():
         option = _option(tenant, key)
-        rows.append([key, extension, option["transfer"], option["notes_email"] or ""])
+        rows.append([key, extension, option["transfer"]])
     return rows

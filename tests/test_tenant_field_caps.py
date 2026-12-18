@@ -68,7 +68,7 @@ def test_manager_saves_the_whole_form_with_only_a_department_changed(manager_cli
     body |= {"receptionist_name": "", "notification_email": "",
              "ai_persona_prompt": f"  {tenant.ai_persona_prompt}  ",
              "opening_hours": {"tue": [["09:00", "18:00"]], "mon": [["09:00", "18:00"]]},
-             "department_options": {"billing": {"transfer": "cold", "notes_email": None, "send_notes": "never"}},
+             "department_options": {"billing": {"transfer": "cold", "ring": "department"}},
              "department_extensions": DEPARTMENTS}
     resp = manager_client.put(url(tenant), json=body, headers=H)
     assert resp.status_code == 200, resp.json()

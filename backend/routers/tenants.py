@@ -30,6 +30,7 @@ from backend.schemas.tenant import (
     ConfirmName,
     DepartmentOptions,
     HistoryCleared,
+    NotesToSort,
     PbxTestRequest,
     RecognitionTest,
     RecognitionTestOut,
@@ -40,6 +41,7 @@ from backend.schemas.tenant import (
     department_options_problem,
     share_mode,
     staff_directory_problem,
+    staff_notes_problem,
 )
 from backend.services import (
     ai_models,
@@ -56,6 +58,7 @@ from backend.services import (
     signin_page,
     staff_pins,
     transfer_audio,
+    transfer_notes,
     waiting_audio,
 )
 from backend.services.ami_service import check_ami
@@ -126,13 +129,15 @@ def _hours(value: dict | None) -> dict:
 
 
 def _options(value: dict | None) -> dict:
-    """Department options with their defaults filled in, as the schema fills them for what's sent."""
+    """Department options with their defaults filled in, as the schema fills them for what's sent. A department's
+    notes address from before #74 isn't one of them (the API never writes it): left out of the comparison."""
     out = {}
     for name, option in (value or {}).items():
+        option = transfer_notes.without_legacy(dict(option))
         try:
-            out[name] = DepartmentOptions.model_validate(dict(option)).model_dump()
+            out[name] = DepartmentOptions.model_validate(option).model_dump()
         except ValueError:
-            out[name] = dict(option)  # stored before a rule tightened: compared as it is
+            out[name] = option  # stored before a rule tightened: compared as it is
     return out
 
 
@@ -147,7 +152,8 @@ def _address(value: object) -> object:
 
 def _people(value: list | None) -> list:
     """Staff as saved: text trimmed, an email with its domain lower-cased, and a missing email the same as none."""
-    return [{"email": None, **{k: _address(v) if k == "email" else _text(v) for k, v in dict(person).items()}}
+    return [{"email": None, "send_notes": "never",
+             **{k: _address(v) if k == "email" else _text(v) for k, v in dict(person).items()}}
             for person in value or []]
 
 
@@ -207,7 +213,8 @@ def tenant_out(db: Session, tenant: Tenant, owned: set[int] | None = None, pins:
     has_owner = tenant.id in owned if owned is not None else memberships.active_owner_count(db, tenant.id) > 0
     return TenantOut.model_validate(tenant).model_copy(
         update={"needs_owner": not has_owner, "has_sip_password": bool(tenant.sip_password_enc),
-                "staff_with_pin": staff_pins.names_with_pin(db, tenant.id) if pins else []})
+                "staff_with_pin": staff_pins.names_with_pin(db, tenant.id) if pins else [],
+                "notes_to_sort": [NotesToSort(**row) for row in transfer_notes.unsorted(tenant)]})
 
 
 def tenant_view(db: Session, scope: OrgScope) -> TenantOut:
@@ -328,6 +335,9 @@ def update_tenant(
     departments or hours changed); values sent as they already are change nothing and need none."""
     tenant = scope.tenant
     changes = body.model_dump(exclude_unset=True)
+    stop_notes = changes.pop("stop_department_notes", None) or []  # not a column: unsorted addresses to stop (#74)
+    if stop_notes:
+        scope.require(Cap.SETTINGS_DEPARTMENTS)
     if "ai_notice_template" in changes:
         changes["ai_notice_template"] = ai_notice.normalise(changes["ai_notice_template"])  # empty: the default
     if "waiting_audio" in changes:
@@ -357,7 +367,8 @@ def update_tenant(
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
                                 f"Take '{lost[0]}' off the call recording exclusions before renaming or removing it.")
     if changes.get("department_options") is not None:
-        changes["department_options"] = {name: dict(option) for name, option in changes["department_options"].items()}
+        changes["department_options"] = transfer_notes.keep_legacy(
+            {name: dict(option) for name, option in changes["department_options"].items()}, tenant.department_options)
         if problem := department_options_problem(
                 changes["department_options"], changes.get("department_extensions", tenant.department_extensions) or {},
                 changes.get("ai_fallback_extension", tenant.ai_fallback_extension)):
@@ -380,6 +391,12 @@ def update_tenant(
         changes["staff_directory"] = [
             {**person, "department": person["department"] if person["department"] in changes["department_extensions"]
              else None} for person in tenant.staff_directory or []]
+    if "staff_directory" in changes or "department_options" in changes:
+        if problem := staff_notes_problem(changes.get("staff_directory", tenant.staff_directory) or [],
+                                          changes.get("department_options", tenant.department_options) or {}):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, problem)
+    notes_before = {transfer_notes.person_key(p.get("name")): transfer_notes.mode(p.get("send_notes"))
+                    for p in tenant.staff_directory or [] if isinstance(p, dict)}
     password_changed = changes.get("ami_password") is not None and _secret_differs(
         tenant.ami_password_enc, changes["ami_password"])
     if changes.get("ami_password") is not None and not password_changed:
@@ -398,6 +415,21 @@ def update_tenant(
         if value is None and field not in NULLABLE_FIELDS:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"{field} cannot be null")
         setattr(tenant, field, value)
+    # Call notes (#74): an unsorted department address now on someone's staff entry moves to them; one an admin stops
+    # goes. Each person's Send notes change is audited on its own, with their name, as the PIN changes are.
+    moved = transfer_notes.adopt(tenant) if {"staff_directory", "department_options"} & set(changes) else []
+    stopped = transfer_notes.stop(tenant, stop_notes)
+    notes_after = [p for p in tenant.staff_directory or [] if isinstance(p, dict)]
+    moved_from = {m["person"]: m["department"] for m in moved}
+    for person in notes_after:
+        was = notes_before.get(transfer_notes.person_key(person.get("name")), "never")
+        if (now := transfer_notes.mode(person.get("send_notes"))) != was:
+            details = {"person": person["name"], "from": was, "to": now}
+            if person["name"] in moved_from:
+                details["note"] = f"moved from the {moved_from[person['name']]} department"
+            _audit(db, "staff.send_notes_changed", scope, tenant, request, details=details)
+    for department in stopped:
+        _audit(db, "department.notes_stopped", scope, tenant, request, details={"department": department})
     # Keevah writes Asterisk's configuration itself, so the trunk and route names are its own to choose: the first
     # time the AI's extension is set, the subdomain's names are used unless another organisation already has them.
     if (asterisk_config.enabled() and changes.get("sip_extension")

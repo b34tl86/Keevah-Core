@@ -10,9 +10,10 @@ LiveStatus = Literal["answered", "in_progress", "transferring", "voicemail", "en
 
 
 class DepartmentTransfer(BaseModel):
-    """What telephony needs to know about a department; never the notes address."""
+    """What telephony needs to know about a department; never anyone's address."""
     transfer: Literal["cold", "warm"]
-    send_notes: Literal["always", "ask", "never"]
+    send_notes: Literal["always", "ask", "never"]  # "always" when anyone in it gets every call's notes (#74)
+    ask_notes: bool = False  # whoever answers is asked whether they want the notes (someone in it is set to ask)
     ring: Literal["department", "fallback"] = "department"  # fallback: the call rings the fallback extension
 
 
@@ -21,6 +22,7 @@ class StaffPerson(BaseModel):
     name: str
     extension: str
     department: str | None = None
+    send_notes: Literal["always", "ask", "never"] = "never"  # their call notes (#74); never their address
 
 
 class ContactEntry(BaseModel):

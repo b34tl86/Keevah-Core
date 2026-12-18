@@ -68,7 +68,7 @@ def _download(columns: list[str], rows: list[list[str]], fmt: str, stem: str) ->
 @router.post("/{tenant_id}/imports/departments/preview")
 @limiter.limit(UPLOAD_LIMIT, key_func=_per_person)
 async def preview_departments(request: Request, file: UploadFile, scope: OrgScope = Depends(DEPARTMENTS)):
-    _, rows = await _table(file, department_import.COLUMNS, {"Name", "Extension"})
+    _, rows = await _table(file, department_import.READ_COLUMNS, {"Name", "Extension"})
     return await asyncio.to_thread(department_import.preview, scope.tenant, rows)
 
 
@@ -78,7 +78,7 @@ async def apply_departments(
     request: Request, file: UploadFile, mode: Annotated[Literal["add", "add_update"], Form()],
     db: Session = Depends(get_db), scope: OrgScope = Depends(DEPARTMENTS),
 ):
-    name, rows = await _table(file, department_import.COLUMNS, {"Name", "Extension"})
+    name, rows = await _table(file, department_import.READ_COLUMNS, {"Name", "Extension"})
     return await asyncio.to_thread(department_import.apply, db, scope, rows, mode, name, request)
 
 

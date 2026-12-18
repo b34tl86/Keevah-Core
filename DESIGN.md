@@ -361,7 +361,7 @@ Restrained and compact.
 - **Error / Disabled:** Destructive Red border and a 20% red ring; disabled at 50% opacity.
 
 ### Segmented choice
-- **Use:** two to three exclusive options on a settings row (Transfer: Cold · Warm; Send notes: Always · Ask the colleague · Never). Native radios in a fieldset with a legend, so it is one tab stop and arrow keys move the choice.
+- **Use:** two to three exclusive options on a settings row (Rings: Department · Fallback; Transfer: Cold · Warm). Native radios in a fieldset with a legend, so it is one tab stop and arrow keys move the choice.
 - **Style:** one bordered, rounded strip; the chosen segment is filled in the primary colour with semibold text, the others muted with a hover wash. Disabled at 50% opacity; an error draws a Destructive Red border and ring, with the message under it.
 - **Size:** each segment is a 44px target on phones, about 30px from 640px.
 - **Focus:** the ring sits on the label (the radio itself is visually hidden), drawn inside the segment in its own text colour so it shows on the chosen segment too.

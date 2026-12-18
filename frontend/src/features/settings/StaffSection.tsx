@@ -15,12 +15,14 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { useHeldOrder } from "@/hooks/use-held-order";
 import { useListControls, type FilterDef } from "@/hooks/use-list-controls";
 import { humanize } from "@/lib/format";
-import type { Tenant } from "@/types/api";
+import type { SendNotes, Tenant } from "@/types/api";
 import {
   departmentChoices,
   describedBy,
   isBlankStaffRow,
   MAX_STAFF,
+  normaliseDepartmentName,
+  SEND_NOTES_LABELS,
   staffEmailKey,
   staffKey,
   staffRow,
@@ -33,13 +35,15 @@ import {
 import { SettingsSection } from "./SettingsSection";
 import { StaffPinButton } from "./StaffPinDialog";
 
-// One line a person from 1024px: name, extension, department, email, then the warning, PIN and remove buttons (three
-// 2rem slots, kept even when empty so the columns line up). From 640px the email wraps to a second line; on a phone
-// the name shares the first line with the buttons, and the extension and department share the second.
+// One line a person from 1024px: name, extension, department, email, Send notes, then the warning, PIN and remove
+// buttons (three 2rem slots, kept even when empty so the columns line up). From 640px the email and Send notes wrap to
+// a second line; on a phone the name shares the first line with the buttons, and the extension and department share
+// the second.
 const ACTIONS_WIDTH = "6.5rem";
 const ROW_GRID =
   "grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_6.5rem] items-start gap-2 sm:grid-cols-[minmax(0,1fr)_8rem_11rem_6.5rem] " +
-  "lg:grid-cols-[minmax(0,1.2fr)_7rem_minmax(0,10rem)_minmax(0,1.4fr)_6.5rem]";
+  "lg:grid-cols-[minmax(0,1.2fr)_7rem_minmax(0,10rem)_minmax(0,1.4fr)_8.5rem_6.5rem]";
+const SEND_NOTES_CHOICES: SendNotes[] = ["never", "always", "ask"];
 /** Over each field on a phone, where the column labels don't fit; for screen readers only from 640px. */
 const FIELD_LABEL = "mb-1.5 block text-xs font-medium text-muted-foreground sm:sr-only";
 const LIMIT_ID = "staff-limit";
@@ -64,7 +68,7 @@ interface StaffItemData {
   warned: boolean;
 }
 type StaffSortKey = "order" | "name" | "extension" | "department" | "email";
-type StaffFilter = "department" | "pin" | "email" | "warning";
+type StaffFilter = "department" | "pin" | "email" | "notes" | "warning";
 
 const NO_DEPARTMENT = "-none";
 const SORT_COLUMNS: Array<[StaffSortKey, string]> = [
@@ -116,6 +120,14 @@ function staffFilters(departments: string[]): Record<StaffFilter, FilterDef<Staf
         { value: "none", label: "No email", test: (item) => !hasEmail(item) },
       ],
     },
+    notes: {
+      label: "Call notes",
+      options: SEND_NOTES_CHOICES.map((value) => ({
+        value,
+        label: SEND_NOTES_LABELS[value],
+        test: ({ row }: StaffItemData) => row.send_notes === value,
+      })),
+    },
     warning: {
       label: "Extension warnings",
       options: [{ value: "warned", label: "Has a warning", test: (item) => item.warned }],
@@ -163,6 +175,10 @@ export function StaffSection({
   // The departments as they're being edited, so a new one can be chosen before it's saved.
   const watchedDepartments = useWatch({ control, name: "departments" });
   const departments = departmentChoices(watchedDepartments ?? []);
+  // Nobody is asked on a cold transfer, so Ask them isn't offered to people in these departments (#74).
+  const coldDepartments = new Set(
+    (watchedDepartments ?? []).filter((d) => d.transfer === "cold").map((d) => normaliseDepartmentName(d.name)),
+  );
   const receptionist = (useWatch({ control, name: "receptionist_name" }) ?? "").trim() || "the receptionist";
   const extensionLength = useWatch({ control, name: "staff_extension_length" }) ?? "";
   const warnings = staffWarnings(rows, extensionLength);
@@ -178,7 +194,7 @@ export function StaffSection({
   const filters = useMemo(() => {
     const all = staffFilters(departmentChoices(watchedDepartments ?? []));
     // Without the PIN filter the list controls just have three filters, not four: they go by the keys present.
-    return (showPins ? all : { department: all.department, email: all.email, warning: all.warning }) as typeof all;
+    return (showPins ? all : { department: all.department, email: all.email, notes: all.notes, warning: all.warning }) as typeof all;
   }, [watchedDepartments, showPins]);
   const controls = useListControls({
     rows: items,
@@ -201,6 +217,7 @@ export function StaffSection({
         Extension: row.extension.trim(),
         Department: row.department,
         Email: row.email.trim(),
+        "Send notes": row.send_notes,
       }))}
     />
   );
@@ -272,7 +289,12 @@ export function StaffSection({
         <div className="space-y-2">
           <p>
             Each person is put through the way their department is set up. For someone with no department,{" "}
-            {receptionist} asks them first and no notes are sent.
+            {receptionist} asks them first.
+          </p>
+          <p>
+            Call notes go to people, at their email here. Always: after every call put through to them, or to their
+            department. Ask them: {receptionist} asks when she puts the call through (only on a warm transfer). Never:
+            no notes.
           </p>
           <p>
             Calling from their own extension, staff are greeted by name. A dial-out PIN lets them ask {receptionist} to
@@ -302,6 +324,9 @@ export function StaffSection({
               {SORT_COLUMNS.map(([key, label]) => (
                 <SortHeader key={key} inForm label={label} sortKey={key} controls={controls} />
               ))}
+              <span aria-hidden="true" className="self-center text-sm font-medium">
+                Send notes
+              </span>
             </div>
             {order.length === 0 && (
               <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
@@ -319,6 +344,7 @@ export function StaffSection({
                     id={`staff-${field.id}`}
                     row={rows[index]}
                     departments={departments}
+                    coldDepartments={coldDepartments}
                     onRemove={() => removeRow(index)}
                     pin={pinState(rows[index], savedNames, withPin)}
                     showPin={showPins}
@@ -376,6 +402,7 @@ function StaffItem({
   id,
   row,
   departments,
+  coldDepartments,
   onRemove,
   pin,
   showPin,
@@ -388,6 +415,7 @@ function StaffItem({
   id: string;
   row: StaffRow | undefined;
   departments: string[];
+  coldDepartments: Set<string>;
   onRemove: () => void;
   pin: PinState;
   showPin: boolean;
@@ -401,7 +429,9 @@ function StaffItem({
   const extensionError = rowErrors?.extension?.message;
   const departmentError = rowErrors?.department?.message;
   const emailError = rowErrors?.email?.message;
+  const notesError = rowErrors?.send_notes?.message;
   const path = `staff.${index}` as const;
+  const cold = !!row?.department && coldDepartments.has(row.department);
   const nameField = register(`${path}.name`);
   const label = row?.name?.trim() || `person ${index + 1}`;
   const emailField = register(`${path}.email`);
@@ -483,7 +513,7 @@ function StaffItem({
             )}
           />
         </div>
-        <div className="col-span-3 min-w-0 sm:col-span-4 lg:col-span-1">
+        <div className="col-span-3 min-w-0 sm:col-span-2 lg:col-span-1">
           <label htmlFor={`${id}-email`} className={FIELD_LABEL}>
             Email
           </label>
@@ -505,8 +535,43 @@ function StaffItem({
             }}
           />
         </div>
+        <div className="col-span-3 min-w-0 sm:col-span-2 lg:col-span-1">
+          <label htmlFor={`${id}-send-notes`} className={FIELD_LABEL}>
+            Send notes
+          </label>
+          <Controller
+            control={control}
+            name={`${path}.send_notes`}
+            render={({ field }) => (
+              <NativeSelect
+                id={`${id}-send-notes`}
+                ref={field.ref}
+                name={field.name}
+                value={field.value}
+                onChange={(event) => {
+                  field.onChange(event);
+                  form.clearErrors(`${path}.send_notes`);
+                  // Always and Ask need an email: say so on the email now, not only on Save.
+                  if (form.getFieldState(`${path}.email`).error || event.target.value !== "never") {
+                    void form.trigger(`${path}.email`);
+                  }
+                }}
+                onBlur={field.onBlur}
+                aria-invalid={!!notesError}
+                aria-describedby={describedBy(notesError && `${id}-send-notes-error`)}
+              >
+                {SEND_NOTES_CHOICES.map((value) => (
+                  // A choice already saved stays, so it can be seen and changed; it's refused on Save.
+                  <option key={value} value={value} disabled={value === "ask" && cold && field.value !== "ask"}>
+                    {SEND_NOTES_LABELS[value]}
+                  </option>
+                ))}
+              </NativeSelect>
+            )}
+          />
+        </div>
         <div
-          className="col-start-3 row-start-1 flex items-center justify-end self-end sm:col-start-4 lg:col-start-5"
+          className="col-start-3 row-start-1 flex items-center justify-end self-end sm:col-start-4 lg:col-start-6"
           style={{ width: ACTIONS_WIDTH }}
         >
           {/* A slot of the same width with or without a warning, so the columns line up. */}
@@ -548,6 +613,7 @@ function StaffItem({
       <FieldError id={`${id}-extension-error`}>{extensionError}</FieldError>
       <FieldError id={`${id}-department-error`}>{departmentError}</FieldError>
       <FieldError id={`${id}-email-error`}>{emailError}</FieldError>
+      <FieldError id={`${id}-send-notes-error`}>{notesError}</FieldError>
     </li>
   );
 }

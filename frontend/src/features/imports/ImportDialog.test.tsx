@@ -253,7 +253,7 @@ describe("ImportMenu: shown rows", () => {
       r.onload = () => resolve(String(r.result));
       r.readAsText(saved[0]!);
     });
-    expect(text.replace("\uFEFF", "")).toBe("Name,Extension,Transfer,Notes email\r\nSales,101,,\r\n'=Bad,102,,\r\n");
+    expect(text.replace("\uFEFF", "")).toBe("Name,Extension,Transfer\r\nSales,101,\r\n'=Bad,102,\r\n");
   });
 
   it("offers only Shown rows to someone who can't change the list", async () => {

@@ -1181,14 +1181,27 @@ class CallSession:
 
         option = (self.ctx.config.get("department_options") or {}).get(department) or {}  # none for no department
         style = "cold" if option.get("transfer") == "cold" else "warm"
-        notes_due = option.get("send_notes", "never") == "always"
+        send_notes, ask_notes = self._notes_for(department, person)
         if style == "cold":
-            return await self._cold_transfer(call, department, extension, notes_due, person)
+            return await self._cold_transfer(call, department, extension, send_notes == "always", person)
 
-        return await self._warm_transfer(call, department, extension, option.get("send_notes", "never"), person)
+        return await self._warm_transfer(call, department, extension, send_notes, person, ask_notes=ask_notes)
+
+    def _notes_for(self, department: str | None, person: str | None) -> tuple[str, bool]:
+        """(send_notes, ask the colleague) for a transfer (#74): a person's own Send notes when the caller asked for
+        them, else the department's, which the backend works out from its people."""
+        if person:
+            entry = next((p for p in self.ctx.config.get("staff_directory") or [] if p.get("name") == person), {})
+            own = entry.get("send_notes")
+            own = own if own in ("always", "ask") else "never"
+            return own, own == "ask"
+        option = (self.ctx.config.get("department_options") or {}).get(department) or {}
+        send_notes = option.get("send_notes") if option.get("send_notes") in ("always", "ask") else "never"
+        return send_notes, send_notes == "ask" or option.get("ask_notes") is True
 
     async def _warm_transfer(self, call: ToolCall, department: str | None, extension: str, send_notes: str,
-                             person: str | None = None, *, return_call: bool = False) -> bool:
+                             person: str | None = None, *, return_call: bool = False,
+                             ask_notes: bool | None = None) -> bool:
         """Keeva asks the colleague first (telephony/consult.py): the caller hears the hold tone meanwhile, and is put
         through only on their yes. Otherwise Keeva comes back and offers to take a message, or, for a person, to try
         their department if it hasn't been tried yet.
@@ -1224,14 +1237,16 @@ class CallSession:
         await self._drain(wait_for_speech=True)
         # What the colleague's leg needs, and nothing else: no AI notice, no persona, no knowledge base.
         settings = {k: self.ctx.config.get(k) for k in CONSULT_SETTINGS if self.ctx.config.get(k) is not None}
-        consult = self.consults.open_consult(self.ctx.call_uuid, summary, ask_notes=send_notes == "ask",
+        ask = send_notes == "ask" if ask_notes is None else ask_notes
+        consult = self.consults.open_consult(self.ctx.call_uuid, summary, ask_notes=ask,
                                              settings=settings, caller_channel=self.ctx.channel)
 
         def on_bridge(result: ConsultResult) -> None:
             # The dialplan is about to Bridge() the caller to the colleague, which closes our socket: record it first.
             self.transferred_to, self.transfer_warm, self._end_reason = extension, True, "transferred"
-            self._record_attempt(department, "warm", ACCEPTED, always or (consult.ask_notes and result.wants_notes),
-                                 person)
+            yes = consult.ask_notes and result.wants_notes
+            self._record_attempt(department, "warm", ACCEPTED, always or yes, person,
+                                 notes_yes=yes if consult.ask_notes else None)
             if return_call:
                 self.return_call["outcome"] = "put_through"
 
@@ -1821,12 +1836,15 @@ class CallSession:
 
     def _record_attempt(self, department: str | None, style: str, outcome: str, notes_due: bool,
                         person: str | None = None, *, dialled: str | None = None, contact: str | None = None,
-                        by: str | None = None, reason: str | None = None) -> None:
-        """notes_due: the department's notes go out after the call (always; or ask, and the colleague said yes).
+                        by: str | None = None, reason: str | None = None, notes_yes: bool | None = None) -> None:
+        """notes_due: the call's notes go out after it (always; or ask, and the colleague said yes). notes_yes: that
+        answer, when the colleague was asked; it also sends to their department's people set to ask (#74).
         person: someone the caller asked for by name; only their tries carry one. dialled: an outside number (E.164)
         a member of staff (person) had Keevah dial, saved as `contact`. by/reason: a takeover from the dashboard,
         who pressed it and whether it was to the fallback or their own phone."""
         attempt = {"department": department, "style": style, "outcome": outcome, "notes_due": notes_due}
+        if notes_yes is not None:
+            attempt["notes_yes"] = notes_yes
         if by:
             attempt["by"] = by[:80]
             attempt["reason"] = reason

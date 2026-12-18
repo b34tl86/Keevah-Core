@@ -11,7 +11,7 @@ from backend.services.imports.files import write_table
 
 H = {"X-CSRF-Token": "test-csrf-token"}
 HEADER = "Name,Extension,Department,Email\n"
-COLUMNS = ["Name", "Extension", "Department", "Email"]
+COLUMNS = ["Name", "Extension", "Department", "Email", "Send notes"]  # HEADER: a file from before #74 still reads
 
 
 def url(tenant, rest):
@@ -74,7 +74,7 @@ def test_preview_marks_each_status_with_its_reason(owner_client, tenant, db):
     assert result["over_limit"] == 0
     assert [r["line"] for r in result["rows"]] == list(range(2, 12))
     assert result["rows"][0]["values"] == {"Name": "Ola Berg", "Extension": "301", "Department": "Billing",
-                                           "Email": "ola@acme.example.com"}
+                                           "Email": "ola@acme.example.com", "Send notes": ""}
 
 
 def test_preview_stores_nothing(owner_client, tenant, db):
@@ -92,8 +92,9 @@ def test_add_keeps_the_extension_and_add_update_changes_it(owner_client, tenant,
     resp = post(owner_client, tenant, "apply", body, mode="add_update")
     assert resp.json() == {"added": 0, "updated": 1, "skipped": 0, "errors": []}
     assert reload(db, tenant).staff_directory == [
-        {"name": "Sam Lee", "extension": "250", "department": "support", "email": "sam@acme.example.com"},
-        {"name": "Ola Berg", "extension": "301", "department": None, "email": None}]
+        {"name": "Sam Lee", "extension": "250", "department": "support", "email": "sam@acme.example.com",
+         "send_notes": "never"},
+        {"name": "Ola Berg", "extension": "301", "department": None, "email": None, "send_notes": "never"}]
 
 
 def test_update_keeps_the_stored_name_spelling(owner_client, tenant, db):
@@ -136,8 +137,8 @@ def test_two_hundred_person_limit(owner_client, tenant, db):
 
 
 def test_arabic_name_and_email_round_trip(owner_client, tenant, db):
-    row = ["أمل الحسن", "310", "billing", "أمل@example.com"]
-    bom_csv = (HEADER + ",".join(row) + "\n").encode("utf-8-sig")
+    row = ["أمل الحسن", "310", "billing", "أمل@example.com", "never"]
+    bom_csv = (",".join(COLUMNS) + "\n" + ",".join(row) + "\n").encode("utf-8-sig")
     xlsx = write_table(COLUMNS, [row], "xlsx")
     for name, data in (("s.csv", bom_csv), ("s.xlsx", xlsx)):
         result = post(owner_client, tenant, "preview", data, name=name).json()
@@ -190,7 +191,7 @@ def test_template_and_current_list(owner_client, tenant, db):
     people(db, tenant, ("Sam Lee", "201", "billing", "sam@acme.example.com"), ("Dana Fox", "202", None, None))
     resp = owner_client.get(url(tenant, "current"))
     assert list(csv.reader(io.StringIO(resp.content.decode("utf-8-sig")))) == [
-        COLUMNS, ["Sam Lee", "201", "billing", "sam@acme.example.com"], ["Dana Fox", "202", "", ""]]
+        COLUMNS, ["Sam Lee", "201", "billing", "sam@acme.example.com", "never"], ["Dana Fox", "202", "", "", "never"]]
     again = owner_client.post(url(tenant, "preview"), headers=H, files={"file": ("staff.csv", resp.content, "text/csv")})
     assert again.json()["counts"] == {"new": 0, "update": 0, "same": 2, "error": 0}
 
@@ -203,3 +204,35 @@ def test_missing_column_and_bad_mode(owner_client, tenant):
 
 def test_manager_can_upload(manager_client, tenant):
     assert post(manager_client, tenant, "preview", HEADER + "Ola Berg,1,,\n").status_code == 200
+
+
+def test_send_notes_imports_and_exports(owner_client, tenant, db):
+    """#74: Send notes is a column. Blank keeps what is saved (never for someone new); Always and Ask need an email;
+    Ask can't be on a cold department. A change is in the audit log with the person's name."""
+    tenant.department_options = {"support": {"transfer": "cold"}}
+    people(db, tenant, ("Sam Lee", "201", "billing", "sam@acme.example.com"))
+    header = ",".join(COLUMNS) + "\n"
+    result = post(owner_client, tenant, "preview", header + "\n".join([
+        "Sam Lee,201,billing,,Always",                     # update: blank email keeps Sam's
+        "Ola Berg,301,,ola@acme.example.com,ask",          # new
+        "Max Fry,302,,,always",                            # no email
+        "Ivy Roe,303,support,ivy@acme.example.com,ask",    # cold department
+        "Dee Kay,304,,,sometimes",                         # not a choice
+        "Lou Ash,305,,,",                                  # blank: never
+    ]) + "\n").json()
+    assert statuses(result) == [
+        ("update", None), ("new", None),
+        ("error", "Add an email for Max Fry before sending them call notes."),
+        ("error", "Ivy Roe can't be asked about notes: support puts calls straight through, so nobody is asked. "
+                  "Choose Always or Never."),
+        ("error", "Send notes is never, always or ask."),
+        ("new", None)]
+    post(owner_client, tenant, "apply", header + "Sam Lee,201,billing,,Always\nOla Berg,301,,ola@acme.example.com,ask\n"
+         "Lou Ash,305,,,\n", mode="add_update")
+    staff = {p["name"]: p["send_notes"] for p in reload(db, tenant).staff_directory}
+    assert staff == {"Sam Lee": "always", "Ola Berg": "ask", "Lou Ash": "never"}
+    events = db.scalars(select(AuditEvent).where(AuditEvent.action == "staff.send_notes_changed")).all()
+    assert sorted((e.details["person"], e.details["from"], e.details["to"]) for e in events) == [
+        ("Ola Berg", "never", "ask"), ("Sam Lee", "never", "always")]
+    current = owner_client.get(url(tenant, "current")).content.decode("utf-8-sig")
+    assert list(csv.reader(io.StringIO(current)))[1] == ["Sam Lee", "201", "billing", "sam@acme.example.com", "always"]

@@ -288,7 +288,7 @@ def test_the_call_settings_carry_the_rules_and_skip_an_unreadable_person(client,
     tenant.staff_extension_length, tenant.staff_strip_prefixes, tenant.staff_match_caller_name = 4, ["9"], True
     db.commit()
     config = client.get(f"/internal/config/{tenant.id}", headers=SECRET).json()
-    assert config["staff_directory"] == [JOHN]
+    assert config["staff_directory"] == [{**JOHN, "send_notes": "never"}]
     assert (config["staff_extension_length"], config["staff_strip_prefixes"], config["staff_match_caller_name"]) == \
         (4, ["9"], True)
     assert "staff list entry" in caplog.text

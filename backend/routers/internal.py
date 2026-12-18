@@ -48,6 +48,7 @@ from backend.services import (
     staff_pins,
     test_calls,
     transfer_audio,
+    transfer_notes,
     waiting_audio,
     webhooks,
 )
@@ -56,7 +57,7 @@ from backend.services.call_service import ingest_call
 from backend.services.calendar import booking as calendar_booking
 from backend.services.email_service import (
     send_call_summary_job,
-    send_department_notes_job,
+    send_transfer_notes_job,
     send_meeting_notes_job,
     send_return_call_message_job,
 )
@@ -98,7 +99,10 @@ def _staff_list(tenant: Tenant) -> list[dict]:
     people = []
     for person in tenant.staff_directory or []:
         try:
-            people.append(StaffPerson.model_validate(person).model_dump())
+            entry = StaffPerson.model_validate(
+                {k: person.get(k) for k in ("name", "extension", "department") if k in person}).model_dump()
+            entry["send_notes"] = transfer_notes.telephony_person_mode(tenant, person)
+            people.append(entry)
         except ValueError:
             log.warning("Tenant %s: leaving a staff list entry the telephony service can't read out of the call's "
                         "settings", tenant.id)
@@ -158,10 +162,10 @@ def telephony_config(tenant_id: int, request: Request, caller: str | None = Quer
         ai_fallback_extension=tenant.ai_fallback_extension,
         department_extensions=tenant.department_extensions or {},
         department_options={
-            name: {"transfer": option.get("transfer", "warm"), "send_notes": option.get("send_notes", "never"),
-                  "ring": option.get("ring", "department")}
-            for name, option in (tenant.department_options or {}).items()
-            if name in (tenant.department_extensions or {})},
+            name: {"transfer": option.get("transfer", "warm"), "ring": option.get("ring", "department"),
+                   **transfer_notes.telephony_department(tenant, name)}
+            for name, option in ((n, (tenant.department_options or {}).get(n) or {})
+                                 for n in tenant.department_extensions or {})},
         staff_directory=_staff_list(tenant),
         staff_extension_length=tenant.staff_extension_length,
         staff_strip_prefixes=list(tenant.staff_strip_prefixes or []),
@@ -303,11 +307,13 @@ def ingest(
             background_tasks.add_task(send_return_call_message_job, tenant_id, log.id, db.get_bind())
         if log.kind == "meeting" and (log.meeting or {}).get("notes"):
             background_tasks.add_task(send_meeting_notes_job, tenant_id, log.id, db.get_bind())
-        due = dict.fromkeys((a["department"], a.get("person")) for a in log.transfer_attempts or []
-                            if a.get("notes_due") and a.get("department"))
-        for department, person in due:
-            background_tasks.add_task(send_department_notes_job, tenant_id, log.id, department, db.get_bind(),
-                                      person=person)
+        # Notes due after a transfer (#74): to the person asked for, or the department's people set to get them.
+        due = list(dict.fromkeys((a.get("department"), a.get("person"), a.get("notes_yes") is True)
+                                 for a in log.transfer_attempts or []
+                                 if a.get("notes_due") and (a.get("department") or a.get("person"))
+                                 and not a.get("dialled")))
+        if due:
+            background_tasks.add_task(send_transfer_notes_job, tenant_id, log.id, due, db.get_bind())
     if body.call_uuid:
         registry.end(body.call_uuid)
     return log

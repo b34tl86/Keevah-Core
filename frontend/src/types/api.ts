@@ -249,6 +249,19 @@ export interface StaffMember {
   department: string | null;
   /** Optional, unique in the organisation ignoring case; null when not set. */
   email?: string | null;
+  /** Their call notes (#74): after every call put through to them or their department, only when they say yes (a
+   * warm transfer asks), or never. Always and Ask need their email. Missing: never. */
+  send_notes?: SendNotes;
+}
+
+export type SendNotes = "never" | "always" | "ask";
+
+/** A department's notes address from before #74 that matches nobody on the staff directory: it still gets the
+ * department's notes until it's given to someone there, or stopped. */
+export interface NotesToSort {
+  department: string;
+  email: string;
+  send_notes: SendNotes;
 }
 
 /** CallLogOut */
@@ -488,13 +501,10 @@ export interface AccountUpdate {
 
 /**
  * How one department takes a transfer (backend/schemas/tenant.py DepartmentOptions). A department with none saved is
- * warm, with no notes email, and sends no notes.
+ * warm and rings its own extension. Call notes are set per person in the staff directory (#74).
  */
 export interface DepartmentOptions {
   transfer: TransferStyle;
-  notes_email: string | null;
-  /** "ask": only on a warm transfer, when the colleague says yes to the notes. Anything but "never" needs an email. */
-  send_notes: "always" | "ask" | "never";
   /** "fallback": the call rings the fallback extension, and the receptionist still names the department. */
   ring?: "department" | "fallback";
 }
@@ -586,6 +596,8 @@ export interface Tenant {
   department_options?: Record<string, DepartmentOptions>;
   /** The people callers can ask for by name. */
   staff_directory: StaffMember[];
+  /** settings.view: departments still sending notes to an address from before #74 that matches nobody. */
+  notes_to_sort?: NotesToSort[];
   /** Staff recognition: a longer caller ID matches by its last this-many digits; null: only the extension itself. */
   staff_extension_length?: number | null;
   /** Digits the phone system may put before an extension in the caller ID. */
@@ -708,6 +720,8 @@ export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password" | "owner">>
   department_options?: Record<string, DepartmentOptions>;
   /** Replaces the saved list. Anyone no longer on it loses their dial-out PIN. */
   staff_directory?: StaffMember[];
+  /** Stops these departments' notes addresses from before #74 (notes_to_sort). */
+  stop_department_notes?: string[];
   /** 2–10, or null for none. */
   staff_extension_length?: number | null;
   /** Up to 10, digits only. */

@@ -343,11 +343,10 @@ export const SETTINGS: readonly Setting[] = [
     words: ["transfer", "consult", "announce", "blind transfer"],
   },
   {
-    ...DEPARTMENTS,
+    ...STAFF_LIST,
     label: "Send notes",
-    section: "Departments",
-    id: "departments",
-    words: ["notes email", "handover", "transfer notes"],
+    id: "staff",
+    words: ["call notes", "notes email", "handover", "transfer notes"],
   },
   {
     ...STAFF_LIST,

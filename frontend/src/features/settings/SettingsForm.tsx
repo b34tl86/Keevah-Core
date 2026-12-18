@@ -179,7 +179,7 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
       }
       return;
     }
-    // So are the department rules (a notes email for notes, no asking on a cold transfer): on the row they're about.
+    // So are the department and staff rules (a fallback to ring, an email for call notes): on the row they're about.
     const department = error instanceof ApiError && error.status === 422 ? departmentProblemPath(error.message, values) : null;
     if (department) {
       form.setError(department, { type: "server", message: errorMessage(error) }, { shouldFocus: true });
@@ -271,7 +271,7 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
       case "report-attachments":
         return <ReportAttachmentsSection form={form} />;
       case "departments":
-        return <DepartmentsSection form={form} tenantId={tenant.id} savedNames={savedNames} dirty={isDirty} onImported={refreshAfterImport} />;
+        return <DepartmentsSection form={form} tenantId={tenant.id} savedNames={savedNames} dirty={isDirty} onImported={refreshAfterImport} notesToSort={tenant.notes_to_sort} />;
       case "fallback":
         return <FallbackSection form={form} />;
       case "staff":

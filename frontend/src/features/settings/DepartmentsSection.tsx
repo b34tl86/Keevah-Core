@@ -14,8 +14,10 @@ import { can } from "@/lib/capabilities";
 import { useHeldOrder } from "@/hooks/use-held-order";
 import { useListControls, type FilterDef } from "@/hooks/use-list-controls";
 import { pluralize } from "@/lib/format";
-import type { DepartmentOptions } from "@/types/api";
+import type { DepartmentOptions, NotesToSort as NotesToSortRow } from "@/types/api";
+import { NotesToSort } from "./NotesToSort";
 import {
+  ASK_ON_COLD,
   clearDepartment,
   departmentRow,
   describedBy,
@@ -34,14 +36,13 @@ import { SettingsSection } from "./SettingsSection";
 const ROW_GRID = "grid grid-cols-[minmax(0,1fr)_minmax(0,7rem)_2rem] items-start gap-2 sm:grid-cols-[minmax(0,1fr)_10rem_2rem]";
 // From 50rem of list width each department is one line: its two stacked parts join one grid, headed once.
 // The header uses it with "!" so it wins over ROW_GRID's own columns at that width.
-const WIDE_COLUMNS = "@min-[50rem]/depts:grid-cols-[minmax(0,0.8fr)_5.5rem_8rem_7.5rem_minmax(0,1.2fr)_17rem_2rem]!";
+const WIDE_COLUMNS = "@min-[50rem]/depts:grid-cols-[minmax(0,1fr)_7rem_8rem_7.5rem_2rem]!";
 const UNSAVED = "Save or discard your changes first.";
 const HELP_ID = "dept-transfer-help";
 const helpFor = (receptionist: string) =>
   `Cold puts the caller straight through. Warm: ${receptionist} asks your colleague first. Use Cold for ring groups, queues or menus.`;
 
 type Transfer = DepartmentOptions["transfer"];
-type SendNotes = DepartmentOptions["send_notes"];
 type Ring = NonNullable<DepartmentOptions["ring"]>;
 const RINGS: Array<Choice<Ring>> = [
   { value: "department", label: "Department" },
@@ -51,15 +52,10 @@ const TRANSFERS: Array<Choice<Transfer>> = [
   { value: "cold", label: "Cold" },
   { value: "warm", label: "Warm" },
 ];
-const SEND_NOTES: Array<Choice<SendNotes>> = [
-  { value: "always", label: "Always" },
-  { value: "ask", label: "Ask the colleague" },
-  { value: "never", label: "Never" },
-];
 const NO_ROWS: DepartmentRow[] = [];
 type ListRow = DepartmentRow & { openedAs: string; index: number };
 type DepartmentSort = "order" | "name" | "extension" | "transfer";
-type DepartmentFilter = "transfer" | "notes_email" | "waiting_audio";
+type DepartmentFilter = "transfer" | "waiting_audio";
 const SORT_LABELS: Record<DepartmentSort, string> = { order: "Saved order", name: "Department name", extension: "Extension", transfer: "Transfer" };
 // A department with no name (or extension) yet has nothing to rank, so it goes last.
 const SORTERS: Record<DepartmentSort, (row: ListRow) => string | number | null> = {
@@ -69,7 +65,7 @@ const SORTERS: Record<DepartmentSort, (row: ListRow) => string | number | null> 
   transfer: (row) => row.transfer,
 };
 const INITIAL_SORT: { key: DepartmentSort; direction: "asc" | "desc" } = { key: "order", direction: "asc" };
-const searchText = (row: DepartmentRow) => `${row.name} ${row.extension} ${row.notes_email}`;
+const searchText = (row: DepartmentRow) => `${row.name} ${row.extension}`;
 /** A small label over a row's option. */
 const OPTION_LABEL = "mb-1.5 block text-xs font-medium text-muted-foreground @min-[50rem]/depts:sr-only";
 
@@ -106,9 +102,12 @@ export function DepartmentsSection({
   savedNames,
   dirty = false,
   onImported,
+  notesToSort = [],
 }: {
   form: UseFormReturn<SettingsValues>;
   tenantId: number;
+  /** Department notes addresses from before #74 that match nobody on the staff directory (Tenant.notes_to_sort). */
+  notesToSort?: NotesToSortRow[];
   /** Department names currently saved on the server. Removing one of these asks first. */
   savedNames: ReadonlySet<string>;
   /** The settings form has unsaved changes, so an upload (which saves at once) would clash with them. */
@@ -159,13 +158,6 @@ export function DepartmentsSection({
         options: [
           { value: "cold", label: "Cold", test: (row) => row.transfer === "cold" },
           { value: "warm", label: "Warm", test: (row) => row.transfer === "warm" },
-        ],
-      },
-      notes_email: {
-        label: "Notes email",
-        options: [
-          { value: "has", label: "Has a notes email", test: (row) => !!row.notes_email.trim() },
-          { value: "none", label: "No notes email", test: (row) => !row.notes_email.trim() },
         ],
       },
       waiting_audio: {
@@ -277,7 +269,6 @@ export function DepartmentsSection({
         Name: normaliseDepartmentName(r.name),
         Extension: r.extension.trim(),
         Transfer: r.transfer,
-        "Notes email": r.notes_email.trim(),
       }))}
     />
   );
@@ -298,6 +289,7 @@ export function DepartmentsSection({
       }
     >
       <div className="space-y-4">
+        <NotesToSort tenantId={tenantId} rows={notesToSort} canChange={canChange} />
         {fields.length === 0 ? (
           <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
             No departments yet. Callers who ask for a team go to the fallback extension.
@@ -322,11 +314,6 @@ export function DepartmentsSection({
                 Rings
               </span>
               <SortHeader inForm label="Transfer" sortKey="transfer" controls={controls} className="hidden @min-[50rem]/depts:block" />
-              {["Notes email", "Send notes"].map((head) => (
-                <span key={head} aria-hidden="true" data-column-head="" className="hidden self-center @min-[50rem]/depts:block">
-                  {head}
-                </span>
-              ))}
             </div>
             {shown.length === 0 && (
               <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
@@ -399,31 +386,29 @@ function DepartmentItem({
   onNameSettle: (value: string) => void;
   onRemove: () => void;
 }) {
-  const { control, register, setValue, getValues, clearErrors } = form;
+  const { control, register, setValue, clearErrors } = form;
   const rowErrors = form.formState.errors.departments?.[index];
   const nameError = rowErrors?.name?.message;
   const extensionError = rowErrors?.extension?.message;
   const transferError = rowErrors?.transfer?.message;
   const ringError = rowErrors?.ring?.message;
-  const emailError = rowErrors?.notes_email?.message;
-  const sendError = rowErrors?.send_notes?.message;
   const path = `departments.${index}` as const;
   const nameField = register(`${path}.name`);
-  const emailField = register(`${path}.notes_email`);
   const label = row?.name?.trim() || `department ${index + 1}`;
-  // Every row has a Transfer, a Notes email and a Send notes: each one's name ends with its department ("Transfer for
-  // billing"), read from this hidden text, so a screen reader can tell the rows apart. The visible labels stay short.
+  // Every row has a Rings and a Transfer: each one's name ends with its department ("Transfer for billing"), read from
+  // this hidden text, so a screen reader can tell the rows apart. The visible labels stay short.
   const rowLabelId = `${id}-for`;
-  const hasEmail = !!row?.notes_email?.trim();
-  const cold = row?.transfer === "cold";
-  // Send notes as it was when the email was cleared, so retyping the email brings that choice back.
-  const sendBeforeClear = useRef<SendNotes | null>(null);
+  // People in this department set to be asked about their call notes (#74): nobody is asked on a cold transfer.
+  const staff = useWatch({ control, name: "staff" });
+  const asked = row?.transfer === "cold"
+    ? (staff ?? []).filter((person) => person.send_notes === "ask" && person.department === normaliseDepartmentName(row.name))
+    : [];
 
   return (
     <li
       className={cn(
         "group/dept relative space-y-1 py-4 first:pt-0 last:pb-0",
-        "@min-[50rem]/depts:grid @min-[50rem]/depts:grid-cols-[minmax(0,0.8fr)_5.5rem_8rem_7.5rem_minmax(0,1.2fr)_17rem_2rem] @min-[50rem]/depts:items-start @min-[50rem]/depts:gap-x-2 @min-[50rem]/depts:gap-y-1 @min-[50rem]/depts:space-y-0 @min-[50rem]/depts:py-2.5",
+        "@min-[50rem]/depts:grid @min-[50rem]/depts:grid-cols-[minmax(0,1fr)_7rem_8rem_7.5rem_2rem] @min-[50rem]/depts:items-start @min-[50rem]/depts:gap-x-2 @min-[50rem]/depts:gap-y-1 @min-[50rem]/depts:space-y-0 @min-[50rem]/depts:py-2.5",
       )}
     >
       <span id={rowLabelId} hidden>
@@ -473,12 +458,9 @@ function DepartmentItem({
         {extensionError}
       </FieldError>
 
-      {/*
-        How it takes a transfer: one line where there's room for it, stacked on a phone. Send notes keeps the width of
-        its three choices on a cold row too, so the columns line up from row to row.
-      */}
+      {/* How it takes a transfer: one line where there's room for it, stacked on a phone. */}
       <div className="@container pt-2 sm:mr-10 @min-[50rem]/depts:contents">
-        <div className="@min-[50rem]/depts:contents grid items-start gap-x-3 gap-y-3 @min-[24rem]:grid-cols-[auto_minmax(0,1fr)] @min-[40rem]:grid-cols-[auto_minmax(0,1fr)_17rem]">
+        <div className="@min-[50rem]/depts:contents grid items-start gap-x-3 gap-y-3 @min-[24rem]:grid-cols-[auto_minmax(0,1fr)]">
           <Controller
             control={control}
             name={`${path}.ring`}
@@ -492,7 +474,6 @@ function DepartmentItem({
                 inputRef={field.ref}
                 invalid={!!ringError}
                 describedBy={describedBy(ringError && `${id}-ring-error`)}
-                className="@min-[24rem]:col-span-2 @min-[40rem]:col-span-3 @min-[50rem]/depts:col-span-1"
                 error={<FieldError id={`${id}-ring-error`}>{ringError}</FieldError>}
                 onChange={(next) => {
                   field.onChange(next);
@@ -514,95 +495,26 @@ function DepartmentItem({
                 value={field.value}
                 inputRef={field.ref}
                 invalid={!!transferError}
-                describedBy={describedBy(HELP_ID, transferError && `${id}-transfer-error`)}
-                error={<FieldError id={`${id}-transfer-error`}>{transferError}</FieldError>}
-                onChange={(next) => {
-                  field.onChange(next);
-                  // Nobody is asked on a cold transfer, so no notes go until someone chooses Always.
-                  if (next === "cold" && getValues(`${path}.send_notes`) === "ask") {
-                    setValue(`${path}.send_notes`, "never", { shouldDirty: true });
-                  }
-                  clearErrors([`${path}.transfer`, `${path}.send_notes`]);
-                }}
-              />
-            )}
-          />
-
-          <div className="min-w-0">
-            <label id={`${id}-email-label`} htmlFor={`${id}-email`} className={OPTION_LABEL}>
-              Notes email
-            </label>
-            <Input
-              id={`${id}-email`}
-              aria-labelledby={`${id}-email-label ${rowLabelId}`}
-              type="email"
-              inputMode="email"
-              autoComplete="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              placeholder="team@company.com"
-              aria-invalid={!!emailError}
-              aria-describedby={describedBy(emailError && `${id}-email-error`)}
-              {...emailField}
-              onChange={(event) => {
-                const had = !!getValues(`${path}.notes_email`).trim();
-                const has = !!event.target.value.trim();
-                if (had && !has) {
-                  // No email, no notes, until it's typed again.
-                  sendBeforeClear.current = getValues(`${path}.send_notes`);
-                  setValue(`${path}.send_notes`, "never", { shouldDirty: true });
-                } else if (!had && has) {
-                  // The choice the row had before its email was cleared. A row that was on Never for want of an
-                  // email asks the colleague when it's warm, the spec's default. A cold row can't ask.
-                  const warm = getValues(`${path}.transfer`) === "warm";
-                  const next = sendBeforeClear.current ?? (warm ? "ask" : "never");
-                  sendBeforeClear.current = null;
-                  setValue(`${path}.send_notes`, next === "ask" && !warm ? "never" : next, { shouldDirty: true });
-                }
-                if (has !== had) clearErrors(`${path}.send_notes`);
-                return emailField.onChange(event);
-              }}
-            />
-            <FieldError id={`${id}-email-error`} className="mt-1">
-              {emailError}
-            </FieldError>
-          </div>
-
-          <Controller
-            control={control}
-            name={`${path}.send_notes`}
-            render={({ field }) => (
-              <Segmented
-                legend="Send notes"
-                labelledBy={rowLabelId}
-                name={`${id}-send-notes`}
-                // "Ask the colleague" is only for a warm transfer, where the receptionist asks.
-                choices={cold ? SEND_NOTES.filter((choice) => choice.value !== "ask") : SEND_NOTES}
-                value={field.value}
-                inputRef={field.ref}
-                disabled={!hasEmail}
-                invalid={!!sendError}
-                describedBy={describedBy(!hasEmail && `${id}-send-hint`, sendError && `${id}-send-error`)}
-                className="@min-[24rem]:col-span-2 @min-[40rem]:col-span-1"
+                describedBy={describedBy(HELP_ID, transferError && `${id}-transfer-error`, asked.length > 0 && `${id}-asked`)}
                 error={
                   <>
-                    {!hasEmail && (
-                      <p id={`${id}-send-hint`} className="mt-1 text-xs text-muted-foreground">
-                        Add a notes email first.
+                    <FieldError id={`${id}-transfer-error`}>{transferError}</FieldError>
+                    {asked.length > 0 && (
+                      <p id={`${id}-asked`} className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                        {asked.map((person) => person.name.trim()).join(", ")}: {ASK_ON_COLD} Change it in the Staff
+                        directory.
                       </p>
                     )}
-                    <FieldError id={`${id}-send-error`} className="mt-1">
-                      {sendError}
-                    </FieldError>
                   </>
                 }
                 onChange={(next) => {
                   field.onChange(next);
-                  clearErrors(`${path}.send_notes`);
+                  clearErrors(`${path}.transfer`);
                 }}
               />
             )}
           />
+
         </div>
       </div>
       {/* Last in the row, so Tab reaches it after the department's settings. Stacked, it sits at the top right,

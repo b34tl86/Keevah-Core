@@ -8,6 +8,7 @@ import { can, type Capability } from "@/lib/capabilities";
 import type {
   DepartmentOptions,
   Me,
+  SendNotes,
   StaffMember,
   Tenant,
   TenantUpdate,
@@ -390,41 +391,46 @@ export function normaliseDepartmentName(value: string): string {
   return value.trim().toLowerCase().replace(/\s+/g, "_");
 }
 
-/** One department in the form: its name and extension, and how it takes a transfer (notes_email "" for none). */
-export type DepartmentRow = { name: string; extension: string } & Omit<DepartmentOptions, "notes_email" | "ring"> & {
-  notes_email: string;
-  ring: "department" | "fallback";
-};
+/** One department in the form: its name and extension, and how it takes a transfer. Call notes are set per person
+ * in the staff directory (#74). */
+export type DepartmentRow = { name: string; extension: string; transfer: DepartmentOptions["transfer"]; ring: "department" | "fallback" };
 type DepartmentField = keyof DepartmentRow;
 /** In page order: the fields of one department row. */
-const ROW_FIELDS = ["name", "extension", "ring", "transfer", "notes_email", "send_notes"] as const satisfies DepartmentField[];
-const OPTION_FIELDS = new Set<string>(["ring", "transfer", "notes_email", "send_notes"]);
+const ROW_FIELDS = ["name", "extension", "ring", "transfer"] as const satisfies DepartmentField[];
+const OPTION_FIELDS = new Set<string>(["ring", "transfer"]);
 
-/** A department with no options saved takes a warm transfer, with no notes email and no notes (as the API). */
+/** A department with no options saved takes a warm transfer and rings its own extension (as the API). */
 export function departmentRow(name = "", extension = "", options?: DepartmentOptions): DepartmentRow {
   return {
     name,
     extension,
     transfer: options?.transfer ?? "warm",
-    notes_email: options?.notes_email ?? "",
-    send_notes: options?.send_notes ?? "never",
     ring: options?.ring ?? "department",
   };
 }
 
-export const isBlankRow = (row: DepartmentRow) => !row.name.trim() && !row.extension.trim() && !row.notes_email.trim();
+export const isBlankRow = (row: DepartmentRow) => !row.name.trim() && !row.extension.trim();
 
-/** One person in the form (department "" for none). */
-export type StaffRow = { name: string; extension: string; department: string; email: string };
+/** One person in the form (department "" for none). send_notes: their call notes (#74). */
+export type StaffRow = { name: string; extension: string; department: string; email: string; send_notes: SendNotes };
 type StaffField = keyof StaffRow;
-const STAFF_FIELDS = ["name", "extension", "department", "email"] as const satisfies StaffField[];
+const STAFF_FIELDS = ["name", "extension", "department", "email", "send_notes"] as const satisfies StaffField[];
 
-export const staffRow = (name = "", extension = "", department = "", email = ""): StaffRow => ({
+export const staffRow = (name = "", extension = "", department = "", email = "", send_notes: SendNotes = "never"): StaffRow => ({
   name,
   extension,
   department,
   email,
+  send_notes,
 });
+
+/** What Send notes says, in the form and in the CSV file. */
+export const SEND_NOTES_LABELS: Record<SendNotes, string> = {
+  never: "Never",
+  always: "Always",
+  ask: "Ask them",
+};
+export const NOTES_NEED_EMAIL = "Add an email to send them call notes.";
 
 /** The longest email address the API takes (backend/schemas/tenant.py). */
 export const STAFF_EMAIL_MAX = 254;
@@ -438,7 +444,10 @@ export const isBlankStaffRow = (row: StaffRow) => !row.name.trim() && !row.exten
 export const staffKey = (name: string) => tidyName(name).toLowerCase();
 
 const staffRows = z
-  .array(z.object({ name: z.string(), extension: z.string(), department: z.string(), email: z.string() }))
+  .array(z.object({
+    name: z.string(), extension: z.string(), department: z.string(), email: z.string(),
+    send_notes: z.enum(["never", "always", "ask"]),
+  }))
   .superRefine((rows, ctx) => {
   const seen = new Set<string>();
   const emails = new Map<string, string>(); // address (any case) -> the first person using it
@@ -475,6 +484,8 @@ const staffRows = z
       } else {
         emails.set(staffEmailKey(email), name || "someone else");
       }
+    } else if (row.send_notes !== "never") {
+      ctx.addIssue({ code: "custom", path: [i, "email"], message: NOTES_NEED_EMAIL });
     }
   });
   if (filled > MAX_STAFF) ctx.addIssue({ code: "custom", message: `Up to ${MAX_STAFF} people.` });
@@ -566,8 +577,6 @@ const departmentRows = z
       name: z.string(),
       extension: z.string(),
       transfer: z.enum(["cold", "warm"]),
-      notes_email: z.string(),
-      send_notes: z.enum(["always", "ask", "never"]),
       ring: z.enum(["department", "fallback"]),
     }),
   )
@@ -595,10 +604,6 @@ const departmentRows = z
         ctx.addIssue({ code: "custom", path: [i, "extension"], message: "Enter an extension." });
       } else if (!EXTENSION_RE.test(extension)) {
         ctx.addIssue({ code: "custom", path: [i, "extension"], message: "Use digits only, up to 15." });
-      }
-      const email = row.notes_email.trim();
-      if (email && !z.string().email().safeParse(email).success) {
-        ctx.addIssue({ code: "custom", path: [i, "notes_email"], message: "Enter a valid email address." });
       }
     });
     if (filled > MAX_DEPARTMENTS) {
@@ -752,6 +757,11 @@ export function makeSchema(isSuper: boolean) {
     path: ["outside_line_prefix"],
     // Checked even while another field is wrong, so every problem shows at once.
     when: () => true,
+  }).superRefine((v, ctx) => {
+    // Call notes (#74): nobody is asked on a cold transfer, so a person set to Ask can't be in a cold department.
+    for (const i of askInColdDepartment(v.departments, v.staff)) {
+      ctx.addIssue({ code: "custom", path: ["staff", i, "send_notes"], message: ASK_ON_COLD });
+    }
   }).refine((v) => Number(v.wait_red_seconds) > Number(v.wait_amber_seconds), {
     message: "Red has to come after amber.",
     path: ["wait_red_seconds"],
@@ -826,7 +836,7 @@ export function valuesFrom(tenant: Tenant): SettingsValues {
     departments: Object.entries(tenant.department_extensions ?? {}).map(([name, extension]) =>
       departmentRow(name, extension, tenant.department_options?.[name]),
     ),
-    staff: (tenant.staff_directory ?? []).map((p) => staffRow(p.name, p.extension, p.department ?? "", p.email ?? "")),
+    staff: (tenant.staff_directory ?? []).map((p) => staffRow(p.name, p.extension, p.department ?? "", p.email ?? "", p.send_notes ?? "never")),
     staff_extension_length: tenant.staff_extension_length ? String(tenant.staff_extension_length) : "",
     staff_strip_prefixes: (tenant.staff_strip_prefixes ?? []).join(", "),
     staff_match_caller_name: tenant.staff_match_caller_name ?? false,
@@ -845,24 +855,25 @@ export function departmentsDict(rows: DepartmentRow[]): Record<string, string> {
 }
 
 /**
- * Each department's options under its saved name. A department left as a new one starts (warm, no email, no notes)
+ * Each department's options under its saved name. A department left as a new one starts (warm, its own extension)
  * is left out, as the API reads a missing one, so an organisation that never changed them saves none.
  */
 export function departmentOptionsDict(rows: DepartmentRow[]): Record<string, DepartmentOptions> {
   const out: Record<string, DepartmentOptions> = {};
   for (const row of rows) {
     if (isBlankRow(row)) continue;
-    const notes_email = row.notes_email.trim() || null;
-    if (row.transfer === "warm" && !notes_email && row.send_notes === "never" && row.ring === "department") continue;
-    out[normaliseDepartmentName(row.name)] = {
-      transfer: row.transfer,
-      notes_email,
-      send_notes: row.send_notes,
-      ring: row.ring,
-    };
+    if (row.transfer === "warm" && row.ring === "department") continue;
+    out[normaliseDepartmentName(row.name)] = { transfer: row.transfer, ring: row.ring };
   }
   return out;
 }
+
+/** People set to be asked about notes whose department now puts calls straight through: nobody would ask them. */
+export function askInColdDepartment(departments: DepartmentRow[], staff: StaffRow[]): number[] {
+  const cold = new Set(departments.filter((row) => !isBlankRow(row) && row.transfer === "cold").map((row) => normaliseDepartmentName(row.name)));
+  return staff.flatMap((row, i) => (!isBlankStaffRow(row) && row.send_notes === "ask" && cold.has(row.department) ? [i] : []));
+}
+export const ASK_ON_COLD = "Their department puts calls straight through, so nobody would ask them. Choose Always or Never.";
 
 /** The people to save: blank rows dropped, names tidied, no department as null. */
 export function staffList(rows: StaffRow[]): StaffMember[] {
@@ -874,6 +885,7 @@ export function staffList(rows: StaffRow[]): StaffMember[] {
       extension: row.extension.trim(),
       department: row.department || null,
       email: row.email.trim() || null,
+      send_notes: row.send_notes,
     }));
 }
 
@@ -1250,6 +1262,8 @@ function rowIndex(rows: DepartmentRow[], test: (row: DepartmentRow) => boolean):
 }
 
 const NO_DEPARTMENT = /^There's no department called (.+)\.$/;
+const NEEDS_EMAIL = /^Add an email for (.+) before sending them call notes\.$/;
+const CANT_ASK = /^(.+) can't be asked about notes: /;
 
 /**
  * The field a department rule's 422 is about. The API names no field for these (backend/schemas/tenant.py
@@ -1260,12 +1274,6 @@ export function departmentProblemPath(message: string, values: SettingsValues): 
     const index = rowIndex(values.departments, test);
     return index === null ? null : `departments.${index}.${field}`;
   };
-  if (message === "Choose a notes email before sending notes.") {
-    return at("notes_email", (row) => row.send_notes !== "never" && !row.notes_email.trim());
-  }
-  if (message === "A cold transfer can't ask the colleague.") {
-    return at("send_notes", (row) => row.transfer === "cold" && row.send_notes === "ask");
-  }
   const name = NO_DEPARTMENT.exec(message)?.[1];
   return name ? at("name", (row) => normaliseDepartmentName(row.name) === name) : null;
 }
@@ -1290,6 +1298,12 @@ function staffTarget(message: string, values: SettingsValues): { index: number; 
   if (missing) {
     const index = values.staff.findIndex((row) => !isBlankStaffRow(row) && row.department === missing);
     return index < 0 ? null : { index, field: "department" };
+  }
+  // Call notes (#74): backend/schemas/tenant.py staff_notes_problem names the person.
+  const named = NEEDS_EMAIL.exec(message)?.[1] ?? CANT_ASK.exec(message)?.[1];
+  if (named) {
+    const index = values.staff.findIndex((row) => !isBlankStaffRow(row) && staffKey(row.name) === staffKey(named));
+    return index < 0 ? null : { index, field: NEEDS_EMAIL.test(message) ? "email" : "send_notes" };
   }
   return null;
 }

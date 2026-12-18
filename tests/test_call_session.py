@@ -692,6 +692,8 @@ async def test_accept_bridges_and_records_attempt(send_notes, wants_notes, notes
     payload = await asyncio.wait_for(task, 3)
 
     attempt = {"department": "billing", "style": "warm", "outcome": "accepted", "notes_due": notes_due}
+    if send_notes == "ask":
+        attempt["notes_yes"] = wants_notes  # the answer goes to the backend: it sends to people set to ask (#74)
     assert at_bridge == [(False, "1001", "transferred", [attempt])]
     assert transfer_result(bridge) == {"transferring": True, "instructions": CHECKING_WORDS}
     (consult,) = session.consults.opened.values()
@@ -1992,11 +1994,12 @@ async def test_a_caller_is_put_through_to_a_person_by_name():
 
 
 async def test_a_person_follows_their_departments_cold_setting():
+    """Cold, as their department is; their notes are their own Send notes (#74), not the department's."""
     bridge = FakeBridge()
     transferer = FakeTransferer()
     session, _reader, _ = build(bridge, transferer=transferer)
-    with_options(session, billing={"transfer": "cold", "send_notes": "always"})
-    with_john(session)
+    with_options(session, billing={"transfer": "cold", "send_notes": "never"})
+    with_john(session, send_notes="always")
     task = asyncio.create_task(session.run())
     bridge.tool("transfer_to_person", person="John Smith")
     payload = await asyncio.wait_for(task, 3)
@@ -2963,3 +2966,45 @@ async def test_a_department_set_to_ring_the_fallback_rings_its_own_phone_when_th
     bridge.tool("request_warm_transfer", department="billing", reason="Invoice")
     await asyncio.wait_for(task, 3)
     assert transferer.cold_calls == [(CHANNEL, "1001")]
+
+
+@pytest.mark.parametrize("own,department,wants_notes,notes_due,notes_yes", [
+    ("never", "always", True, False, None),  # the department's people are set to get notes: not the person asked for
+    ("always", "never", False, True, None),
+    ("ask", "never", True, True, True),
+    ("ask", "always", False, False, False)])
+async def test_a_persons_notes_follow_their_own_send_notes(own, department, wants_notes, notes_due, notes_yes):
+    """#74: notes for someone the caller asked for by name go by that person's own Send notes, and they are asked
+    only when theirs is Ask."""
+    bridge = FakeBridge()
+    transferer = FakeTransferer(ring_seconds=0.05, decision="accepted", wants_notes=wants_notes)
+    session, reader, _writer = build(bridge, transferer=transferer)
+    with_options(session, billing={"transfer": "warm", "send_notes": department, "ask_notes": False})
+    with_john(session, send_notes=own)
+    transferer.on_bridge = reader.feed_eof
+    task = asyncio.create_task(session.run())
+    bridge.tool("transfer_to_person", person="John Smith")
+    payload = await asyncio.wait_for(task, 3)
+    (consult,) = session.consults.opened.values()
+    assert consult.ask_notes is (own == "ask")
+    attempt = {"department": "billing", "person": "John Smith", "style": "warm", "outcome": "accepted",
+               "notes_due": notes_due}
+    if notes_yes is not None:
+        attempt["notes_yes"] = notes_yes
+    assert payload["transfer_attempts"] == [attempt]
+
+
+async def test_a_department_with_people_on_always_and_ask_still_asks_whoever_answers():
+    """#74: some in the department get every call's notes, others only when the colleague says yes: both happen."""
+    bridge = FakeBridge()
+    transferer = FakeTransferer(ring_seconds=0.05, decision="accepted", wants_notes=True)
+    session, reader, _writer = build(bridge, transferer=transferer)
+    with_options(session, billing={"transfer": "warm", "send_notes": "always", "ask_notes": True})
+    transferer.on_bridge = reader.feed_eof
+    task = asyncio.create_task(session.run())
+    bridge.tool("request_warm_transfer", department="billing", reason="Invoice")
+    payload = await asyncio.wait_for(task, 3)
+    (consult,) = session.consults.opened.values()
+    assert consult.ask_notes is True
+    assert payload["transfer_attempts"] == [{"department": "billing", "style": "warm", "outcome": "accepted",
+                                             "notes_due": True, "notes_yes": True}]

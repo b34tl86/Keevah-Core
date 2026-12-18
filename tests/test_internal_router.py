@@ -180,7 +180,7 @@ def test_the_config_carries_the_staff_list(client, db, tenant):
     tenant.staff_directory = [{"name": "John Smith", "extension": "1023", "department": "billing"}]
     db.commit()
     assert client.get(f"/internal/config/{tenant.id}", headers=SECRET).json()["staff_directory"] == [
-        {"name": "John Smith", "extension": "1023", "department": "billing"}]
+        {"name": "John Smith", "extension": "1023", "department": "billing", "send_notes": "never"}]
 
 
 def test_config_reports_has_knowledge(client, db, tenant):

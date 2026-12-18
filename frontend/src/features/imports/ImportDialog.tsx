@@ -30,8 +30,8 @@ const STATUS_CLASS: Record<RowStatus, string> = {
 };
 
 const IMPORT_COLUMNS: Record<ImportList, { title: string; columns: string[] }> = {
-  departments: { title: "Upload departments", columns: ["Name", "Extension", "Transfer", "Notes email"] },
-  staff: { title: "Upload staff directory", columns: ["Name", "Extension", "Department", "Email"] },
+  departments: { title: "Upload departments", columns: ["Name", "Extension", "Transfer"] },
+  staff: { title: "Upload staff directory", columns: ["Name", "Extension", "Department", "Email", "Send notes"] },
   members: { title: "Upload members", columns: ["Name", "Email", "Role", "Extension", "Departments"] },
 };
 
@@ -210,6 +210,7 @@ function ImportBody({
             <p role="status" className="text-sm font-medium">
               {summary(result)}
             </p>
+            {result.notice && <p className="text-sm text-muted-foreground">{result.notice}</p>}
             <ListToolbar controls={controls} searchLabel="Find a row" noun="rows" />
             <div className="max-h-80 overflow-auto rounded-lg border">
               <Table>

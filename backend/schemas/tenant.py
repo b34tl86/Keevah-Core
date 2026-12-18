@@ -39,16 +39,22 @@ class DepartmentOptions(BaseModel):
     model_config = STRICT_INPUT
 
     transfer: Literal["cold", "warm"] = "warm"
-    notes_email: EmailStr | None = None
-    send_notes: Literal["always", "ask", "never"] = "never"
     ring: Literal["department", "fallback"] = "department"  # whose phone rings: its own extension, or the fallback
+    # Call notes moved to each person on the staff directory (#74): Send notes is theirs, not the department's.
 
-    @field_validator("notes_email", mode="before")
-    @classmethod
-    def _empty_str_to_none(cls, v: object) -> object:
-        if isinstance(v, str) and not v.strip():
-            return None
-        return v
+
+class DepartmentOptionsOut(BaseModel):
+    """A department's options as the API shows them; what's stored may hold more (services/transfer_notes.py)."""
+    transfer: Literal["cold", "warm"] = "warm"
+    ring: Literal["department", "fallback"] = "department"
+
+
+class NotesToSort(BaseModel):
+    """A department's notes address from before #74 that matches nobody on the staff directory: it still gets the
+    department's notes until an admin gives that address to someone on the staff directory, or stops it."""
+    department: str
+    email: str
+    send_notes: Literal["always", "ask", "never"]
 
 
 DepartmentOptionsMap = Annotated[dict[DepartmentKey, DepartmentOptions], Field(max_length=50)]
@@ -59,16 +65,13 @@ def department_options_problem(options: dict, departments: dict, fallback: str =
     for name, option in options.items():
         if name not in departments:
             return f"There's no department called {name}."
-        if option["send_notes"] != "never" and not option["notes_email"]:
-            return "Choose a notes email before sending notes."
-        if option["transfer"] == "cold" and option["send_notes"] == "ask":
-            return "A cold transfer can't ask the colleague."
         if option.get("ring") == "fallback" and not (fallback or "").strip():
             return "Set a fallback extension before sending a department's calls there."
     return None
 
 
 STAFF_EMAIL_MAX = 254
+SendNotes = Literal["never", "always", "ask"]
 
 
 def _tidy_staff_email(value: object) -> object:
@@ -88,6 +91,8 @@ class StaffMember(BaseModel):
     extension: Extension
     department: DepartmentKey | None = None
     email: Annotated[EmailStr | None, BeforeValidator(_tidy_staff_email)] = None
+    # Their call notes (#74): never, after every call put through to them or their department, or when asked.
+    send_notes: SendNotes = "never"
 
 
 STAFF_MAX = 200
@@ -104,6 +109,12 @@ class StaffEntry(BaseModel):
     extension: str
     department: str | None = None
     email: str | None = None
+    send_notes: str = "never"
+
+    @field_validator("send_notes", mode="before")
+    @classmethod
+    def _as_it_acts(cls, v: object) -> str:
+        return v if v in ("never", "always", "ask") else "never"
 
 
 def staff_directory_problem(staff: list[dict], departments: dict[str, str]) -> str | None:
@@ -121,6 +132,20 @@ def staff_directory_problem(staff: list[dict], departments: dict[str, str]) -> s
             emails[email.casefold()] = person["name"]
         if person["department"] is not None and person["department"] not in departments:
             return f"There's no department called {person['department']}."
+    return None
+
+
+def staff_notes_problem(staff: list[dict], options: dict) -> str | None:
+    """Why these people's Send notes can't be saved with these department options (#74); None when they can. Always
+    and Ask need the person's own email; Ask can't be on a cold transfer, where nobody is asked."""
+    for person in staff:
+        send = person.get("send_notes") or "never"
+        if send != "never" and not person.get("email"):
+            return f"Add an email for {person['name']} before sending them call notes."
+        option = options.get(person.get("department")) if person.get("department") else None
+        if send == "ask" and isinstance(option, dict) and option.get("transfer") == "cold":
+            return (f"{person['name']} can't be asked about notes: {person['department'].replace('_', ' ')} puts "
+                    "calls straight through, so nobody is asked. Choose Always or Never.")
     return None
 
 
@@ -336,6 +361,8 @@ class TenantUpdate(BaseModel):
     department_extensions: Departments | None = None
     department_options: DepartmentOptionsMap | None = None
     staff_directory: StaffDirectory | None = None
+    # Departments whose notes address from before #74 should stop getting notes (Settings → Departments).
+    stop_department_notes: Annotated[list[DepartmentKey], Field(max_length=50)] | None = None
     staff_extension_length: StaffExtensionLength | None = None  # null: the caller ID must be the extension itself
     staff_strip_prefixes: StaffPrefixes | None = None
     staff_match_caller_name: bool | None = None
@@ -438,8 +465,10 @@ class TenantOut(BaseModel):
     wait_red_seconds: int = 60
     ai_fallback_extension: str
     department_extensions: dict[str, str]
-    department_options: dict[str, DepartmentOptions] = Field(default_factory=dict)
+    department_options: dict[str, DepartmentOptionsOut] = Field(default_factory=dict)
     staff_directory: list[StaffEntry] = Field(default_factory=list)
+    # Departments still sending notes to an address from before #74 that matches nobody (settings.view only).
+    notes_to_sort: list[NotesToSort] = Field(default_factory=list)
     staff_extension_length: int | None = None
     staff_strip_prefixes: list[str] = Field(default_factory=list)
     staff_match_caller_name: bool = False

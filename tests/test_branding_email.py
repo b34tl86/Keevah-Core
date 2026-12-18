@@ -134,10 +134,10 @@ def test_a_member_share_is_branded(db, tenant, outbox):
 
 def test_department_notes_are_branded(db, tenant, outbox):
     brand_tenant(db, tenant)
-    tenant.department_options = {"billing": {"notes_email": "bill@x.test", "send_notes": "always"}}
+    tenant.department_options = {"billing": {"notes_email": "bill@x.test", "send_notes": "always"}}  # before #74
     call = make_call_log(db, tenant)
     db.commit()
-    email_service.send_department_notes_job(tenant.id, call.id, "billing", db_engine=db.get_bind())
+    email_service.send_transfer_notes_job(tenant.id, call.id, [("billing", None, False)], db_engine=db.get_bind())
     assert outbox and "cid:brand-logo" in outbox[0]["html"] and outbox[0]["images"]
 
 
