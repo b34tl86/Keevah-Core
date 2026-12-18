@@ -62,6 +62,8 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 ACCEPTED, DECLINED, NO_ANSWER = "accepted", "declined", "no_answer"
+NOT_ANSWERED_YET = ("You haven't heard their answer yet. Ask: \"Can you take the call?\" Then stop speaking and wait "
+                    "for them to answer. Call report_decision only after they have said yes or no.")
 DECISION_TOOL = "report_decision"
 DEFAULT_VOICE = "Aoede"
 CONNECT_TRIES = 2  # the leg's Live session: a busy Gemini is tried once more (see ConsultSession._connect)
@@ -272,7 +274,7 @@ def build_consult_instruction(organisation: str, receptionist_name: str | None, 
 - If you hear nothing, stay silent; the call ends by itself.
 
 ## Once a person answers
-- In one or two short sentences, say who is calling, where from and why{", and that it's urgent" if urgent else ""}.{remind} Then ask: "{question}"
+- In one or two short sentences, say who is calling, where from and why{", and that it's urgent" if urgent else ""}.{remind} Then ask: "{question}" and stop speaking: wait for their answer. Never report a yes they haven't said.
 - If the colleague asks who it is, answer from the details below: the name, or what the number is saved as, or else the number. Never say you don't know when one of them is there.
 - {yes} "No", "I'm busy" or "not now" is a no.
 - If the answer is unclear, ask once more. If it's still unclear, treat it as a no.
@@ -354,12 +356,15 @@ class ConsultSession:
         self._last_model_audio = 0.0
         self._last_played = 0.0  # when the last frame of Keeva's voice went to the colleague
         self._line_heard_at = 0.0  # when the colleague's line last carried sound loud enough to be speech
+        self._early_yeses = 0  # yeses reported before the colleague had answered Keeva's question
+        self._words_before_asking = 0  # the colleague's transcribed words when Keeva started asking
         self._out_levels: deque[tuple[float, int]] = deque()
         self._echo_ratio = 10 ** (-timing.echo_margin_db / 20)
 
     async def run(self) -> ConsultResult:
         answered = time.monotonic()  # the colleague's audio has just connected: their clocks start now
         tasks: list[asyncio.Task] = []
+        self._later_tasks: list[asyncio.Task] = []  # decision waits started after an early yes
         result = None
         try:
             # Started before the Gemini connection, and independent of it: Asterisk's AudioSocket() ends a leg
@@ -403,6 +408,7 @@ class ConsultSession:
         finally:
             final = result or ConsultResult(DECLINED if self._person else NO_ANSWER)  # e.g. the service shutting down
             self.consult.settle(final)
+            tasks += self._later_tasks
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
@@ -447,7 +453,15 @@ class ConsultSession:
                     return ConsultResult(NO_ANSWER), None
                 call = decision.result() if decision in done and not decision.exception() else None
                 if call is not None:
-                    return self._reported(call.args), call
+                    result = self._reported(call.args)
+                    if result is not None:
+                        return result, call
+                    # A yes nobody gave: she hasn't heard an answer to her question. Ask, and wait for the next report.
+                    with suppress(Exception):
+                        await self.bridge.send_tool_result(call, {"ok": False, "next_step": NOT_ANSWERED_YET})
+                    decision = asyncio.create_task(self._next_decision(), name="consult-tools")
+                    self._later_tasks.append(decision)
+                    continue
                 if done:  # the colleague hung up, the AI dropped out, or the caller's side is done
                     return self._undecided(), None
                 now = time.monotonic()
@@ -464,7 +478,7 @@ class ConsultSession:
         finally:
             closed.cancel()
 
-    def _reported(self, args: dict) -> ConsultResult:
+    def _reported(self, args: dict) -> ConsultResult | None:
         """report_decision's answers, taken strictly: only a real true counts, and a yes only from a person heard."""
         if args.get("person") is not True or not self._person:
             self._person = self.consult.person_heard = False  # the model's judgement: a recording, not a person
@@ -475,7 +489,21 @@ class ConsultSession:
             log.warning("Call %s: a yes was reported before the colleague was asked; counted as declined",
                         self.consult.call_uuid)
             return ConsultResult(DECLINED)
+        if not self._answered_since_keeva_spoke():
+            # The model said yes, but the colleague has said nothing since Keeva started asking: it can't be their answer to "Can you take the call?". Once she's told to ask; a second time is a no.
+            self._early_yeses += 1
+            log.warning("Call %s: a yes was reported with no answer from the colleague after Keeva spoke (%d)",
+                        self.consult.call_uuid, self._early_yeses)
+            return None if self._early_yeses == 1 else ConsultResult(DECLINED)
         return ConsultResult(ACCEPTED, wants_notes=self.consult.ask_notes and args.get("wants_notes") is True)
+
+    def _answered_since_keeva_spoke(self) -> bool:
+        """The colleague has said something since Keeva started telling them who's calling and asking: only that can be
+        their answer. (Their greeting was all in before she started; see _line_settled.)"""
+        return len(self._colleague_words()) > self._words_before_asking
+
+    def _colleague_words(self) -> list[str]:
+        return [t["text"] for t in self.bridge.transcripts if t["speaker"] == "caller" and re.search(r"\w", t["text"])]
 
     def _undecided(self) -> ConsultResult:
         return ConsultResult(DECLINED if self._person else NO_ANSWER)
@@ -503,6 +531,7 @@ class ConsultSession:
             self._person = self.consult.person_heard = True
         if self._person and not self._spoke and self._reply_done and self._held and self._line_settled():
             self._spoke = True
+            self._words_before_asking = len(self._colleague_words())
             self._outbuf.extend(self._held)
             self._held.clear()
 
