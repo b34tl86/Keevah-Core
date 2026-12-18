@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.31.3] - 2026-12-18
+
+A warm transfer waits for the colleague's own yes.
+
 ### Fixed
 
 - **A warm transfer waits for the colleague's yes.** Keeva could put the caller through after telling the colleague who was calling, without the colleague having said yes: the AI reported a yes, and the check only made sure she had started speaking. Now a yes counts only when the colleague has said something after she started telling them about the caller. A yes reported before that makes her ask "Can you take the call?" and wait; a second one counts as a no. Her instructions on the colleague's call also say to stop and wait for the answer.
