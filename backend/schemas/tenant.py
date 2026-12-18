@@ -285,6 +285,9 @@ class TenantCreate(BaseModel):
 
 ReturnCallWindow = Literal[24, 48, 72]  # hours a missed outbound call can be returned within (#58)
 MeetingPeople = Annotated[int, Field(ge=3, le=10)]  # most people in one meeting (#57)
+RecordingKeepDays = Literal[30, 90, 180, 365] | None  # how long a call recording is kept; null: until deleted (#32)
+
+
 def _notes_minutes(value: int) -> int:
     if value != 0 and not 10 <= value <= 60:
         raise ValueError("Use 10 to 60 minutes, or 0 for until the meeting ends.")
@@ -341,6 +344,11 @@ class TenantUpdate(BaseModel):
     meetings_enabled: bool | None = None
     meetings_max_people: MeetingPeople | None = None
     meetings_notes_minutes: MeetingNotesMinutes | None = None
+    # Call recording (#32); recordings.manage. keep_days null: kept until deleted.
+    call_recording_enabled: bool | None = None
+    call_recording_keep_days: RecordingKeepDays = None
+    call_recording_excluded_departments: list[str] | None = Field(None, max_length=50)
+    call_recording_in_backups: bool | None = None
     frustration_detection: bool | None = None
     frustration_action: FrustrationAction | None = None
     press_zero_enabled: bool | None = None
@@ -446,6 +454,10 @@ class TenantOut(BaseModel):
     meetings_enabled: bool = False
     meetings_max_people: int = 6
     meetings_notes_minutes: int = 60
+    call_recording_enabled: bool = False
+    call_recording_keep_days: int | None = None
+    call_recording_excluded_departments: list[str] = Field(default_factory=list)
+    call_recording_in_backups: bool = True
     # Notice frustrated callers (issue #42), and what Keeva does then.
     frustration_detection: bool = True
     frustration_action: str = "offer"

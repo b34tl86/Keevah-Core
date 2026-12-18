@@ -37,6 +37,7 @@ from backend.routers import (
     members,
     password_reset,
     public_api,
+    recordings,
     report_schedules,
     report_templates,
     reports,
@@ -56,6 +57,7 @@ from backend.services import (
     asterisk_config,
     brand_fonts,
     call_facts,
+    call_recording,
     call_tally,
     caller_numbers,
     contacts_caps_backfill,
@@ -100,6 +102,9 @@ async def lifespan(_app: FastAPI):
         backup_restore.report_outcome(db)  # a restore the helper finished: audited in the restored database
     identity.server_id()  # made on first start, kept in the identity folder (never backed up)
     scheduler.add(Job("retention", lambda: purge_once(SessionLocal), every=timedelta(hours=1)))
+    # Call recordings past their organisation's keep days, and files no call links to any more (#32).
+    scheduler.add(Job("recording_retention", lambda: call_recording.purge_expired(SessionLocal),
+                      every=timedelta(days=1)))
     alert_engine = AlertEngine(SessionLocal)
     for job in monitors.jobs(alert_engine, SessionLocal):
         scheduler.add(job)
@@ -209,6 +214,7 @@ def create_app() -> FastAPI:
     app.include_router(roles.router)
     app.include_router(voices.router)
     app.include_router(call_logs.router)
+    app.include_router(recordings.router)
     app.include_router(internal.router)
     app.include_router(internal_booking.router)
     app.include_router(dashboard.router)

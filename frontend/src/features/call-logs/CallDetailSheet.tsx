@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LinkIcon, MailIcon, SearchXIcon, UsersIcon } from "lucide-react";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useHref, useLocation, useNavigate, useOutletContext, useParams } from "react-router";
 import { toast } from "sonner";
 import { cn } from "cn";
@@ -25,13 +25,14 @@ import { callReasonLabel } from "@/lib/callReasons";
 import { errorMessage, isStatus } from "@/lib/errors";
 import { formatClock, formatDateTimeWithZone, formatDuration, formatTime, humanize } from "@/lib/format";
 import { can } from "@/lib/capabilities";
-import type { CallLogDetail, MeetingRecord, SecurityFlag, TranscriptEntry } from "@/types/api";
+import type { CallLogDetail, CallRecording, MeetingRecord, SecurityFlag, TranscriptEntry } from "@/types/api";
 import { callLogKeys, callLogQuery, markReturned, resendSummary } from "./api";
 import { callBackNumber } from "./call-back";
 import { useMarkReturned } from "./use-mark-returned";
 import { meetingEmailLine, meetingEndLine, meetingNotesLine, meetingPersonKind, meetingPersonLine, returnCallLine, TRANSCRIPT_HIDDEN } from "./copy";
 import type { CallLogsOutletContext } from "./CallLogsPage";
 import { spokenBadge } from "./language";
+import { RecordingActions, RecordingPlayer } from "./RecordingPlayer";
 import { ShareCallDialog } from "./ShareCallDialog";
 import { callerIdReceived, staffMatchDetail } from "./staff-match";
 import { transferLine } from "./transfers";
@@ -145,7 +146,7 @@ function CallDetailSkeleton() {
   return (
     <div aria-busy="true" className="flex min-h-0 flex-1 flex-col">
       <SheetHeader className="border-b pr-12">
-        <SheetTitle className="sr-only">Loading call details</SheetTitle>
+        <SheetTitle tabIndex={-1} className="sr-only">Loading call details</SheetTitle>
         <SheetDescription className="sr-only">Loading…</SheetDescription>
         <div aria-hidden="true" className="space-y-2">
           <Skeleton className="h-6 w-48" />
@@ -191,6 +192,27 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
       {call.caller_id && <PhoneNumber value={call.caller_id} />}
     </>
   );
+  const audioRef = useRef<HTMLAudioElement>(null);
+  // The audio and its file need both: the transcript's right is checked with the recording's.
+  const canListen = can(user, "recordings.listen") && can(user, "calls.transcripts");
+  const recording = call.recording ? (
+    <RecordingSection
+      call={call}
+      recording={call.recording}
+      canListen={canListen}
+      audioRef={audioRef}
+      can={{ download: can(user, "recordings.download") && can(user, "calls.transcripts"), delete: can(user, "recordings.delete") }}
+    />
+  ) : null;
+  const seek =
+    call.recording?.state === "recorded" && canListen
+      ? (ms: number) => {
+          const audio = audioRef.current;
+          if (!audio) return;
+          audio.currentTime = ms / 1000;
+          void audio.play?.()?.catch(() => undefined);
+        }
+      : undefined;
   const actionItems = call.action_items?.filter((item) => item.trim()) ?? [];
   const transfers = transferLine(call);
 
@@ -274,7 +296,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
   ) : call.transcripts.length ? (
     <ol className="space-y-3">
       {call.transcripts.map((turn, i) => (
-        <TranscriptTurn key={i} turn={turn} receptionist={call.receptionist_name} />
+        <TranscriptTurn key={i} turn={turn} receptionist={call.receptionist_name} onSeek={seek} />
       ))}
     </ol>
   ) : (
@@ -308,7 +330,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
       <>
         <SheetHeader className="gap-1 border-b pe-12">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <SheetTitle className="text-lg font-semibold wrap-break-word">{call.caller_name || "Unknown caller"}</SheetTitle>
+            <SheetTitle tabIndex={-1} className="text-lg font-semibold wrap-break-word">{call.caller_name || "Unknown caller"}</SheetTitle>
             <DispositionBadge value={call.disposition} />
             {call.is_test && <TestBadge />}
             {call.kind === "meeting" && <MeetingBadge />}
@@ -340,6 +362,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
           {message}
           {summary}
           {meeting}
+          {recording}
           {actions}
           <details>
             <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold">Transcript</summary>
@@ -367,7 +390,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
     <>
       <SheetHeader className="gap-1 border-b pr-12">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <SheetTitle className="text-lg font-semibold wrap-break-word">{call.caller_name || "Unknown caller"}</SheetTitle>
+          <SheetTitle tabIndex={-1} className="text-lg font-semibold wrap-break-word">{call.caller_name || "Unknown caller"}</SheetTitle>
           <DispositionBadge value={call.disposition} />
           {call.is_test && <TestBadge />}
             {call.kind === "meeting" && <MeetingBadge />}
@@ -399,6 +422,8 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
 
         {meeting}
 
+        {recording}
+
         {actions}
 
         {appointments}
@@ -411,10 +436,59 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
   );
 }
 
-function DetailSection({ title, children }: { title: string; children: ReactNode }) {
+/** What the call's recording says: a player to those who may listen, or why there is none. Nothing for a call that
+ * carries no word about one. */
+function RecordingSection({
+  call,
+  recording,
+  canListen,
+  can: allowed,
+  audioRef,
+}: {
+  call: CallLogDetail;
+  recording: CallRecording;
+  canListen: boolean;
+  can: { download: boolean; delete: boolean };
+  audioRef: RefObject<HTMLAudioElement | null>;
+}) {
+  if (recording.state === "not_recorded") {
+    return (
+      <DetailSection title="Recording" headingId="recording-heading">
+        <p className="text-muted-foreground">
+          Not recorded{recording.reason ? `: ${recording.reason}` : ""}
+        </p>
+      </DetailSection>
+    );
+  }
+  return (
+    <DetailSection title="Recording" headingId="recording-heading">
+      {canListen && recording.seconds !== null ? (
+        <RecordingPlayer callId={call.id} seconds={recording.seconds} can={allowed} audioRef={audioRef} />
+      ) : (
+        <>
+          <p className="text-muted-foreground">This call was recorded. You don't have access to listen to it.</p>
+          {(allowed.download || allowed.delete) && (
+            <RecordingActions callId={call.id} can={allowed} />
+          )}
+        </>
+      )}
+      {/* Kept, with a word about it (e.g. it stopped at the longest allowed, "too long"). */}
+      {recording.reason && <p className="text-muted-foreground">Note: {recording.reason}</p>}
+    </DetailSection>
+  );
+}
+
+function DetailSection({ title, children, headingId }: { title: string; children: ReactNode; headingId?: string }) {
   return (
     <section className="space-y-2">
-      <h3 className="text-sm font-semibold">{title}</h3>
+      <h3
+        id={headingId}
+        // A heading focus can be sent to (after a delete) says so with the app's usual ring.
+        tabIndex={headingId ? -1 : undefined}
+        className={cn("text-sm font-semibold", headingId && "rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50")}
+      >
+        {title}
+      </h3>
       {children}
     </section>
   );
@@ -466,13 +540,36 @@ function AskedForInstructions({ flags }: { flags: SecurityFlag[] }) {
 }
 
 /** One turn of the transcript. The receptionist speaks under the organisation's name for it ("Keeva"). */
-function TranscriptTurn({ turn, receptionist }: { turn: TranscriptEntry; receptionist: string | null }) {
+function TranscriptTurn({
+  turn,
+  receptionist,
+  onSeek,
+}: {
+  turn: TranscriptEntry;
+  receptionist: string | null;
+  /** With a recording to play: the time becomes a button that plays from here. */
+  onSeek?: (ms: number) => void;
+}) {
   const ai = turn.speaker === "ai";
+  const who = ai ? receptionist?.trim() || "Receptionist" : "Caller";
+  const time = formatClock(turn.timestamp_ms / 1000);
   return (
     <li className={cn("flex", ai ? "justify-start" : "justify-end")}>
       <div className={cn("max-w-[85%] min-w-0 rounded-lg px-3 py-2", ai ? "bg-muted" : "bg-primary/10")}>
         <p className="mb-0.5 text-xs font-medium text-muted-foreground">
-          {ai ? receptionist?.trim() || "Receptionist" : "Caller"} · {formatClock(turn.timestamp_ms / 1000)}
+          {who} ·{" "}
+          {onSeek ? (
+            <button
+              type="button"
+              className="rounded-sm underline underline-offset-2 hover:text-foreground"
+              aria-label={`Play from ${time}, ${who}`}
+              onClick={() => onSeek(turn.timestamp_ms)}
+            >
+              {time}
+            </button>
+          ) : (
+            time
+          )}
         </p>
         <p dir="auto" className="leading-relaxed whitespace-pre-wrap wrap-break-word">{turn.text}</p>
       </div>

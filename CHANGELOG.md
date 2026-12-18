@@ -6,6 +6,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.31.0] - 2026-12-18
+
+Keeva can record calls, so you can listen back.
+
+### Added
+
+- **Keeva can now record calls, so you can listen back.** Settings → Receptionist → **Call recording** has a **Record calls** box, off by default. Recording starts when the call starts, so the AI notice is part of it. Only the Keeva part of the call is recorded: the stretch after a transfer to a person or department is **not** recorded (that is tracked separately). A call that becomes a meeting keeps the recording of its Keeva part, before the meeting; nothing in the meeting itself is recorded, and neither are colleagues rung during a transfer or staff dial-out calls. Each recording is stereo, the caller on one side and Keeva on the other, and is kept for at most two hours of talk.
+- **Callers must be told.** Switching recording on is refused until the AI notice is on and says the call is recorded (the standard wording says only "transcribed", so reword it first), and while recording is on the notice can't be switched off or reworded to drop "recorded". The notice is judged on its own words, as callers hear it: an organisation or receptionist name with "Recording" in it doesn't count, nor does "not recorded". While recording is on, any save that would leave callers hearing the standard notice instead (clearing the receptionist name your wording uses, or a rename that makes it too long) is refused too, and a call is never recorded while the notice callers hear doesn't say so. It is also refused if the server has no `ffmpeg`.
+- **Who is recorded.** Callers on the "Don't record or transcribe this number" list are never recorded: no recording of their call is made at all. A department can be excluded: if the caller is put through to it, or it is noted on the call, what was recorded so far is thrown away and the call log says "Not recorded: an excluded department". The setting is read once when a call starts, so a change applies to the next call.
+- **How long they are kept.** **Keep recordings for** is 30, 90, 180 or 365 days, or until deleted (the default). A daily job deletes older recordings; the call log, summary and transcript stay.
+- **Listening back.** The call detail has a **Recording** player, and the time on each transcript line plays the recording from there. Four new permissions, none given to Managers, Receptionists or Staff: **Listen to recordings**, **Download recordings**, **Delete recordings** and **Manage recording settings**. Owners and Admins have all four, and a custom role can be given any of them. Listening and downloading also need the right to read transcripts, so nobody can hear a call whose words they can't read. Every play, download and delete is written to the audit log, and so is a change to the settings.
+- **Kept safe.** Recordings are encrypted on the server and never held unencrypted on disk. They go when their call log is deleted (data retention, a caller's erasure, Clear history) and with their organisation. System health shows a **Call recordings storage** line while any organisation records, with a warning when the disk is nearly full. **Include recordings in backups** is ticked by default; a restore replaces the recordings of only the organisations the backup holds.
+- Recording has not been checked on a real Asterisk line yet, so check a call on your own line before relying on it: that both sides are clear, the notice is heard first, that a transferred call still works and its recording stops at the transfer, and three things this release can't settle here: a staff member's dial-out PIN keyed in on a trunk that sends keypad tones in the audio (the caller's side is left out of the recording while a PIN is asked for and keyed in; check none of it is audible), playback in Safari on a Mac, iPhone or iPad (it may not play Ogg Opus; Download still works), and that "Play from" on the transcript can be off after Keeva's connection to Gemini was renewed during a long call (the transcript's times start again from 0 then).
+
+### Fixed
+
+- **The packaged app keeps recordings in its data folder.** `RECORDINGS_DIR` now defaults to a folder in the app's data folder, as the waiting audio does, so recordings never land inside the app itself.
+
 ## [1.30.6] - 2026-12-18
 
 Three more voices for the receptionist: Daro, Hali and Fola.

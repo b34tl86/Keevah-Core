@@ -130,6 +130,10 @@ def run_migrations(eng: Engine) -> None:
         _ensure_column(conn, "tenants", "meetings_enabled", "BOOLEAN NOT NULL DEFAULT 0")
         _ensure_column(conn, "tenants", "meetings_max_people", "INTEGER NOT NULL DEFAULT 6")
         _ensure_column(conn, "tenants", "meetings_notes_minutes", "INTEGER NOT NULL DEFAULT 60")
+        _ensure_column(conn, "tenants", "call_recording_enabled", "BOOLEAN NOT NULL DEFAULT 0")
+        _ensure_column(conn, "tenants", "call_recording_keep_days", "INTEGER")
+        _ensure_column(conn, "tenants", "call_recording_excluded_departments", "JSON NOT NULL DEFAULT '[]'")
+        _ensure_column(conn, "tenants", "call_recording_in_backups", "BOOLEAN NOT NULL DEFAULT 1")
         _ensure_column(conn, "call_logs", "return_call", "JSON")
         _ensure_column(conn, "call_logs", "return_call_matched", "BOOLEAN NOT NULL DEFAULT 0")
         _ensure_column(conn, "call_logs", "kind", "VARCHAR(10) NOT NULL DEFAULT 'call'")
@@ -251,6 +255,9 @@ def run_migrations(eng: Engine) -> None:
         # The caller's number in one form; filled and indexed later, in batches, by the caller-number job.
         _ensure_column(conn, "call_logs", "caller_e164", "VARCHAR(16)")
         _ensure_column(conn, "call_logs", "languages", "JSON")
+        for column, ddl in (("recording_name", "VARCHAR(64)"), ("recording_seconds", "INTEGER"),
+                            ("recording_note", "VARCHAR(120)")):
+            _ensure_column(conn, "call_logs", column, ddl)
         # A table that isn't there yet comes from create_all, indexes included.
         has_calls = conn.execute(text("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'call_logs'")).first()
         for name, cols in (("ix_call_logs_tenant_started", "tenant_id, started_at"),

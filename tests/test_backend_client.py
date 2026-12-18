@@ -127,3 +127,20 @@ async def test_claim_test_call_that_cant_be_asked_returns_none(caplog):
                     lambda r: httpx.Response(200, json=["ok"])):
         assert await client_with(handler).claim_test_call(TEST_TOKEN, 7, CALL) is None
     assert TEST_TOKEN not in caplog.text
+
+
+async def test_ingest_of_a_recorded_call_sends_the_same_json_with_the_secret_on_every_try():
+    """A recording's JSON is made once, off the event loop (#32): each retry sends the same body, as JSON."""
+    payload = {"call_uuid": "u", "recording": "T2dnUw==" * 1000}
+    attempts = []
+
+    def handler(request):
+        attempts.append(request)
+        return httpx.Response(503) if len(attempts) < 2 else httpx.Response(201, json={"id": 1})
+
+    assert await client_with(handler).ingest(7, payload) is True
+    assert len(attempts) == 2
+    for request in attempts:
+        assert request.headers["X-Internal-Secret"] == SECRET
+        assert request.headers["Content-Type"] == "application/json"
+        assert json.loads(request.content) == payload

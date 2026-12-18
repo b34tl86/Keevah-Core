@@ -26,6 +26,10 @@ class Cap(StrEnum):
     CALLS_TAKE = "calls.take"  # take a call in progress to your own extension (#17)
     CALLS_MEETINGS = "calls.meetings"  # start a meeting from a live call (#57)
     CALLS_MEETINGS_OUTSIDE = "calls.meetings_outside"  # bring an outside number into a meeting (#57)
+    RECORDINGS_LISTEN = "recordings.listen"  # play a call's recording (#32)
+    RECORDINGS_DOWNLOAD = "recordings.download"  # save a recording to the computer
+    RECORDINGS_DELETE = "recordings.delete"  # delete a call's recording
+    RECORDINGS_MANAGE = "recordings.manage"  # turn recording on and set how long it is kept
     SETTINGS_VIEW = "settings.view"
     SETTINGS_RECEPTION = "settings.reception"
     SETTINGS_DEPARTMENTS = "settings.departments"
@@ -93,6 +97,11 @@ CAP_INFO: dict[Cap, CapInfo] = {
                                     "people, whose names and email addresses it shows."),
     Cap.CALLS_BLOCK: CapInfo("Call logs", "Block callers",
                              "Block a number from the call log, unblock it, and keep numbers that are never blocked."),
+    Cap.RECORDINGS_LISTEN: CapInfo("Call logs", "Listen to recordings", "Play recorded calls."),
+    Cap.RECORDINGS_DOWNLOAD: CapInfo("Call logs", "Download recordings", "Save recorded calls to this computer."),
+    Cap.RECORDINGS_DELETE: CapInfo("Call logs", "Delete recordings", "Delete a recorded call."),
+    Cap.RECORDINGS_MANAGE: CapInfo("Reception", "Manage recording settings",
+                                   "Turn call recording on and choose how long it is kept."),
     Cap.CALLS_MARK_RETURNED: CapInfo("Messages", "Mark messages as returned",
                                      "Tick off a message once the caller has been called back."),
     Cap.KNOWLEDGE_VIEW: CapInfo("Knowledge", "View knowledge", "See what the receptionist knows and ask it questions."),
@@ -291,6 +300,8 @@ TENANT_FIELD_CAPS: dict[str, Cap | tuple[Cap, ...] | None] = {
     "return_calls_enabled": Cap.SETTINGS_RECEPTION, "return_calls_window_hours": Cap.SETTINGS_RECEPTION,
     "meetings_enabled": Cap.SETTINGS_RECEPTION, "meetings_max_people": Cap.SETTINGS_RECEPTION,
     "meetings_notes_minutes": Cap.SETTINGS_RECEPTION,
+    "call_recording_enabled": Cap.RECORDINGS_MANAGE, "call_recording_keep_days": Cap.RECORDINGS_MANAGE,
+    "call_recording_excluded_departments": Cap.RECORDINGS_MANAGE, "call_recording_in_backups": Cap.RECORDINGS_MANAGE,
 }
 
 NO_DEPARTMENTS = "Choose at least one department, or All departments"

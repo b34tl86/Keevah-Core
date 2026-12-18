@@ -8,14 +8,16 @@ An archive is a gzipped tar of:
 - `knowledge/…`, the uploaded knowledge files (`settings.knowledge_dir`, already encrypted with DB_ENCRYPT_KEY);
 - `failed_ingest/…`, call records the telephony service couldn't deliver (`logs/failed_ingest`);
 - `waiting_audio/…`, each organisation's waiting audio uploads, phone-ready (`settings.waiting_audio_dir`);
+- `recordings/…`, the call recordings (#32, `settings.recordings_dir`, encrypted with DB_ENCRYPT_KEY) of each
+  organisation whose `call_recording_in_backups` is on in the database copy; the others' are left out;
 - `manifest.json`: the format version, the server id and edition it came from, where each part lived, every
   file's sha256 and a fingerprint of DB_ENCRYPT_KEY (the first 16 hex characters of its sha256), so a restore
   can tell the right key from a wrong one.
 
 A backup of one organisation (`build_organisation`, Back up now) holds only `database.db` cut down to that
 organisation's rows (ORG_ROWS; every other table is emptied and its people's passwords blanked), its knowledge
-files, its waiting audio and its unsaved call records, with a manifest saying `scope: "organisation"` (format 3). No
-.env and none of the server's secrets. Restores refuse it: restoring a single organisation isn't available yet.
+files, its waiting audio, its call recordings (when it keeps them in backups) and its unsaved call records, with a
+manifest saying `scope: "organisation"` (format 3). No .env and none of the server's secrets. Restores refuse it: restoring a single organisation isn't available yet.
 
 It's then encrypted to an age public key. Plain copies only ever exist in a staging folder of mode 700 that the
 caller removes. This module reads Keevah's settings only inside `build` / `Sources.from_settings`, never at import:
@@ -44,7 +46,7 @@ MANIFEST_VERSION = 2
 READABLE_VERSIONS = (1, 2)  # 1: before server ids, with the secrets in the .env copy
 # Each part's name inside the archive. Restores accept these names and nothing else.
 MEMBERS = {"database": "database.db", "env": ".env", "knowledge": "knowledge", "failed_ingest": "failed_ingest",
-           "waiting_audio": "waiting_audio"}
+           "waiting_audio": "waiting_audio", "recordings": "recordings"}
 # The .env's secrets, sealed again on their own (to the same age key), so a restore can leave them out on another
 # server. Never a path of its own: it goes back into the .env.
 KEYS = "keys.age"
@@ -58,7 +60,7 @@ SECRET_ENV = {"DB_ENCRYPT_KEY", "JWT_SECRET_KEY", "INTERNAL_API_SECRET", "ASTERI
               "GEMINI_API_KEY", "SETUP_CODE", "SUPER_ADMIN_PASSWORD"}
 SECRET_ENDINGS = ("SECRET", "PASSWORD", "TOKEN", "_KEY")
 NOT_SECRET_ENV = {"BACKUP_AGE_RECIPIENT"}
-FOLDERS = ("knowledge", "failed_ingest", "waiting_audio")
+FOLDERS = ("knowledge", "failed_ingest", "waiting_audio", "recordings")
 PROJECT_DIR = Path(__file__).resolve().parents[3]
 CHUNK = 1024 * 1024
 DAMAGED = (tarfile.TarError, EOFError, zlib.error, gzip.BadGzipFile)  # a broken archive, not a full disk
@@ -78,6 +80,7 @@ class Sources:
     knowledge: Path
     failed_ingest: Path
     waiting_audio: Path | None = None  # None: not backed up (a caller from before waiting audio)
+    recordings: Path | None = None  # None: not backed up (a caller from before call recording)
 
     @classmethod
     def from_settings(cls) -> "Sources":
@@ -97,7 +100,8 @@ class Sources:
         root = env_path.parent if env_path is not None and env_path.name == identity.PACKAGED_ENV else PROJECT_DIR
         return cls(root=root, database=Path(url.database).absolute(), env_file=env_path,
                    knowledge=Path(settings.knowledge_dir).absolute(), failed_ingest=FAILED_INGEST_DIR,
-                   waiting_audio=Path(settings.waiting_audio_dir).absolute())
+                   waiting_audio=Path(settings.waiting_audio_dir).absolute(),
+                   recordings=Path(settings.recordings_dir).absolute())
 
 
 def key_fingerprint(key: str) -> str:
@@ -231,6 +235,24 @@ def _kept_out(path: Path, folder: Path, identity_dir: Path | None) -> bool:
         return False
 
 
+def _recordings_kept(database: Path) -> set[int]:
+    """The organisations whose call recordings go in a backup, read from the backup's own database copy (so the
+    choice and the files are of one moment). A database from before call recording: none."""
+    con = sqlite3.connect(database)
+    try:
+        return {row[0] for row in con.execute("SELECT id FROM tenants WHERE call_recording_in_backups")}
+    except sqlite3.Error:
+        return set()
+    finally:
+        con.close()
+
+
+def _recording_kept(path: Path, folder: Path, kept: set[int]) -> bool:
+    """A recording is backed up only under the folder of an organisation that keeps them in backups."""
+    owner = path.relative_to(folder).parts[0]
+    return owner.isascii() and owner.isdigit() and int(owner) in kept
+
+
 def build(staging: Path, sources: Sources | None = None, recipient_text: str | None = None) -> Path:
     """Build the plain archive in `staging` (a private folder the caller removes) and return its path. The .env's
     secrets go in a part of their own, sealed to `recipient_text` (left out altogether without one)."""
@@ -254,11 +276,14 @@ def build(staging: Path, sources: Sources | None = None, recipient_text: str | N
             files[KEYS] = _write_bytes(content / KEYS, sealed)
         elif not recipient_text:
             secret_names = []  # nothing to seal them to: left out
+    recorded = _recordings_kept(content / MEMBERS["database"])
     for part in FOLDERS:
         folder = getattr(sources, part)
         if folder is None:
             continue
         for path in _files_under(folder):
+            if part == "recordings" and not _recording_kept(path, folder, recorded):
+                continue
             if _kept_out(path, folder, identity_dir):
                 continue
             name = f"{MEMBERS[part]}/{path.relative_to(folder).as_posix()}"
@@ -281,6 +306,7 @@ def build(staging: Path, sources: Sources | None = None, recipient_text: str | N
             "failed_ingest": _recorded(sources.failed_ingest, sources.root),
             # Left out by a caller that doesn't back it up (and by backups from before waiting audio).
             **({"waiting_audio": _recorded(sources.waiting_audio, sources.root)} if sources.waiting_audio else {}),
+            **({"recordings": _recorded(sources.recordings, sources.root)} if sources.recordings else {}),
         },
         "files": files,
     }
@@ -454,6 +480,13 @@ def build_organisation(staging: Path, organisation: Organisation, sources: Sourc
             if _kept_out(path, sources.waiting_audio, identity_dir):
                 continue
             name = f"{MEMBERS['waiting_audio']}/{path.relative_to(sources.waiting_audio).as_posix()}"
+            with open(path, "rb") as reader:
+                files[name] = _copy_hashed(reader, content / name)
+    if sources.recordings is not None and organisation.id in _recordings_kept(database):
+        for path in _files_under(sources.recordings / str(int(organisation.id))):
+            if _kept_out(path, sources.recordings, identity_dir):
+                continue
+            name = f"{MEMBERS['recordings']}/{path.relative_to(sources.recordings).as_posix()}"
             with open(path, "rb") as reader:
                 files[name] = _copy_hashed(reader, content / name)
     for path in organisation_dead_letters(sources.failed_ingest, organisation.id):

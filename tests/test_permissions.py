@@ -218,6 +218,25 @@ def test_meeting_caps_by_role():
     assert CAP_INFO[Cap.CALLS_MEETINGS_OUTSIDE].label == "Add outside numbers to meetings"
 
 
+def test_recording_caps_by_role():
+    values = {"RECORDINGS_LISTEN": "recordings.listen", "RECORDINGS_DOWNLOAD": "recordings.download",
+              "RECORDINGS_DELETE": "recordings.delete", "RECORDINGS_MANAGE": "recordings.manage"}
+    caps = {name: getattr(Cap, name) for name in values}
+    assert {n: str(c) for n, c in caps.items()} == values
+    assert [(CAP_INFO[caps[n]].group, CAP_INFO[caps[n]].label) for n in values] == [
+        ("Call logs", "Listen to recordings"), ("Call logs", "Download recordings"),
+        ("Call logs", "Delete recordings"), ("Reception", "Manage recording settings")]
+    assert all(CAP_INFO[c].explanation for c in caps.values())
+    for key in ("owner", "admin"):
+        assert set(caps.values()) <= ROLE_CAPS[key], key
+    for key in ("manager", "receptionist", "staff"):
+        assert not set(caps.values()) & ROLE_CAPS[key], key
+    # Listening implies nothing: download and delete are their own permissions.
+    assert with_implied({Cap.RECORDINGS_LISTEN}) == {Cap.RECORDINGS_LISTEN}
+    assert with_implied({Cap.RECORDINGS_DOWNLOAD}) == {Cap.RECORDINGS_DOWNLOAD}
+    assert with_implied({Cap.RECORDINGS_DELETE}) == {Cap.RECORDINGS_DELETE}
+
+
 def test_meetings_outside_implies_meetings():
     assert with_implied({Cap.CALLS_MEETINGS_OUTSIDE}) >= {Cap.CALLS_MEETINGS}
     assert with_implied({Cap.CALLS_MEETINGS}) == {Cap.CALLS_MEETINGS}

@@ -26,6 +26,7 @@ import { ReportAttachmentsSection } from "./ReportAttachmentsSection";
 import { NotificationsSection } from "./NotificationsSection";
 import { PbxSection } from "./PbxSection";
 import { MeetingsSection } from "./MeetingsSection";
+import { CallRecordingSection } from "./CallRecordingSection";
 import { ReturnCallsSection } from "./ReturnCallsSection";
 import { FallbackSection, NoticeSection, ReceptionistSection } from "./ReceptionistSection";
 import { RetentionSection } from "./RetentionSection";
@@ -33,7 +34,7 @@ import { StaffRecognitionSection } from "./StaffRecognitionSection";
 import { StaffSection } from "./StaffSection";
 import { StaffSharingSection } from "./StaffSharingSection";
 import { PageLabel } from "./page-label";
-import { FORM_PAGES, sectionsOf, type FormPage } from "./pages";
+import { canOpenFormPage, FORM_PAGES, sectionsOf, type FormPage } from "./pages";
 import { SoleSection } from "./sole-section";
 import { useSettingsHref } from "./use-settings-href";
 import { DepartmentWaitingSection } from "./waiting-audio/DepartmentWaitingSection";
@@ -47,6 +48,7 @@ import {
   departmentProblemPath,
   staffProblemPath,
   isNoticeProblem,
+  isRecordingProblem,
   makeSchema,
   pageOfField,
   resolveServerErrors,
@@ -86,8 +88,11 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
   const [formError, setFormError] = useState<string | null>(null);
   // A field that needs fixing on another settings page: say which, with a link, since it isn't on screen.
   const [elsewhere, setElsewhere] = useState<FormPage[]>([]);
+  // What a refusal about a setting on another page says, shown in the same alert as the link to that page.
+  const [elsewhereNote, setElsewhereNote] = useState<string | null>(null);
   // Only the cards this person can change: the rest of the organisation's settings stay as they are.
-  const sections = sectionsOf(page.id).filter((id) => canUseSection(me, id));
+  // The recording card also shows, read-only, to anyone who can see the settings.
+  const sections = sectionsOf(page.id).filter((id) => canUseSection(me, id) || (id === "call-recording" && can(me, "settings.view")));
   const formRef = useRef<HTMLFormElement>(null);
   const formErrorRef = useRef<HTMLDivElement>(null);
   const saveBarRef = useRef<HTMLDivElement>(null);
@@ -156,6 +161,24 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
       form.setError("ai_notice_template", { type: "server", message: error.message }, { shouldFocus: true });
       return;
     }
+    // Recording needs the AI notice to say so (and ffmpeg): the message goes by the switch, which goes back to off.
+    if (error instanceof ApiError && error.status === 422 && isRecordingProblem(error.message)) {
+      if (sections.includes("call-recording")) {
+        form.setValue("call_recording_enabled", tenant.call_recording_enabled ?? false);
+        form.setError("call_recording_enabled", { type: "server", message: error.message });
+        // The checkbox was set from code, so there is nothing for the form to focus: do it here, in view of the message.
+        const box = document.getElementById("call-recording-enabled");
+        box?.focus();
+        box?.scrollIntoView({ block: "center" });
+      } else if (canOpenFormPage(me, "receptionist")) {
+        // The notice was reworded while recording is on: the switch is on another page, so say so, with a link.
+        setElsewhereNote(error.message);
+        setElsewhere([FORM_PAGES.receptionist]);
+      } else {
+        setFormError(error.message);
+      }
+      return;
+    }
     // So are the department rules (a notes email for notes, no asking on a cold transfer): on the row they're about.
     const department = error instanceof ApiError && error.status === 422 ? departmentProblemPath(error.message, values) : null;
     if (department) {
@@ -185,6 +208,7 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
   const submit = async (values: SettingsValues) => {
     setFormError(null);
     setElsewhere([]);
+    setElsewhereNote(null);
     try {
       const updated = await save.mutateAsync(buildPayload(values, me, tenant));
       keepFocusOutOfSaveBar();
@@ -211,11 +235,13 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
     form.reset();
     setFormError(null);
     setElsewhere([]);
+    setElsewhereNote(null);
   };
 
   /** Invalid on the client: a field on this page is focused as usual; one on another page is named, with a link. */
   const invalid = (errors: FieldErrors<SettingsValues>) => {
     setFormError(null);
+    setElsewhereNote(null); // an earlier refusal's message isn't why this save was blocked
     setElsewhere(otherPages(Object.keys(errors)));
   };
 
@@ -234,6 +260,8 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
         return <CallHandlingSection form={form} />;
       case "meetings":
         return <MeetingsSection form={form} />;
+      case "call-recording":
+        return <CallRecordingSection form={form} tenant={tenant} />;
       case "return-calls":
         return <ReturnCallsSection form={form} tenant={tenant} />;
       case "dial-out":
@@ -282,7 +310,7 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
         >
           <div ref={formErrorRef} className="scroll-mt-20 empty:hidden">
             <FormError title="Your changes weren't saved" message={formError} />
-            {elsewhere.length > 0 && <ElsewhereError pages={elsewhere} />}
+            {elsewhere.length > 0 && <ElsewhereError pages={elsewhere} note={elsewhereNote} />}
           </div>
           <PageLabel.Provider value={page.label}>
             <SoleSection value={sections.length === 1}>
@@ -334,11 +362,12 @@ function SaveBar({
 
 
 /** Something to fix on another page: the save sends every page's settings, so that page needs fixing first. */
-function ElsewhereError({ pages }: { pages: FormPage[] }) {
+function ElsewhereError({ pages, note }: { pages: FormPage[]; note?: string | null }) {
   return (
     <Alert variant="destructive" role="alert">
       <AlertTitle>Your changes weren't saved</AlertTitle>
       <AlertDescription>
+        {note && <p>{note}</p>}
         <p>
           {pages.length === 1 ? "A setting on another page needs fixing first: " : "Settings on other pages need fixing first: "}
           {pages.map((p, i) => (

@@ -76,6 +76,8 @@ class TelephonyConfig(BaseModel):
     meetings_notes_minutes: int = 60
     # The recording of the fixed notice each leg joining a meeting with notes hears; None while meetings are off.
     meeting_notice_key: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None = None
+    # Call recording (#32): whether to record, and the departments whose calls are never recorded.
+    recording: dict = Field(default_factory=lambda: {"enabled": False, "excluded_departments": []})
     # Notice frustrated callers (issue #42), and what Keeva does then: "offer" a person or "transfer" at once.
     frustration_detection: bool = True
     frustration_action: Literal["offer", "transfer"] = "offer"

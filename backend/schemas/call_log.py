@@ -149,6 +149,10 @@ class CallLogIngest(BaseModel):
     # Meetings (#57): kind "meeting" comes with its record, and a call has none.
     kind: Literal["call", "meeting"] = "call"
     meeting: MeetingRecord | None = None
+    # Call recording (#32), left out by a telephony service older than it: the Ogg Opus file as base64, and why there
+    # isn't one (or why it stops short). The service judges the size, so a big one never fails the call's record.
+    recording: str | None = None
+    recording_note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] | None = None
 
     @model_validator(mode="after")
     def _meeting_needs_its_record(self):
@@ -258,6 +262,8 @@ class CallLogDetail(CallLogOut):
     transcripts: list[TranscriptOut]
     receptionist_name: str | None = None  # the organisation's current receptionist name, not as of the call
     transcripts_hidden: bool = False  # True: transcripts == [] because the person can't read transcripts
+    # {"state": "recorded" | "not_recorded", "seconds", "reason"}; null: not recorded and nothing to say (#32)
+    recording: dict | None = None
 
 
 class CallLogPage(BaseModel):

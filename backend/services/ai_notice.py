@@ -62,6 +62,11 @@ _FILL = re.compile(
 _LINE_BREAK = re.compile(r"[\n\r\v\f\x1c\x1d\x1e\x85  ]")  # everything str.splitlines() splits on
 _AI = re.compile(r"\bAI\b")
 _TRANSCRIBED = re.compile(r"transcri|record", re.IGNORECASE)
+# "record", "recorded" or "recording" as a word, or "unrecorded"; a word before it is checked for a negation.
+_RECORDED = re.compile(r"\b(un)?record(?:ed|ing)?\b", re.IGNORECASE)
+_WORD = re.compile(r"[\w'\u2019\u2018\u02bc]+")
+_NEGATION = re.compile(r"(not|never|no|n['\u2019\u2018\u02bc]t)", re.IGNORECASE)
+NEGATION_WORDS = 3  # how far back a negation reaches: "won't ever be recorded"
 _KEY = re.compile(r"[0-9a-f]{64}")
 _RECORDING = re.compile(r"[0-9a-f]{64}\.pcm")
 # One lock per key while it is in use (a lock nobody holds goes away), so a wording is recorded once at a time.
@@ -106,6 +111,20 @@ def fill(template: str, organisation: str, receptionist_name: str | None) -> str
     return " ".join(_FILL.sub(replace, template).split())
 
 
+def says_recorded(text: str) -> bool:
+    """The wording says the call is recorded, for call recording (#32): "record", "recorded" or "recording" with no
+    negation in the few words before it ("not", "never", "no", any "n't" with a straight or curly apostrophe), and
+    not "unrecorded". Any case, any spacing. A wording that only says it negated never counts."""
+    text = text or ""
+    for match in _RECORDED.finditer(text):
+        if match.group(1):
+            continue  # "unrecorded"
+        before = _WORD.findall(text[:match.start()])[-NEGATION_WORDS:]
+        if not any(_NEGATION.fullmatch(word) or _NEGATION.fullmatch(word[-3:]) for word in before):
+            return True
+    return False
+
+
 def validate(template: str, tenant) -> str | None:
     """Why this wording can't be saved for `tenant`, in plain words; None when it can.
 
@@ -131,18 +150,31 @@ def wording(template: str | None, tenant) -> str:
     """The notice `tenant`'s callers hear with this wording: the default when it is empty, or when it can't be used
     as it stands (e.g. the organisation was renamed and it no longer fits); the default without a name when it
     needs a receptionist name and none is set."""
+    return fill(effective_template(template, tenant), tenant.name, _name(tenant))
+
+
+def effective_template(template: str | None, tenant) -> str:
+    """The wording `wording()` fills in, placeholders and all, after its fallbacks to the default."""
     template = normalise(template)
     if template is not None and validate(template, tenant) is not None:
         template = None
     template = template or DEFAULT
-    name = _name(tenant)
-    if name is None and "{receptionist_name}" in template:
+    if _name(tenant) is None and "{receptionist_name}" in template:
         template = DEFAULT_NO_NAME
-    return fill(template, tenant.name, name)
+    return template
 
 
 def render(tenant) -> str:
     return wording(tenant.ai_notice_template, tenant)
+
+
+def tells_recorded(tenant) -> bool:
+    """Callers of `tenant` are told the call is recorded (#32): the notice is on, and the wording they hear says so in
+    its own words. Judged with the names left out (as validate() judges), so an organisation called "Record Shop"
+    or a receptionist called "Recording Rita" never says it for the notice."""
+    if not tenant.ai_notice_enabled:
+        return False
+    return says_recorded(_PLACEHOLDER.sub(" ", effective_template(tenant.ai_notice_template, tenant)))
 
 
 def for_tenant(tenant, live_model: str) -> Notice:

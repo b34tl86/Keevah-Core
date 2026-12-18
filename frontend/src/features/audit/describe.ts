@@ -108,6 +108,10 @@ const LABELS: Record<string, string> = {
   "meetings.person_dropped": "Dropped someone from a meeting",
   "meetings.ended": "Ended a meeting",
   "meetings.notes_sent": "Sent meeting notes",
+  "recording.played": "Listened to a call recording",
+  "recording.downloaded": "Downloaded a call recording",
+  "recording.deleted": "Deleted a call recording",
+  "recording.settings_changed": "Changed the call recording settings",
   "return_calls.reconnected": "Reconnected return calls to the phone system",
   "tenant.pbx_tested": "Tested the phone system connection",
   "tenant.smtp_tested": "Sent a test email",
@@ -256,6 +260,10 @@ const FIELD_LABELS: Record<string, string> = {
   meetings_enabled: "Meetings",
   meetings_max_people: "People per meeting",
   meetings_notes_minutes: "Longest time Keeva takes notes",
+  call_recording_enabled: "Record calls",
+  call_recording_keep_days: "Keep recordings for",
+  call_recording_excluded_departments: "Departments that are not recorded",
+  call_recording_in_backups: "Include recordings in backups",
   frustration_detection: "Notice frustrated callers",
   press_zero_enabled: "Callers can press 0 for a person",
   frustration_action: "When a caller is frustrated",
@@ -339,9 +347,10 @@ export function eventLabel(action: string): string {
 
 function showField(field: string, value: unknown): string {
   if (field === "retention_days") return typeof value === "number" ? `${value} days` : "kept forever";
-  if ((field === "dial_out_enabled" || field === "return_calls_enabled" || field === "meetings_enabled" || field === "allow_live_transfer" || field === "staff_match_caller_name") && typeof value === "boolean") {
+  if ((field === "dial_out_enabled" || field === "return_calls_enabled" || field === "meetings_enabled" || field === "call_recording_enabled" || field === "call_recording_in_backups" || field === "allow_live_transfer" || field === "staff_match_caller_name") && typeof value === "boolean") {
     return value ? "on" : "off";
   }
+  if (field === "call_recording_keep_days") return typeof value === "number" ? `${value} days` : "until deleted";
   if (field === "return_calls_window_hours" && typeof value === "number") return `${value} hours`;
   if ((field === "appointments_enabled" || field === "branding_allowed") && typeof value === "boolean") return value ? "on" : "off";
   if (field === "extra_caps" && Array.isArray(value)) return value.length ? value.map((c) => EXTRA_ACCESS[String(c)] ?? humanize(String(c))).join(", ") : "none";

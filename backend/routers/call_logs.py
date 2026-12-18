@@ -24,7 +24,7 @@ from backend.schemas.call_log import (
 )
 from backend.schemas.common import STRICT_INPUT, Blankable
 from backend.schemas.tenant import share_mode
-from backend.services import audit_service, email_service, roles
+from backend.services import audit_service, call_recording, email_service, roles
 from backend.services.call_service import (
     CallLogFilters,
     contact_names,
@@ -182,6 +182,7 @@ def call_log_detail(call_id: int, db: Session = Depends(get_db),
                     scope: OrgScope = Depends(org_scope(Cap.CALLS_VIEW, allow_platform=True))):
     log = get_call_log(db, scope, call_id)
     detail = CallLogDetail.model_validate(log)
+    detail.recording = call_recording.block(log)
     detail.caller_name = detail.caller_name or contact_names(db, [log]).get(log.id)
     if not scope.can(Cap.CALLS_TRANSCRIPTS):
         # Summary, caller details and the message stay; the words of the conversation don't.

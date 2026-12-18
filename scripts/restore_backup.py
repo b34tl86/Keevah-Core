@@ -31,9 +31,12 @@ and id), and the backup's private key.
 Where each part goes back to comes from the manifest, which nothing signs, so it's checked too, and printed before
 anything moves: the database must be a .db file, the file DATABASE_URL names (in this folder's .env or the
 backup's) or an existing SQLite database, and the settings a file named .env (keevah.env in the packaged app); the
-knowledge files, unsaved call records and waiting audio are folders; none may be --root itself, sit inside another
-part, or sit inside Keevah's own code (backend/, frontend/, telephony/, scripts/, .git/, .venv/), the staging folder or
-the identity folder. Otherwise nothing is swapped in: every part stays in restore-staging, to be copied by hand.
+knowledge files, unsaved call records, waiting audio and call recordings are folders; none may be --root itself, sit
+inside another part, or sit inside Keevah's own code (backend/, frontend/, telephony/, scripts/, .git/, .venv/), the
+staging folder or the identity folder. Otherwise nothing is swapped in: every part stays in restore-staging, to be
+copied by hand. Call recordings come back per organisation: each organisation in the backup gets its recordings
+folder replaced (the old one set aside beside it); one the backup left out (it doesn't keep recordings in backups)
+keeps its live folder untouched.
 """
 import argparse
 import getpass
@@ -72,8 +75,8 @@ JOURNAL = "restore-journal.json"
 DEFAULT_BACKEND_URL = "http://127.0.0.1:8000"
 KEY_PREFIX = "AGE-SECRET-KEY-1"
 ENV_NAMES = (".env", server_identity.PACKAGED_ENV)
-LABELS = {"database": "database", "env": ".env", "knowledge": "knowledge files", "failed_ingest": "unsaved call records",
-          "waiting_audio": "waiting audio"}
+LABELS = {"database": "database", "env": ".env", "knowledge": "knowledge files",
+          "failed_ingest": "unsaved call records", "waiting_audio": "waiting audio", "recordings": "call recordings"}
 # A backup never puts anything here (compared without case: a Mac's disk doesn't tell Backend/ from backend/).
 NEVER_UNDER = ("backend", "frontend", "telephony", "scripts", ".git", ".venv", STAGING)
 
@@ -227,6 +230,7 @@ def prepare(staging: Path, manifest: dict, root: Path, identities: list | None) 
                                    "saved data to this server's key. Restore the .age file and paste the key.")
             counts = rekey.rekey_database(staging / MEMBERS["database"], old_key, new_key)
             moved_files = rekey.rekey_files(staging / MEMBERS["knowledge"], old_key, new_key)
+            moved_files += rekey.rekey_files(staging / MEMBERS["recordings"], old_key, new_key)  # #32, same key
             decision.update(moved=counts["moved"] + moved_files, left=counts["left"])
         decision["env"] = "keep"
         decision["secrets"] = "left behind"
@@ -352,7 +356,22 @@ def plan(manifest: dict, root: Path, staging: Path) -> list[tuple[str, Path, Pat
             if other != part and _inside(dest, other_dest):
                 raise _refused(part, recorded_at[part], f"inside the {LABELS[other]} at {recorded_at[other]}",
                                staging)
-    return found
+    return _recordings_per_organisation(found)
+
+
+def _recordings_per_organisation(found: list[tuple[str, Path, Path]]) -> list[tuple[str, Path, Path]]:
+    """Call recordings come back one organisation at a time: each organisation in the backup gets its folder
+    replaced (the one it had set aside beside it, like any part); one the backup left out (it doesn't keep
+    recordings in backups) keeps its live folder where it is, still reached by retention and erasure."""
+    out = []
+    for part, staged, dest in found:
+        if part != "recordings":
+            out.append((part, staged, dest))
+            continue
+        if staged.is_dir() and not staged.is_symlink():
+            out.extend((part, org, dest / org.name) for org in sorted(staged.iterdir())
+                       if org.name.isascii() and org.name.isdigit() and org.is_dir() and not org.is_symlink())
+    return out
 
 
 def _print_plan(parts: list[tuple[str, Path, Path]], applying: bool) -> None:

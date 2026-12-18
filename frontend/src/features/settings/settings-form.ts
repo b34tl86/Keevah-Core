@@ -40,6 +40,7 @@ const DEPARTMENT_RE = /^[a-z][a-z0-9_]{0,49}$/;
 export const SECTIONS = [
   { id: "receptionist", label: "Voice and greeting", page: "receptionist", cap: "settings.reception" },
   { id: "meetings", label: "Meetings", page: "receptionist", cap: "settings.reception" },
+  { id: "call-recording", label: "Call recording", page: "receptionist", cap: "recordings.manage" },
   { id: "notice", label: "AI notice", page: "ai-notice", cap: "settings.ai_notice" },
   { id: "waiting-audio", label: "Waiting audio", page: "waiting-audio", cap: "settings.reception" },
   { id: "hours", label: "Opening hours", page: "hours", cap: "settings.hours" },
@@ -123,6 +124,10 @@ export const FIELD_SECTIONS: Record<string, SectionId> = {
   meetings_enabled: "meetings",
   meetings_max_people: "meetings",
   meetings_notes_minutes: "meetings",
+  call_recording_enabled: "call-recording",
+  call_recording_keep_days: "call-recording",
+  call_recording_excluded_departments: "call-recording",
+  call_recording_in_backups: "call-recording",
   notification_email: "notifications",
   email_trigger: "notifications",
   email_include_transcript: "notifications",
@@ -173,6 +178,14 @@ const NOTICE_PROBLEMS = new Set([
   "The notice must say the call is transcribed or recorded.",
 ]);
 export const isNoticeProblem = (message: string) => NOTICE_PROBLEMS.has(message);
+/** Why the API won't switch recording on or keep it on (backend/services/call_recording.py): shown by the switch. */
+const RECORDING_PROBLEMS = new Set([
+  "Add that the call is recorded to the AI notice first.",
+  "This server can't record calls yet: install ffmpeg.",
+]);
+/** Also each "Turn off call recording …" refusal: the change would leave callers without a notice that says so. */
+export const isRecordingProblem = (message: string) =>
+  RECORDING_PROBLEMS.has(message) || message.startsWith("Turn off call recording ");
 export const usesReceptionistName = (template: string) => template.includes("{receptionist_name}");
 
 /** The notice's length as the API checks it: names filled in, spaces collapsed, in characters. */
@@ -676,6 +689,10 @@ export function makeSchema(isSuper: boolean) {
     meetings_enabled: z.boolean(),
     meetings_max_people: z.enum(["3", "4", "5", "6", "7", "8", "9", "10"]),
     meetings_notes_minutes: z.enum(["10", "15", "20", "30", "45", "60", "0"]),
+    call_recording_enabled: z.boolean(),
+    call_recording_keep_days: z.enum(["30", "90", "180", "365", ""]), // "" keeps recordings until they are deleted
+    call_recording_excluded_departments: z.array(z.string()),
+    call_recording_in_backups: z.boolean(),
     allow_live_transfer: z.boolean(),
     outside_line_prefix: z.string(), // checked below, only while dial-out is on (the field is hidden otherwise)
     hours_enabled: z.boolean(),
@@ -788,6 +805,10 @@ export function valuesFrom(tenant: Tenant): SettingsValues {
     meetings_enabled: tenant.meetings_enabled ?? false,
     meetings_max_people: String(tenant.meetings_max_people ?? 6) as SettingsValues["meetings_max_people"],
     meetings_notes_minutes: String(tenant.meetings_notes_minutes ?? 60) as SettingsValues["meetings_notes_minutes"],
+    call_recording_enabled: tenant.call_recording_enabled ?? false,
+    call_recording_keep_days: (tenant.call_recording_keep_days ? String(tenant.call_recording_keep_days) : "") as SettingsValues["call_recording_keep_days"],
+    call_recording_excluded_departments: tenant.call_recording_excluded_departments ?? [],
+    call_recording_in_backups: tenant.call_recording_in_backups ?? true,
     allow_live_transfer: tenant.allow_live_transfer ?? false,
     outside_line_prefix: tenant.outside_line_prefix ?? "",
     hours_enabled: tenant.opening_hours != null,
@@ -900,6 +921,10 @@ export function buildPayload(values: SettingsValues, me: Me, saved: Tenant): Ten
     meetings_enabled: values.meetings_enabled,
     meetings_max_people: Number(values.meetings_max_people),
     meetings_notes_minutes: Number(values.meetings_notes_minutes),
+    call_recording_enabled: values.call_recording_enabled,
+    call_recording_keep_days: values.call_recording_keep_days ? (Number(values.call_recording_keep_days) as 30 | 90 | 180 | 365) : null,
+    call_recording_excluded_departments: values.call_recording_excluded_departments,
+    call_recording_in_backups: values.call_recording_in_backups,
     allow_live_transfer: values.allow_live_transfer,
     opening_hours: values.hours_enabled
       ? Object.fromEntries(DAYS.map(([day]) => [day, values.hours[day].open ? [[values.hours[day].from, values.hours[day].to]] : []]))
@@ -999,6 +1024,10 @@ const FIELD_CAPS: Record<string, Capability> = {
   meetings_enabled: "settings.reception",
   meetings_max_people: "settings.reception",
   meetings_notes_minutes: "settings.reception",
+  call_recording_enabled: "recordings.manage",
+  call_recording_keep_days: "recordings.manage",
+  call_recording_excluded_departments: "recordings.manage",
+  call_recording_in_backups: "recordings.manage",
   waiting_audio: "settings.reception",
 };
 
@@ -1043,6 +1072,8 @@ const DIRECT_FIELDS = [
   "meetings_enabled",
   "meetings_max_people",
   "meetings_notes_minutes",
+  "call_recording_enabled",
+  "call_recording_keep_days",
   "allow_live_transfer",
   "outside_line_prefix",
   "staff_extension_length",
@@ -1094,6 +1125,10 @@ const FIELD_LABELS: Record<string, string> = {
   meetings_enabled: "Meetings",
   meetings_max_people: "People per meeting",
   meetings_notes_minutes: "Longest time Keeva takes notes",
+  call_recording_enabled: "Record calls",
+  call_recording_keep_days: "Keep recordings for",
+  call_recording_excluded_departments: "Departments that are not recorded",
+  call_recording_in_backups: "Include recordings in backups",
   ai_fallback_extension: "Fallback extension",
   press_zero_enabled: "Callers can press 0 for a person",
   allow_live_transfer: "Let staff send live calls to the fallback",

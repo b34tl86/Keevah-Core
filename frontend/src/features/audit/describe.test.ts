@@ -36,6 +36,13 @@ describe("organisation events", () => {
     expect(eventLabel("meetings.person_dropped")).toBe("Dropped someone from a meeting");
     expect(eventLabel("meetings.ended")).toBe("Ended a meeting");
     expect(eventLabel("meetings.notes_sent")).toBe("Sent meeting notes");
+    expect(eventLabel("recording.played")).toBe("Listened to a call recording");
+    expect(eventLabel("recording.downloaded")).toBe("Downloaded a call recording");
+    expect(eventLabel("recording.deleted")).toBe("Deleted a call recording");
+    expect(eventLabel("recording.settings_changed")).toBe("Changed the call recording settings");
+    expect(eventSummary(event("tenant.updated", { changes: { call_recording_enabled: [false, true], call_recording_keep_days: [null, 90] } }))).toBe(
+      "Record calls: off → on; Keep recordings for: until deleted → 90 days",
+    );
     expect(eventSummary(event("meetings.person_dropped", { left: true }))).toBe("Left the meeting");
     expect(eventSummary(event("tenant.updated", { changes: { meetings_enabled: [false, true], meetings_max_people: [6, 8] } }))).toBe(
       "Meetings: off → on; People per meeting: 6 → 8",

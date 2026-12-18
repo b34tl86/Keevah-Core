@@ -1,4 +1,5 @@
 import functools
+import shutil
 
 import anyio.from_thread
 from cryptography.fernet import InvalidToken
@@ -46,6 +47,7 @@ from backend.services import (
     ami_events,
     asterisk_config,
     audit_service,
+    call_recording,
     memberships,
     org_erasure,
     platform_defaults,
@@ -149,7 +151,12 @@ def _people(value: list | None) -> list:
             for person in value or []]
 
 
-_NORMALISE = {"opening_hours": _hours, "department_options": _options, "staff_directory": _people,
+def _once(value: list | None) -> list | None:
+    """A list without repeats, in the order first given."""
+    return None if value is None else list(dict.fromkeys(value))
+
+
+_NORMALISE = {"call_recording_excluded_departments": _once, "opening_hours": _hours, "department_options": _options, "staff_directory": _people,
               "ai_notice_template": ai_notice.normalise, "waiting_audio": waiting_audio.normalise,
               # As the organisation reads it: a stored value the API never writes reads "off", so "off" sent back
               # as shown is no change. null stays null, and is refused.
@@ -276,8 +283,11 @@ def get_tenant(
 
 
 NULLABLE_FIELDS = {"notification_email", "receptionist_name", "opening_hours", "retention_days", "ai_notice_template",
-                   "sip_extension", "staff_extension_length", "waiting_audio",
+                   "sip_extension", "staff_extension_length", "waiting_audio", "call_recording_keep_days",
                    *WIRING_FIELDS}
+RECORDING_FIELDS = ("call_recording_enabled", "call_recording_keep_days", "call_recording_excluded_departments",
+                    "call_recording_in_backups")
+UNKNOWN_RECORDING_DEPARTMENT = "Choose departments this organisation has."
 
 
 def _record_notice(db: Session, tenant: Tenant, background: BackgroundTasks) -> None:
@@ -337,6 +347,15 @@ def update_tenant(
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "The red time must be longer than the amber time.")
     if clash := _wiring_clash(db, tenant.id, changes):
         raise HTTPException(status.HTTP_409_CONFLICT, clash)
+    if changes.get("call_recording_excluded_departments") is not None:
+        changes["call_recording_excluded_departments"] = _once(changes["call_recording_excluded_departments"])
+    if changes.get("department_extensions") is not None:
+        # A department that is left out of recording must not lose that by being renamed or removed.
+        still_excluded = changes.get("call_recording_excluded_departments", tenant.call_recording_excluded_departments)
+        if lost := [n for n in still_excluded or [] if n in (tenant.department_extensions or {})
+                    and n not in changes["department_extensions"]]:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
+                                f"Take '{lost[0]}' off the call recording exclusions before renaming or removing it.")
     if changes.get("department_options") is not None:
         changes["department_options"] = {name: dict(option) for name, option in changes["department_options"].items()}
         if problem := department_options_problem(
@@ -395,6 +414,21 @@ def update_tenant(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, problem)
     if changes.get("waiting_audio") and (problem := waiting_audio.problem(db, tenant, tenant.waiting_audio)):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, problem)
+    if changes.get("call_recording_excluded_departments") and (
+            set(tenant.call_recording_excluded_departments) - set(tenant.department_extensions or {})):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, UNKNOWN_RECORDING_DEPARTMENT)
+    # Recording is never on without the caller being told: judged on every save while it is on, on the state after
+    # this update, so one request may turn recording off and reword the notice, or turn it on with its new wording.
+    # Clearing the receptionist name a wording needs, or a rename that makes it too long, makes callers hear the
+    # standard notice, which says only "transcribed": refused too. Switching it on is judged just below.
+    if (tenant.call_recording_enabled and changes.get("call_recording_enabled") is not True
+            and not ai_notice.tells_recorded(tenant)):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
+                            call_recording.KEEP_NOTICE if {"ai_notice_template", "ai_notice_enabled"} & set(changes)
+                            else call_recording.KEEP_NOTICE_DEFAULT)
+    if changes.get("call_recording_enabled") is True and (
+            problem := call_recording.problem(tenant, shutil.which("ffmpeg") is not None)):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, problem)
     # Switching return calls on signs in once first, so a wrong password shows here and not as a silent stop. The
     # check is async: this route runs in a worker thread, so it is handed to the event loop.
     switched_on = changes.get("return_calls_enabled") is True and before.get("return_calls_enabled") is False
@@ -434,6 +468,9 @@ def update_tenant(
     waiting_before = changed.pop("waiting_audio", None)  # and this, as what was chosen
     share_mode_changed = "staff_share_mode" in changed
     share_mode_before = changed.pop("staff_share_mode", None)  # and who calls can be emailed to
+    recording_changed = sorted(f for f in RECORDING_FIELDS if f in changed)  # audited on its own: names, not values
+    for f in recording_changed:
+        changed.pop(f)
     wiring = {f: [changed.pop(f), getattr(tenant, f)] for f in (*WIRING_FIELDS, "sip_extension") if f in changed}
     details: dict = {}
     if plain := {f: [old, getattr(tenant, f)] for f, old in changed.items() if f not in LONG_TEXT_FIELDS}:
@@ -460,6 +497,8 @@ def update_tenant(
         _audit(db, "tenant.waiting_audio_changed", scope, tenant, request,
                details={"before": waiting_audio.summary(waiting_before),
                         "after": waiting_audio.summary(tenant.waiting_audio)})
+    if recording_changed:
+        _audit(db, "recording.settings_changed", scope, tenant, request, details={"fields": recording_changed})
     if share_mode_changed:
         _audit(db, "tenant.staff_share_mode_changed", scope, tenant, request,
                details={"field": "staff_share_mode", "from": share_mode_before, "to": tenant.staff_share_mode})
