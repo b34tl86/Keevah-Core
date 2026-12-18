@@ -26,8 +26,9 @@ def test_an_email_is_saved_and_read_back(admin_client, tenant):
     staff = [person("Ana Diaz", email="ana@x.com"), person("Sam Lee")]
     resp = save(admin_client, tenant, staff)
     assert resp.status_code == 200, resp.json()
-    assert resp.json()["staff_directory"] == staff
-    assert admin_client.get(f"/api/tenants/{tenant.id}").json()["staff_directory"] == staff
+    saved = [{**p, "send_notes": "never"} for p in staff]
+    assert resp.json()["staff_directory"] == saved
+    assert admin_client.get(f"/api/tenants/{tenant.id}").json()["staff_directory"] == saved
 
 
 def test_the_email_is_optional(admin_client, tenant):

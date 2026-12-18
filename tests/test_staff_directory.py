@@ -41,8 +41,9 @@ def test_staff_directory_problem():
 def test_the_staff_list_is_saved_and_returned(admin_client, tenant):
     resp = save(admin_client, tenant, [JOHN, SAM])
     assert resp.status_code == 200, resp.json()
-    assert resp.json()["staff_directory"] == [JOHN, SAM]
-    assert admin_client.get(f"/api/tenants/{tenant.id}").json()["staff_directory"] == [JOHN, SAM]
+    saved = [{**JOHN, "send_notes": "never"}, {**SAM, "send_notes": "never"}]  # call notes off unless chosen (#74)
+    assert resp.json()["staff_directory"] == saved
+    assert admin_client.get(f"/api/tenants/{tenant.id}").json()["staff_directory"] == saved
 
 
 def test_a_person_in_a_missing_department_is_refused(admin_client, tenant):
@@ -61,7 +62,8 @@ def test_removing_a_department_leaves_its_people_without_one(admin_client, tenan
     assert save(admin_client, tenant, [JOHN]).status_code == 200
     resp = admin_client.put(f"/api/tenants/{tenant.id}", json={"department_extensions": {}}, headers=H)
     assert resp.status_code == 200, resp.json()
-    assert admin_client.get(f"/api/tenants/{tenant.id}").json()["staff_directory"] == [{**JOHN, "department": None}]
+    assert admin_client.get(f"/api/tenants/{tenant.id}").json()["staff_directory"] == [
+        {**JOHN, "department": None, "send_notes": "never"}]
 
 
 def _people(count):

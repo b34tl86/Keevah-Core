@@ -13,6 +13,9 @@ import {
   SECTIONS,
   pageOfField,
   staffList,
+  ASK_ON_COLD,
+  askInColdDepartment,
+  NOTES_NEED_EMAIL,
   staffProblemPath,
   staffRow,
   type StaffRow,
@@ -35,13 +38,11 @@ import {
 } from "./settings-form";
 
 const values = (overrides: Partial<SettingsValues> = {}): SettingsValues => ({ ...valuesFrom(makeTenant()), ...overrides });
-/** A department row as a new one starts: warm, no notes email, no notes. */
+/** A department row as a new one starts: warm, ringing its own extension. */
 const dept = (name: string, extension: string, options: Partial<DepartmentRow> = {}): DepartmentRow => ({
   name,
   extension,
   transfer: "warm",
-  notes_email: "",
-  send_notes: "never",
   ring: "department",
   ...options,
 });
@@ -72,13 +73,13 @@ describe("valuesFrom", () => {
   it("gives every department its options, and the defaults to one with none saved", () => {
     const tenant = makeTenant({
       department_options: {
-        support: { transfer: "cold", notes_email: "support@acme.test", send_notes: "always" },
-        ghost: { transfer: "cold", notes_email: null, send_notes: "never" },
+        support: { transfer: "cold", ring: "fallback" },
+        ghost: { transfer: "cold" },
       },
     });
     expect(valuesFrom(tenant).departments).toEqual([
       dept("billing", "1001"),
-      dept("support", "1002", { transfer: "cold", notes_email: "support@acme.test", send_notes: "always" }),
+      dept("support", "1002", { transfer: "cold", ring: "fallback" }),
     ]);
     expect(valuesFrom(makeTenant({ department_options: undefined })).departments).toEqual([
       dept("billing", "1001"),
@@ -199,9 +200,9 @@ describe("buildPayload", () => {
     const body = buildPayload(
       values({
         departments: [
-          dept("Sales Team", "1003", { transfer: "cold", notes_email: " sales@acme.test ", send_notes: "always" }),
+          dept("Sales Team", "1003", { transfer: "cold" }),
           dept("billing", "1001"),
-          dept("support", "1002", { notes_email: "support@acme.test" }),
+          dept("support", "1002", { ring: "fallback" }),
           dept("", "", { transfer: "cold" }),
         ],
       }),
@@ -210,8 +211,8 @@ describe("buildPayload", () => {
     );
     expect(body.department_extensions).toEqual({ sales_team: "1003", billing: "1001", support: "1002" });
     expect(body.department_options).toEqual({
-      sales_team: { transfer: "cold", notes_email: "sales@acme.test", send_notes: "always", ring: "department" },
-      support: { transfer: "warm", notes_email: "support@acme.test", send_notes: "never", ring: "department" },
+      sales_team: { transfer: "cold", ring: "department" },
+      support: { transfer: "warm", ring: "fallback" },
     });
   });
 
@@ -403,8 +404,7 @@ describe("makeSchema", () => {
         dept("", "1003"),
         dept("2nd_floor", ""),
         dept("", ""),
-        dept("", "", { notes_email: "x@acme.test" }),
-        dept("sales", "1005", { notes_email: "not an address" }),
+        dept("", "", { transfer: "cold" }),
       ],
     });
     expect(issues(makeSchema(false), bad)).toEqual([
@@ -412,9 +412,6 @@ describe("makeSchema", () => {
       "departments.2.name",
       "departments.3.name",
       "departments.3.extension",
-      "departments.5.name",
-      "departments.5.extension",
-      "departments.6.notes_email",
     ]);
   });
 });
@@ -462,18 +459,18 @@ describe("resolveServerErrors", () => {
   it("puts a department's option errors on that row's field", () => {
     const { fields, other } = resolveServerErrors(
       {
-        "department_options.sales_team.send_notes": "bad choice",
-        "department_options.sales_team.notes_email": "bad address",
+        "department_options.sales_team.transfer": "bad choice",
+        "department_options.sales_team.ring": "bad ring",
         "department_options.sales_team.[key]": "bad key",
-        "department_options.ghost.notes_email": "nope",
+        "department_options.ghost.transfer": "nope",
       },
       rows,
       false,
     );
     expect(fields).toEqual([
       { path: "departments.1.name", message: "bad key" },
-      { path: "departments.1.notes_email", message: "bad address" },
-      { path: "departments.1.send_notes", message: "bad choice" },
+      { path: "departments.1.ring", message: "bad ring" },
+      { path: "departments.1.transfer", message: "bad choice" },
     ]);
     expect(other).toEqual(["Department ghost: nope"]);
   });
@@ -484,24 +481,19 @@ describe("departmentProblemPath", () => {
   // checking rows in the order they're sent, as the API does.
   const rows = values({
     departments: [
-      dept("", "", { send_notes: "always" }),
+      dept("", "", { transfer: "cold" }),
       dept("billing", "1001"),
-      dept("Sales Team", "1003", { transfer: "cold", notes_email: "s@acme.test", send_notes: "ask" }),
-      dept("support", "1002", { notes_email: " ", send_notes: "always" }),
-      dept("help", "1004", { send_notes: "ask" }),
+      dept("Sales Team", "1003", { transfer: "cold" }),
     ],
   });
 
   it("puts each message on the field it's about", () => {
-    expect(departmentProblemPath("Choose a notes email before sending notes.", rows)).toBe("departments.3.notes_email");
-    expect(departmentProblemPath("A cold transfer can't ask the colleague.", rows)).toBe("departments.2.send_notes");
     expect(departmentProblemPath("There's no department called sales_team.", rows)).toBe("departments.2.name");
   });
 
   it("returns null for any other message, or when no row fits", () => {
     expect(departmentProblemPath("pbx_port cannot be null", rows)).toBeNull();
     expect(departmentProblemPath("There's no department called ghost.", rows)).toBeNull();
-    expect(departmentProblemPath("A cold transfer can't ask the colleague.", values())).toBeNull();
   });
 });
 
@@ -528,10 +520,12 @@ describe("staff", () => {
     });
     const form = valuesFrom(tenant);
     expect(form.staff).toEqual([
-      { name: "John Smith", extension: "2001", department: "", email: "" },
-      { name: "Ann Lee", extension: "2002", department: "billing", email: "" },
+      { name: "John Smith", extension: "2001", department: "", email: "", send_notes: "never" },
+      { name: "Ann Lee", extension: "2002", department: "billing", email: "", send_notes: "never" },
     ]);
-    expect(buildPayload(form, ADMIN, tenant).staff_directory).toEqual(tenant.staff_directory);
+    expect(buildPayload(form, ADMIN, tenant).staff_directory).toEqual(
+      tenant.staff_directory.map((p) => ({ ...p, send_notes: "never" })),
+    );
   });
 
   it("tolerates a tenant with no list", () => {
@@ -543,7 +537,7 @@ describe("staff", () => {
     const form = staff(staffRow("  John   Smith ", " 2001 ", ""), staffRow(), staffRow("", "  ", ""));
     expect(isBlankStaffRow(staffRow("  ", " ", "billing"))).toBe(true);
     expect(buildPayload(form, ADMIN, makeTenant()).staff_directory).toEqual([
-      { name: "John Smith", extension: "2001", department: null, email: null },
+      { name: "John Smith", extension: "2001", department: null, email: null, send_notes: "never" },
     ]);
     expect(staffList(form.staff)).toHaveLength(1);
   });
@@ -652,6 +646,48 @@ describe("staff email", () => {
       staff: [staffRow("Ana", "1", "", "ana@x.com"), staffRow("Bo", "2", "", "Ana@x.com")],
     });
     expect(staffProblemPath("ana@x.com is already used by Ana.", form)).toBe("staff.1.email");
+  });
+});
+
+describe("staff call notes (#74)", () => {
+  const issues = (overrides: Partial<SettingsValues>) => {
+    const result = makeSchema(false).safeParse(values(overrides));
+    return result.success ? [] : result.error.issues.map((i) => [i.path.join("."), i.message]);
+  };
+
+  it("loads and sends each person's Send notes", () => {
+    const tenant = makeTenant({
+      staff_directory: [{ name: "Ana", extension: "1", department: null, email: "ana@x.com", send_notes: "ask" }],
+    });
+    const form = valuesFrom(tenant);
+    expect(form.staff[0]?.send_notes).toBe("ask");
+    expect(buildPayload(form, ADMIN, tenant).staff_directory).toEqual(tenant.staff_directory);
+  });
+
+  it("needs an email for Always and Ask", () => {
+    expect(issues({ staff: [staffRow("Ana", "1", "", "", "always")] })).toEqual([["staff.0.email", NOTES_NEED_EMAIL]]);
+    expect(issues({ staff: [staffRow("Ana", "1", "", " ", "ask")] })).toEqual([["staff.0.email", NOTES_NEED_EMAIL]]);
+    expect(issues({ staff: [staffRow("Ana", "1", "", "", "never")] })).toEqual([]);
+  });
+
+  it("can't ask someone whose department puts calls straight through", () => {
+    const departments = [dept("billing", "1001", { transfer: "cold" }), dept("support", "1002")];
+    expect(issues({ departments, staff: [staffRow("Ana", "1", "billing", "ana@x.com", "ask")] })).toEqual([
+      ["staff.0.send_notes", ASK_ON_COLD],
+    ]);
+    expect(issues({ departments, staff: [staffRow("Ana", "1", "support", "ana@x.com", "ask")] })).toEqual([]);
+    expect(askInColdDepartment(departments, [staffRow("Bo", "2", "billing", "b@x.com", "always")])).toEqual([]);
+  });
+
+  it("puts the server's messages on the person's field", () => {
+    const form = values({ staff: [staffRow("Ann", "1"), staffRow("John Smith", "2", "billing", "", "always")] });
+    expect(staffProblemPath("Add an email for John Smith before sending them call notes.", form)).toBe("staff.1.email");
+    expect(
+      staffProblemPath(
+        "John Smith can't be asked about notes: billing puts calls straight through, so nobody is asked. Choose Always or Never.",
+        form,
+      ),
+    ).toBe("staff.1.send_notes");
   });
 });
 

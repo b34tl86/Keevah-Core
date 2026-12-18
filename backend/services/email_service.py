@@ -30,7 +30,6 @@ log = logging.getLogger(__name__)
 NO_SERVER = "No email server is set up. A super admin can add one on the System page."
 NO_RECIPIENT = ("This organisation has no address for call summaries. Add one in Reception settings → Email "
                 "notifications, under Send call summaries to.")
-NO_NOTES_ADDRESS = "Notes not sent: the department has no notes address"
 NO_TLS = ("The email server isn't set to use encryption, so the call wasn't sent. A super admin can turn on TLS on "
           "the System page.")
 
@@ -472,45 +471,63 @@ def send_call_to_member(db: Session, tenant: Tenant, call_log: CallLog, config: 
     return False, msg
 
 
-def send_department_notes_job(tenant_id: int, call_log_id: int, department: str, db_engine: Any = None,
-                               person: str | None = None) -> None:
-    """Background task: email a call's notes to the department it was put through to (the subject names the person
-    when the caller asked for one). The address is read now, from
-    the organisation's saved options. If the department has lost its address since the call (or was renamed or
-    removed), nothing is sent and the audit log says so; if its notes were switched to Never, nothing is sent.
-    The department's address never goes in the logs: the audit entry keeps it."""
+def send_transfer_notes_job(tenant_id: int, call_log_id: int, due: list[tuple[str | None, str | None, bool]],
+                            db_engine: Any = None) -> None:
+    """Background task (#74): email a call's notes after its transfers. due: (department, person, yes) for each
+    transfer whose notes were due, yes being the colleague's answer when they were asked. Who gets them is read now,
+    from the staff directory (services/transfer_notes.py): the person the caller asked for, or the department's people
+    set to get them. Nobody gets the same call's notes twice. A person the organisation's "who calls can be emailed
+    to" setting doesn't allow, or one with no address, gets nothing, and the audit log says so. Addresses never go in
+    the logs: the audit entry keeps them."""
+    from backend.routers.call_logs import _StaffGate, _members  # call_logs imports this module
+    from backend.services import transfer_notes
+
     session_factory = (lambda: Session(db_engine)) if db_engine is not None else SessionLocal
     with session_factory() as db:
         tenant = db.get(Tenant, tenant_id)
         if not tenant:
             return
-        option = (tenant.department_options or {}).get(department) or {}
-        address = option.get("notes_email")
-        if not address:
-            _record_failure(db, tenant, call_log_id, NO_NOTES_ADDRESS, to=None, department=department)
-            return
-        if option.get("send_notes", "never") == "never":  # switched off since the call: the organisation's choice
+        gate = None
+        sends: dict[str, tuple[str, str | None]] = {}  # address (any case) -> (address, the subject's "for")
+        for department, person, yes in due:
+            found, problem = transfer_notes.recipients(tenant, department, person, yes)
+            where = {"department": department or ""} | ({"person": person} if person else {})
+            if problem:
+                _record_failure(db, tenant, call_log_id, problem, to=None, **where)
+            for recipient in found:
+                address = recipient.address
+                if recipient.person is not None:
+                    gate = gate or _StaffGate(db, _members(db, tenant.id), tenant.staff_share_mode)
+                    reason = gate.reason(recipient.person)
+                    address = gate.address(recipient.person) if reason in (None, "member") else None
+                    if address is None:
+                        _record_failure(db, tenant, call_log_id, transfer_notes.NOT_ALLOWED, to=None,
+                                        **(where | {"person": recipient.person["name"]}))
+                        continue
+                sends.setdefault(address.casefold(), (address, recipient.named))
+        if not sends:
             return
         call_log = db.scalar(
             select(CallLog).options(selectinload(CallLog.transcripts)).where(CallLog.id == call_log_id))
         if not call_log:
             return
-        extra = {"department": department}
         config = resolve_smtp_config(db, tenant)
         if not config:
-            _record_failure(db, tenant, call_log_id, NO_SERVER, to=address, **extra)
+            for address, _ in sends.values():
+                _record_failure(db, tenant, call_log_id, NO_SERVER, to=address, department="")
             return
         brand = email_brand(db, tenant)
         _, plain_text, html_content = format_call_email(tenant, call_log, brand=brand)
-        named = person or department.replace("_", " ")  # as the dashboard shows it: "customer service"
-        subject = f"Call notes: {call_log.caller_name or call_log.caller_id or 'Unknown caller'} for {named}"
-        if call_log.is_test:  # from Setup's test call, as the summary email says too
-            subject = f"[Test call] {subject}"
-        ok, msg = _send_call_email(config, address, subject, plain_text, html_content, brand)
-        if ok:
-            log.info("Sent call notes for call %s to the %s department", call_log_id, department)
-        else:
-            _record_failure(db, tenant, call_log_id, msg, to=address, **extra)
+        caller = call_log.caller_name or call_log.caller_id or "Unknown caller"
+        for address, named in sends.values():
+            subject = f"Call notes: {caller} for {named}"
+            if call_log.is_test:  # from Setup's test call, as the summary email says too
+                subject = f"[Test call] {subject}"
+            ok, msg = _send_call_email(config, address, subject, plain_text, html_content, brand)
+            if ok:
+                log.info("Sent call notes for call %s", call_log_id)
+            else:
+                _record_failure(db, tenant, call_log_id, msg, to=address, department="")
 
 
 RETURN_CALL_SUBJECT = "Message from a caller returning your call"
@@ -732,8 +749,8 @@ def _record_failure(db: Session, tenant: Tenant, call_log_id: int, reason: str, 
     (with the address, if there was one), and the System page counts them. A department's notes, and a meeting's
     (quiet), are logged by call only: a refused recipient's error names the address."""
     if "department" in details:
-        log.error("Call notes for call %s to the %s department not sent; see the audit log", call_log_id,
-                  details["department"])
+        where = f" for the {details['department']} department" if details["department"] else ""
+        log.error("Call notes for call %s%s not sent; see the audit log", call_log_id, where)
     elif quiet:
         log.error("Call email for call %s not sent; see the audit log", call_log_id)
     else:

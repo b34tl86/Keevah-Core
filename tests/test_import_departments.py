@@ -10,7 +10,8 @@ from backend.routers.imports import normalise_department
 from backend.services.imports.files import write_table
 
 H = {"X-CSRF-Token": "test-csrf-token"}
-HEADER = "Name,Extension,Transfer,Notes email\n"
+HEADER = "Name,Extension,Transfer\n"
+OLD_HEADER = "Name,Extension,Transfer,Notes email\n"  # before #74
 
 
 def url(tenant, rest):
@@ -53,7 +54,6 @@ def test_preview_marks_each_status_with_its_reason(owner_client, tenant):
         "1st,1004,,",                 # bad name
         "Sales,12ab,,",               # bad extension
         "Sales,1005,hot,",            # bad transfer
-        "Sales,1005,,nope",           # bad email
         "front_desk,1006,,",          # second front desk
     ]) + "\n")
     assert statuses(result) == [
@@ -61,12 +61,12 @@ def test_preview_marks_each_status_with_its_reason(owner_client, tenant):
         ("error", "Department names start with a letter and use letters, numbers and spaces, up to 50 characters."),
         ("error", "Extensions are digits only."),
         ("error", "Transfer is warm or cold."),
-        ("error", "That isn't an email address."),
         ("error", "Appears twice in this file."),
     ]
-    assert result["counts"] == {"new": 1, "update": 1, "same": 1, "error": 5}
+    assert result["counts"] == {"new": 1, "update": 1, "same": 1, "error": 4}
     assert result["over_limit"] == 0
-    assert [r["line"] for r in result["rows"]] == [2, 3, 4, 5, 6, 7, 8, 9]
+    assert result["notice"] is None
+    assert [r["line"] for r in result["rows"]] == [2, 3, 4, 5, 6, 7, 8]
 
 
 def test_duplicate_second_row_is_the_error(owner_client, tenant):
@@ -83,19 +83,19 @@ def test_preview_stores_nothing(owner_client, tenant, db):
 def test_new_name_is_stored_normalised(owner_client, tenant, db):
     resp = post(owner_client, tenant, "apply", HEADER + "Front Desk,1003,,\n", mode="add")
     assert resp.status_code == 200, resp.text
-    assert resp.json() == {"added": 1, "updated": 0, "skipped": 0, "errors": []}
+    assert resp.json() == {"added": 1, "updated": 0, "skipped": 0, "errors": [], "notice": None}
     assert reload(db, tenant).department_extensions["front_desk"] == "1003"
 
 
 def test_add_leaves_existing_departments_alone(owner_client, tenant, db):
     resp = post(owner_client, tenant, "apply", HEADER + "support,1999,,\nSales,1003,,\n", mode="add")
-    assert resp.json() == {"added": 1, "updated": 0, "skipped": 1, "errors": []}
+    assert resp.json() == {"added": 1, "updated": 0, "skipped": 1, "errors": [], "notice": None}
     assert reload(db, tenant).department_extensions == {"billing": "1001", "support": "1002", "sales": "1003"}
 
 
 def test_add_and_update_changes_them(owner_client, tenant, db):
     resp = post(owner_client, tenant, "apply", HEADER + "support,1999,,\nSales,1003,,\n", mode="add_update")
-    assert resp.json() == {"added": 1, "updated": 1, "skipped": 0, "errors": []}
+    assert resp.json() == {"added": 1, "updated": 1, "skipped": 0, "errors": [], "notice": None}
     assert reload(db, tenant).department_extensions == {"billing": "1001", "support": "1999", "sales": "1003"}
 
 
@@ -110,6 +110,7 @@ def test_errors_are_skipped_and_listed(owner_client, tenant, db):
 
 
 def test_blank_transfer_keeps_the_existing_one(owner_client, tenant, db):
+    """An unsorted notes address from before #74 is kept too: an upload never drops it."""
     tenant.department_options = {"support": {"transfer": "cold", "notes_email": "s@acme.example.com",
                                              "send_notes": "always"}}
     db.commit()
@@ -119,13 +120,30 @@ def test_blank_transfer_keeps_the_existing_one(owner_client, tenant, db):
     assert tenant.department_extensions["support"] == "1999"
 
 
-def test_transfer_and_notes_email_are_saved(owner_client, tenant, db):
-    post(owner_client, tenant, "apply", HEADER + "Sales,1003,Cold,Notes@Acme.EXAMPLE.com\nsupport,1002,cold,\n",
-         mode="add_update")
+def test_transfer_is_saved(owner_client, tenant, db):
+    post(owner_client, tenant, "apply", HEADER + "Sales,1003,Cold\nsupport,1002,cold\n", mode="add_update")
     reload(db, tenant)
-    assert tenant.department_options["sales"] == {"transfer": "cold", "notes_email": "Notes@acme.example.com",
-                                                  "send_notes": "never"}
+    assert tenant.department_options["sales"] == {"transfer": "cold"}
     assert tenant.department_options["support"]["transfer"] == "cold"
+
+
+def test_an_older_file_with_notes_emails_still_imports_and_says_they_are_ignored(owner_client, tenant, db):
+    body = OLD_HEADER + "Sales,1003,cold,notes@acme.example.com\nOps,1004,,not an address\n"
+    resp = post(owner_client, tenant, "preview", body)
+    assert resp.status_code == 200, resp.text
+    result = resp.json()
+    assert result["counts"]["new"] == 2 and result["counts"]["error"] == 0
+    assert result["notice"] == ("The Notes email column isn't used any more, so it was ignored. Call notes are set "
+                                "for each person in the Staff directory now.")
+    resp = post(owner_client, tenant, "apply", body, mode="add")
+    assert resp.json()["added"] == 2 and resp.json()["notice"] == result["notice"]
+    reload(db, tenant)
+    assert tenant.department_options["sales"] == {"transfer": "cold"}
+    assert "notes_email" not in str(tenant.department_options)
+    # an older file whose column is empty needs no message
+    assert preview(owner_client, tenant, "")["notice"] is None
+    resp = post(owner_client, tenant, "preview", OLD_HEADER + "Sales,1003,,\n")
+    assert resp.json()["notice"] is None
 
 
 def test_transfer_only_difference_is_an_update(owner_client, tenant):
@@ -134,11 +152,13 @@ def test_transfer_only_difference_is_an_update(owner_client, tenant):
 
 
 def test_options_problem_is_an_error(owner_client, tenant, db):
-    tenant.department_options = {"support": {"transfer": "warm", "notes_email": "s@acme.example.com",
-                                             "send_notes": "ask"}}
+    """Someone in the department set to be asked about notes: it can't turn cold, where nobody is asked (#74)."""
+    tenant.staff_directory = [{"name": "Sam", "extension": "201", "department": "support",
+                               "email": "sam@acme.example.com", "send_notes": "ask"}]
     db.commit()
     result = preview(owner_client, tenant, "support,1002,cold,\n")
-    assert statuses(result) == [("error", "A cold transfer can't ask the colleague.")]
+    assert statuses(result) == [("error", "Sam can't be asked about notes: support puts calls straight through, so "
+                                          "nobody is asked. Choose Always or Never.")]
 
 
 def test_fifty_department_limit(owner_client, tenant, db):
@@ -168,7 +188,7 @@ def test_apply_uses_the_file_it_is_sent(owner_client, tenant, db):
 
 
 def test_excel_files_work(owner_client, tenant):
-    data = write_table(["Name", "Extension", "Transfer", "Notes email"], [["Front Desk", "1003", "", ""]], "xlsx")
+    data = write_table(["Name", "Extension", "Transfer"], [["Front Desk", "1003", ""]], "xlsx")
     resp = owner_client.post(url(tenant, "preview"), headers=H, files={"file": ("d.xlsx", data, "application/octet-stream")})
     assert resp.status_code == 200
     assert resp.json()["counts"]["new"] == 1
@@ -197,11 +217,11 @@ def test_template_has_only_the_header(owner_client, tenant):
     resp = owner_client.get(url(tenant, "template"))
     assert resp.status_code == 200
     assert resp.headers["content-disposition"] == 'attachment; filename="departments.csv"'
-    assert list(csv.reader(io.StringIO(resp.content.decode("utf-8-sig")))) == [["Name", "Extension", "Transfer", "Notes email"]]
+    assert list(csv.reader(io.StringIO(resp.content.decode("utf-8-sig")))) == [["Name", "Extension", "Transfer"]]
     resp = owner_client.get(url(tenant, "template") + "?format=xlsx")
     assert resp.headers["content-disposition"] == 'attachment; filename="departments.xlsx"'
     sheet = load_workbook(io.BytesIO(resp.content)).worksheets[0]
-    assert [[c.value for c in r] for r in sheet.iter_rows()] == [["Name", "Extension", "Transfer", "Notes email"]]
+    assert [[c.value for c in r] for r in sheet.iter_rows()] == [["Name", "Extension", "Transfer"]]
 
 
 def test_current_list_holds_todays_departments(owner_client, tenant, db):
@@ -210,11 +230,10 @@ def test_current_list_holds_todays_departments(owner_client, tenant, db):
     db.commit()
     resp = owner_client.get(url(tenant, "current"))
     assert list(csv.reader(io.StringIO(resp.content.decode("utf-8-sig")))) == [
-        ["Name", "Extension", "Transfer", "Notes email"],
-        ["billing", "1001", "warm", ""], ["support", "1002", "cold", "s@acme.example.com"]]
+        ["Name", "Extension", "Transfer"], ["billing", "1001", "warm"], ["support", "1002", "cold"]]
     resp = owner_client.get(url(tenant, "current") + "?format=xlsx")
     sheet = load_workbook(io.BytesIO(resp.content)).worksheets[0]
-    assert [c.value for c in next(sheet.iter_rows(min_row=2, max_row=2))] == ["billing", "1001", "warm", None]
+    assert [c.value for c in next(sheet.iter_rows(min_row=2, max_row=2))] == ["billing", "1001", "warm"]
 
 
 def test_current_list_uploads_back_as_no_change(owner_client, tenant):
@@ -236,7 +255,7 @@ def test_new_department_starts_from_the_defaults_not_leftover_options(owner_clie
     post(owner_client, tenant, "apply", HEADER + "Sales,1003,,\n", mode="add")
     reload(db, tenant)
     assert tenant.department_extensions["sales"] == "1003"
-    assert tenant.department_options["sales"] == {"transfer": "warm", "notes_email": None, "send_notes": "never"}
+    assert tenant.department_options["sales"] == {"transfer": "warm"}
 
 
 def test_a_body_well_over_the_limit_is_refused_before_it_is_read(owner_client, tenant):

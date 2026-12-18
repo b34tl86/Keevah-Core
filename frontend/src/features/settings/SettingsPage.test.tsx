@@ -8,7 +8,7 @@ import { server, testFile } from "@/test/msw";
 import { makeMe, makeTenant, renderRoutes } from "@/test/render";
 import { resetWidth, setWidth } from "@/test/width";
 import type { BoardRow } from "@/features/board/api";
-import type { AiNotice, DepartmentOptions, Me, PbxTestResult, SmtpTestResult, Tenant, TenantUpdate } from "@/types/api";
+import type { AiNotice, Me, PbxTestResult, SmtpTestResult, Tenant, TenantUpdate } from "@/types/api";
 import { SettingsHome, SettingsLayout } from "./SettingsLayout";
 import { formPageRoutes } from "./page-routes";
 
@@ -1071,8 +1071,8 @@ describe("SettingsPage: departments", () => {
 });
 
 describe("SettingsPage: staff", () => {
-  const JOHN = { name: "John Smith", extension: "1023", department: "billing", email: null };
-  const SAM = { name: "Sam Lee", extension: "1024", department: "support", email: null };
+  const JOHN = { name: "John Smith", extension: "1023", department: "billing", email: null, send_notes: "never" as const };
+  const SAM = { name: "Sam Lee", extension: "1024", department: "support", email: null, send_notes: "never" as const };
   const staffSection = () => screen.findByRole("region", { name: "Staff directory" });
   /** The Department select on the staff row whose name field holds `name`. */
   const departmentOf = async (name: string) => {
@@ -1188,7 +1188,7 @@ describe("SettingsPage: staff", () => {
       {
         caller_id: "sip:91023@pbx",
         caller_name: null,
-        staff_directory: [{ name: "John Smith", extension: "1023", department: "billing", email: null }],
+        staff_directory: [{ name: "John Smith", extension: "1023", department: "billing", email: null, send_notes: "never" }],
         staff_extension_length: null,
         staff_strip_prefixes: ["9"],
         staff_match_caller_name: false,
@@ -1428,103 +1428,40 @@ describe("SettingsPage: how each department takes a transfer", () => {
     });
     return input.closest("li")!;
   };
-  const group = (row: HTMLElement, name: "Rings" | "Transfer" | "Send notes") =>
+  const group = (row: HTMLElement, name: "Rings" | "Transfer") =>
     within(row).getByRole("radiogroup", { name: new RegExp(`^${name} for `) });
-  const choices = (row: HTMLElement, name: "Rings" | "Transfer" | "Send notes") =>
+  const choices = (row: HTMLElement, name: "Rings" | "Transfer") =>
     within(group(row, name))
       .getAllByRole("radio")
       .map((radio) => radio.closest("label")?.textContent);
-  const chosen = (row: HTMLElement, name: "Rings" | "Transfer" | "Send notes") =>
+  const chosen = (row: HTMLElement, name: "Rings" | "Transfer") =>
     within(group(row, name))
       .getAllByRole("radio")
       .filter((radio) => (radio as HTMLInputElement).checked)
       .map((radio) => radio.closest("label")?.textContent);
-  const notesEmail = (row: HTMLElement) => within(row).getByRole("textbox", { name: /^Notes email for / });
 
-  it("each department row shows Transfer (Cold · Warm), Notes email and Send notes (Always · Ask the colleague · Never)", async () => {
-    mockTenantApi({
-      tenant: makeTenant({
-        department_options: { support: { transfer: "warm", notes_email: "support@acme.test", send_notes: "always" } },
-      }),
-    });
+  it("each department row shows Rings and Transfer, and no call notes settings (#74)", async () => {
+    mockTenantApi({ tenant: makeTenant({ department_options: { support: { transfer: "cold" } } }) });
     const { user } = renderSettings({ page: "departments" });
 
-    // A department saved before transfers had options: Warm, no email, no notes. Nobody had to open Settings.
+    // A department saved before transfers had options: Warm. Nobody had to open Settings.
     const billing = await findRow("billing");
     expect(choices(billing, "Transfer")).toEqual(["Cold", "Warm"]);
     expect(chosen(billing, "Transfer")).toEqual(["Warm"]);
-    expect(notesEmail(billing)).toHaveValue("");
-    expect(choices(billing, "Send notes")).toEqual(["Always", "Ask the colleague", "Never"]);
-    expect(chosen(billing, "Send notes")).toEqual(["Never"]);
+    expect(chosen(await findRow("support"), "Transfer")).toEqual(["Cold"]);
+    // Call notes are each person's now, in the Staff directory.
+    expect(within(billing).queryByRole("textbox", { name: /Notes email/ })).not.toBeInTheDocument();
+    expect(within(billing).queryByRole("radiogroup", { name: /Send notes/ })).not.toBeInTheDocument();
 
-    const support = await findRow("support");
-    expect(chosen(support, "Transfer")).toEqual(["Warm"]);
-    expect(notesEmail(support)).toHaveValue("support@acme.test");
-    expect(chosen(support, "Send notes")).toEqual(["Always"]);
-
-    // A new row starts the same way.
     await user.click(screen.getByRole("button", { name: "Add department" }));
     const added = screen.getAllByRole("textbox", { name: "Department name" })[2]!.closest("li")!;
     expect(chosen(added, "Transfer")).toEqual(["Warm"]);
-    expect(notesEmail(added)).toHaveValue("");
-    expect(chosen(added, "Send notes")).toEqual(["Never"]);
-  });
-
-  it("names each row's Transfer, Notes email and Send notes after its department", async () => {
-    mockTenantApi();
-    const { user } = renderSettings({ page: "departments" });
-
-    for (const name of ["billing", "support"]) {
-      const row = await findRow(name);
-      expect(within(row).getByRole("radiogroup", { name: `Transfer for ${name}` })).toBeInTheDocument();
-      expect(within(row).getByRole("textbox", { name: `Notes email for ${name}` })).toBeInTheDocument();
-      expect(within(row).getByRole("radiogroup", { name: `Send notes for ${name}` })).toBeInTheDocument();
-    }
-    // A new row, before it has a name, goes by its place, as its Remove button does.
-    await user.click(screen.getByRole("button", { name: "Add department" }));
-    expect(screen.getByRole("radiogroup", { name: "Transfer for department 3" })).toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "Notes email for department 3" })).toBeInTheDocument();
-    // The visible labels are unchanged.
-    expect(within(await findRow("billing")).getByText("Notes email")).toBeVisible();
-  });
-
-  it('keeps "Always" when the notes email is cleared and typed again', async () => {
-    const { puts } = mockTenantApi({
-      tenant: makeTenant({
-        department_options: { billing: { transfer: "warm", notes_email: "billing@acme.test", send_notes: "always" } },
-      }),
-    });
-    const { user } = renderSettings({ page: "departments" });
-
-    const billing = await findRow("billing");
-    expect(chosen(billing, "Send notes")).toEqual(["Always"]);
-    await user.clear(notesEmail(billing));
-    expect(chosen(billing, "Send notes")).toEqual(["Never"]); // no email, no notes
-    await user.type(notesEmail(billing), "accounts@acme.test");
-    expect(chosen(billing, "Send notes")).toEqual(["Always"]); // the choice comes back with the email
-
-    // A choice of Never comes back as Never; only a row that was Never for want of an email starts asking.
-    const support = await findRow("support");
-    await user.type(notesEmail(support), "support@acme.test");
-    expect(chosen(support, "Send notes")).toEqual(["Ask the colleague"]);
-    await user.click(within(group(support, "Send notes")).getByRole("radio", { name: "Never" }));
-    await user.clear(notesEmail(support));
-    await user.type(notesEmail(support), "help@acme.test");
-    expect(chosen(support, "Send notes")).toEqual(["Never"]);
-
-    await user.click(saveButton());
-    await screen.findByText(SAVED);
-    expect(puts[0]?.department_options).toEqual({
-      billing: { transfer: "warm", notes_email: "accounts@acme.test", send_notes: "always", ring: "department" },
-      support: { transfer: "warm", notes_email: "help@acme.test", send_notes: "never", ring: "department" },
-    });
+    expect(within(added).getByRole("radiogroup", { name: "Transfer for department 3" })).toBeInTheDocument();
   });
 
   it("a department can ring the fallback extension instead of its own phone", async () => {
     const { puts } = mockTenantApi({
-      tenant: makeTenant({
-        department_options: { support: { transfer: "warm", notes_email: null, send_notes: "never", ring: "fallback" } },
-      }),
+      tenant: makeTenant({ department_options: { support: { transfer: "warm", ring: "fallback" } } }),
     });
     const { user } = renderSettings({ page: "departments" });
 
@@ -1537,95 +1474,32 @@ describe("SettingsPage: how each department takes a transfer", () => {
     await user.click(within(group(billing, "Rings")).getByRole("radio", { name: "Fallback" }));
     await user.click(saveButton());
     await screen.findByText(SAVED);
-    expect(puts[0]?.department_options).toMatchObject({
-      billing: { ring: "fallback" },
-      support: { ring: "fallback" },
+    expect(puts[0]?.department_options).toEqual({
+      billing: { transfer: "warm", ring: "fallback" },
+      support: { transfer: "warm", ring: "fallback" },
     });
   });
 
-  it('"Ask the colleague" is not offered on a cold row', async () => {
+  it("warns when a department goes cold with someone in it set to be asked about notes, and won't save", async () => {
     const { puts } = mockTenantApi({
       tenant: makeTenant({
-        department_options: { support: { transfer: "cold", notes_email: "support@acme.test", send_notes: "always" } },
+        staff_directory: [{ name: "Ann Lee", extension: "201", department: "billing", email: "ann@acme.test", send_notes: "ask" }],
       }),
     });
     const { user } = renderSettings({ page: "departments" });
 
-    const support = await findRow("support");
-    expect(chosen(support, "Transfer")).toEqual(["Cold"]);
-    expect(choices(support, "Send notes")).toEqual(["Always", "Never"]);
-
-    // Asking the colleague, then going cold: nobody is asked, so no notes until someone chooses Always.
     const billing = await findRow("billing");
-    await user.type(notesEmail(billing), "billing@acme.test");
-    expect(chosen(billing, "Send notes")).toEqual(["Ask the colleague"]);
     await user.click(within(group(billing, "Transfer")).getByRole("radio", { name: "Cold" }));
-    expect(choices(billing, "Send notes")).toEqual(["Always", "Never"]);
-    expect(chosen(billing, "Send notes")).toEqual(["Never"]);
-
-    await user.click(saveButton());
-    await screen.findByText(SAVED);
-    expect(puts[0]?.department_options).toEqual({
-      billing: { transfer: "cold", notes_email: "billing@acme.test", send_notes: "never", ring: "department" },
-      support: { transfer: "cold", notes_email: "support@acme.test", send_notes: "always", ring: "department" },
-    });
-  });
-
-  it("Send notes is Never and disabled without an email, and becomes Ask the colleague when an email is typed on a warm row", async () => {
-    const { puts } = mockTenantApi();
-    const { user } = renderSettings({ page: "departments" });
-
-    const billing = await findRow("billing");
-    expect(chosen(billing, "Send notes")).toEqual(["Never"]);
-    for (const radio of within(group(billing, "Send notes")).getAllByRole("radio")) expect(radio).toBeDisabled();
-
-    await user.type(notesEmail(billing), "billing@acme.test");
-    expect(chosen(billing, "Send notes")).toEqual(["Ask the colleague"]);
-    for (const radio of within(group(billing, "Send notes")).getAllByRole("radio")) expect(radio).toBeEnabled();
-
-    // No email, no notes.
-    await user.clear(notesEmail(billing));
-    expect(chosen(billing, "Send notes")).toEqual(["Never"]);
-    expect(within(group(billing, "Send notes")).getByRole("radio", { name: "Always" })).toBeDisabled();
-
-    // On a cold row an email alone sends nothing: Always is a choice someone makes.
-    const support = await findRow("support");
-    await user.click(within(group(support, "Transfer")).getByRole("radio", { name: "Cold" }));
-    await user.type(notesEmail(support), "support@acme.test");
-    expect(chosen(support, "Send notes")).toEqual(["Never"]);
-    await user.click(within(group(support, "Send notes")).getByRole("radio", { name: "Always" }));
-
-    await user.type(notesEmail(billing), " billing@acme.test ");
-    await user.click(saveButton());
-    await screen.findByText(SAVED);
-    expect(puts[0]?.department_options).toEqual({
-      billing: { transfer: "warm", notes_email: "billing@acme.test", send_notes: "ask", ring: "department" },
-      support: { transfer: "cold", notes_email: "support@acme.test", send_notes: "always", ring: "department" },
-    });
-  });
-
-  it("refuses a notes email that isn't an address", async () => {
-    const { puts } = mockTenantApi();
-    const { user } = renderSettings({ page: "departments" });
-
-    const billing = await findRow("billing");
-    await user.type(notesEmail(billing), "billing at acme");
-    await user.click(saveButton());
-
-    expect(await within(billing).findByText("Enter a valid email address.")).toBeInTheDocument();
-    expect(notesEmail(billing)).toHaveAttribute("aria-invalid", "true");
-    expect(notesEmail(billing)).toHaveAccessibleDescription("Enter a valid email address.");
-    expect(notesEmail(billing)).toHaveFocus();
+    expect(group(billing, "Transfer")).toHaveAccessibleDescription(expect.stringContaining("Ann Lee:"));
+    await user.click(within(group(billing, "Transfer")).getByRole("radio", { name: "Warm" }));
+    expect(within(billing).queryByText(/Ann Lee:/)).not.toBeInTheDocument();
     expect(puts).toHaveLength(0);
   });
 
   it("renaming a row keeps its options; removing it drops them", async () => {
     const { puts } = mockTenantApi({
       tenant: makeTenant({
-        department_options: {
-          billing: { transfer: "cold", notes_email: "billing@acme.test", send_notes: "always" },
-          support: { transfer: "warm", notes_email: "support@acme.test", send_notes: "ask" },
-        },
+        department_options: { billing: { transfer: "cold" }, support: { transfer: "warm", ring: "fallback" } },
       }),
     });
     const { user } = renderSettings({ page: "departments" });
@@ -1636,8 +1510,6 @@ describe("SettingsPage: how each department takes a transfer", () => {
     await user.type(name, "Accounts");
     await user.tab();
     expect(chosen(billing, "Transfer")).toEqual(["Cold"]);
-    expect(notesEmail(billing)).toHaveValue("billing@acme.test");
-    expect(chosen(billing, "Send notes")).toEqual(["Always"]);
 
     await user.click(screen.getByRole("button", { name: "Remove support" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Remove support?" });
@@ -1647,9 +1519,7 @@ describe("SettingsPage: how each department takes a transfer", () => {
     await user.click(saveButton());
     await screen.findByText(SAVED);
     expect(puts[0]?.department_extensions).toEqual({ accounts: "1001" });
-    expect(puts[0]?.department_options).toEqual({
-      accounts: { transfer: "cold", notes_email: "billing@acme.test", send_notes: "always", ring: "department" },
-    });
+    expect(puts[0]?.department_options).toEqual({ accounts: { transfer: "cold", ring: "department" } });
   });
 
   it("sends no options for departments left as they were", async () => {
@@ -1662,69 +1532,35 @@ describe("SettingsPage: how each department takes a transfer", () => {
     expect(puts[0]?.department_options).toEqual({});
   });
 
-  const problems: Array<{
-    message: string;
-    options: Record<string, DepartmentOptions>;
-    row: string;
-    field: (row: HTMLElement) => HTMLElement;
-  }> = [
-    {
-      message: "Choose a notes email before sending notes.",
-      options: { billing: { transfer: "warm", notes_email: null, send_notes: "always" } },
-      row: "billing",
-      field: (row: HTMLElement) => notesEmail(row),
-    },
-    {
-      message: "A cold transfer can't ask the colleague.",
-      options: { support: { transfer: "cold", notes_email: "support@acme.test", send_notes: "ask" } },
-      row: "support",
-      field: (row: HTMLElement) => group(row, "Send notes"),
-    },
-    {
-      message: "There's no department called billing.",
-      options: {},
-      row: "billing",
-      field: (row: HTMLElement) => within(row).getByRole("textbox", { name: "Department name" }),
-    },
-  ];
-  it.each(problems)("the 422 message $message appears under the right field", async ({ message, options, row, field }) => {
-    mockTenantApi({
-      tenant: makeTenant({ department_options: options }),
-      put: () => HttpResponse.json({ detail: message }, { status: 422 }),
-    });
+  it("the 422 message There's no department called billing. appears under the right field", async () => {
+    const message = "There's no department called billing.";
+    mockTenantApi({ put: () => HttpResponse.json({ detail: message }, { status: 422 }) });
     const { user } = renderSettings({ page: "departments" });
 
-    const target = await findRow(row);
+    const target = await findRow("billing");
+    const field = within(target).getByRole("textbox", { name: "Department name" });
     await user.type(await screen.findByRole("textbox", { name: "Fallback extension" }), "1");
     await user.click(saveButton());
 
-    await waitFor(() => expect(field(target)).toHaveAccessibleDescription(message));
-    expect(field(target)).toHaveAttribute("aria-invalid", "true");
+    await waitFor(() => expect(field).toHaveAccessibleDescription(message));
+    expect(field).toHaveAttribute("aria-invalid", "true");
     expect(within(target).getByRole("alert")).toHaveTextContent(message);
-    expect(field(target).contains(document.activeElement)).toBe(true);
-    expect(screen.queryByText("Your changes weren't saved")).not.toBeInTheDocument();
+    expect(field).toHaveFocus();
   });
 
-  it("puts a 422 for a department's notes email on that row", async () => {
-    mockTenantApi({
-      put: () =>
-        HttpResponse.json(
-          {
-            detail: [
-              { loc: ["body", "department_options", "support", "notes_email"], msg: "value is not a valid email address", type: "x" },
-            ],
-          },
-          { status: 422 },
-        ),
+  it("lists department notes addresses from before #74 that match nobody, and stops one", async () => {
+    const { puts } = mockTenantApi({
+      tenant: makeTenant({ notes_to_sort: [{ department: "customer_service", email: "cs@acme.test", send_notes: "always" }] }),
     });
     const { user } = renderSettings({ page: "departments" });
 
-    const support = await findRow("support");
-    await user.type(notesEmail(support), "s@acme.test");
-    await user.click(saveButton());
-
-    await waitFor(() => expect(notesEmail(support)).toHaveAccessibleDescription("value is not a valid email address"));
-    expect(notesEmail(support)).toHaveFocus();
+    const panel = (await screen.findByText("Call notes now go to people")).closest("[role=alert], [data-slot=alert]") as HTMLElement;
+    expect(within(panel).getByText("cs@acme.test")).toBeInTheDocument();
+    expect(within(panel).getByText("customer service")).toBeInTheDocument();
+    await user.click(within(panel).getByRole("button", { name: "Stop call notes to cs@acme.test for customer service" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Stop call notes to cs@acme.test?" });
+    await user.click(within(dialog).getByRole("button", { name: "Stop sending" }));
+    await waitFor(() => expect(puts).toEqual([{ stop_department_notes: ["customer_service"] }]));
   });
 
   it("explains Cold and Warm in the help line", async () => {
@@ -2587,10 +2423,10 @@ describe("SettingsPage: departments on one line", () => {
   it("departments show column headers once and keep a label on every input", async () => {
     mockTenantApi();
     renderSettings({ page: "departments" });
-    const emails = await screen.findAllByRole("textbox", { name: /^Notes email for / });
-    expect(emails).toHaveLength(2);
-    expect(screen.getAllByText("Notes email", { selector: "[data-column-head]" })).toHaveLength(1);
-    expect(screen.getAllByText("Send notes", { selector: "[data-column-head]" })).toHaveLength(1);
+    const transfers = await screen.findAllByRole("radiogroup", { name: /^Transfer for / });
+    expect(transfers).toHaveLength(2);
+    expect(screen.getAllByText("Rings", { selector: "[data-column-head]" })).toHaveLength(1);
+    expect(screen.queryByText("Notes email")).not.toBeInTheDocument();
   });
 
   it("Tab reaches a department's settings before its delete button", async () => {
@@ -2669,9 +2505,9 @@ describe("SettingsPage: Allow branding", () => {
 });
 
 describe("SettingsPage: staff directory list", () => {
-  const ANN = { name: "Ann Lee", extension: "1001", department: "billing", email: "ann@x.com" };
-  const BOB = { name: "Bob Ray", extension: "1002", department: "support", email: null };
-  const CY = { name: "Cy Young", extension: "1003", department: null, email: "cy@x.com" };
+  const ANN = { name: "Ann Lee", extension: "1001", department: "billing", email: "ann@x.com", send_notes: "never" as const };
+  const BOB = { name: "Bob Ray", extension: "1002", department: "support", email: null, send_notes: "never" as const };
+  const CY = { name: "Cy Young", extension: "1003", department: null, email: "cy@x.com", send_notes: "never" as const };
   const staffSection = () => screen.findByRole("region", { name: "Staff directory" });
   const names = (staff: HTMLElement) =>
     within(staff)
@@ -2836,9 +2672,9 @@ describe("SettingsPage: staff directory list", () => {
   });
 
   it("shows the list sorted by a column, and still saves it in the saved order", async () => {
-    const ZED = { name: "Zed Ng", extension: "1010", department: null, email: null };
-    const AMY = { name: "Amy Fox", extension: "1011", department: null, email: null };
-    const MIA = { name: "Mia Poe", extension: "1012", department: null, email: null };
+    const ZED = { name: "Zed Ng", extension: "1010", department: null, email: null, send_notes: "never" as const };
+    const AMY = { name: "Amy Fox", extension: "1011", department: null, email: null, send_notes: "never" as const };
+    const MIA = { name: "Mia Poe", extension: "1012", department: null, email: null, send_notes: "never" as const };
     const { puts } = mockTenantApi({ tenant: makeTenant({ staff_directory: [ZED, AMY, MIA] }) });
     const { user } = renderSettings({ page: "staff" });
 
@@ -2862,7 +2698,7 @@ describe("SettingsPage: staff directory list", () => {
 
 describe("SettingsPage: staff directory list, fix round 1", () => {
   const ALI = { name: "Ali Noor", extension: "1001", department: null, email: null };
-  const BOB = { name: "Bob Ray", extension: "1002", department: null, email: null };
+  const BOB = { name: "Bob Ray", extension: "1002", department: null, email: null, send_notes: "never" as const };
   const staffSection = () => screen.findByRole("region", { name: "Staff directory" });
   const names = (staff: HTMLElement) =>
     within(staff)
@@ -2901,7 +2737,9 @@ describe("SettingsPage: staff directory list, fix round 1", () => {
     const shared = "Ali Noor and Bob Ray share extension 1001, so the receptionist asks which of them is calling.";
     const icon = within(staff).getAllByRole("img", { name: shared })[0]!;
     expect(icon).toHaveAttribute("tabindex", "0");
+    // Email, then Send notes, then the warning.
     await user.click(within(staff).getAllByRole("textbox", { name: "Email" })[0]!);
+    await user.tab();
     await user.tab();
     expect(icon).toHaveFocus();
     expect(await screen.findByRole("tooltip")).toHaveTextContent(shared);
@@ -2913,8 +2751,8 @@ describe("SettingsPage: find, filter and sort departments", () => {
     makeTenant({
       department_extensions: { billing: "1001", sales: "1003", support: "1002" },
       department_options: {
-        billing: { transfer: "cold", notes_email: "", send_notes: "never" },
-        sales: { transfer: "warm", notes_email: "sales@acme.test", send_notes: "always" },
+        billing: { transfer: "cold" },
+        sales: { transfer: "warm" },
       },
       waiting_audio: {
         default: { source: "tone", track: null, file_id: null, messages: [], message_every: 45 },
@@ -2984,12 +2822,12 @@ describe("SettingsPage: find, filter and sort departments", () => {
     expect(names()).toEqual(["billing", "support"]);
   });
 
-  it("finds by name, extension or notes email", async () => {
+  it("finds by name or extension", async () => {
     mockTenantApi({ tenant: tenant() });
     const { user } = renderSettings({ page: "departments" });
     const find = await screen.findByRole("searchbox", { name: "Find a department" });
 
-    await user.type(find, "SALES@acme");
+    await user.type(find, "SAL");
     expect(names()).toEqual(["sales"]);
     await user.clear(find);
     await user.type(find, "1002");
@@ -3001,18 +2839,18 @@ describe("SettingsPage: find, filter and sort departments", () => {
     const { user } = renderSettings({ page: "departments" });
     await screen.findByRole("searchbox", { name: "Find a department" });
 
-    // Billing (cold) gets a bad notes email, then the Warm filter would hide it: its error keeps it on show.
-    const email = screen.getAllByRole("textbox", { name: /^Notes email for / })[0]!;
-    await user.type(email, "not-an-email");
+    // Billing (cold) gets a bad extension, then the Warm filter would hide it: its error keeps it on show.
+    const extension = screen.getAllByRole("textbox", { name: "Extension" })[0]!;
+    await user.type(extension, "x");
     await user.click(saveButton());
-    await waitFor(() => expect(email).toHaveAttribute("aria-invalid", "true"));
+    await waitFor(() => expect(extension).toHaveAttribute("aria-invalid", "true"));
     await pick(user, "Warm");
     expect(names()).toEqual(["sales", "support", "billing"]);
     // Fixed, and it is filtered out like any other cold department.
     await user.keyboard("{Escape}");
-    const fix = screen.getByRole("textbox", { name: "Notes email for billing" });
+    const fix = screen.getAllByRole("textbox", { name: "Extension" })[2]!;
     await user.clear(fix);
-    await user.type(fix, "billing@acme.test");
+    await user.type(fix, "1009");
     await user.click(saveButton());
     await screen.findByText(SAVED);
     await waitFor(() => expect(names()).toEqual(["sales", "support"]));
@@ -3117,9 +2955,9 @@ describe("SettingsPage: people lists, fix round 2", () => {
     within(staff)
       .getAllByRole("textbox", { name: "Name" })
       .find((el) => (el as HTMLInputElement).value === value)!;
-  const ANN = { name: "Ann Lee", extension: "1001", department: "billing", email: "ann@x.com" };
-  const BOB = { name: "Bob Ray", extension: "1002", department: "support", email: null };
-  const CY = { name: "Cy Young", extension: "1003", department: null, email: "cy@x.com" };
+  const ANN = { name: "Ann Lee", extension: "1001", department: "billing", email: "ann@x.com", send_notes: "never" as const };
+  const BOB = { name: "Bob Ray", extension: "1002", department: "support", email: null, send_notes: "never" as const };
+  const CY = { name: "Cy Young", extension: "1003", department: null, email: "cy@x.com", send_notes: "never" as const };
 
   beforeEach(() => {
     window.sessionStorage.clear();
@@ -3193,8 +3031,8 @@ describe("SettingsPage: people lists, fix round 2", () => {
     makeTenant({
       department_extensions: { billing: "1001", sales: "1003", support: "1002" },
       department_options: {
-        billing: { transfer: "cold", notes_email: "", send_notes: "never" },
-        sales: { transfer: "warm", notes_email: "sales@acme.test", send_notes: "always" },
+        billing: { transfer: "cold" },
+        sales: { transfer: "warm" },
       },
     });
   const deptNames = () => screen.getAllByRole("textbox", { name: "Department name" }).map((el) => (el as HTMLInputElement).value);
@@ -3224,7 +3062,7 @@ describe("SettingsPage: people lists, fix round 2", () => {
 });
 
 describe("SettingsPage: uploading lists (#51)", () => {
-  const JOHN = { name: "John Smith", extension: "1023", department: "billing", email: null };
+  const JOHN = { name: "John Smith", extension: "1023", department: "billing", email: null, send_notes: "never" as const };
   const MIA = { name: "Mia Park", extension: "1030", department: "support", email: null };
   const staffSection = () => screen.findByRole("region", { name: "Staff directory" });
 
@@ -3308,7 +3146,7 @@ describe("SettingsPage: uploading lists (#51)", () => {
       r.onload = () => resolve(String(r.result));
       r.readAsText(blobs[0]!);
     });
-    expect(text.replace("\uFEFF", "")).toBe("Name,Extension,Department,Email\r\nMia Park,1030,support,\r\n");
+    expect(text.replace("\uFEFF", "")).toBe("Name,Extension,Department,Email,Send notes\r\nMia Park,1030,support,,never\r\n");
   });
 });
 
@@ -3416,7 +3254,7 @@ describe("SettingsPage: staff list for someone who sees nothing else of the orga
     await user.type(await within(staff).findByRole("textbox", { name: "Email" }), "john@example.com");
     await user.click(saveButton());
     await waitFor(() => expect(puts).toHaveLength(1));
-    expect(puts[0]).toEqual({ staff_directory: [{ ...JOHN, email: "john@example.com" }] });
+    expect(puts[0]).toEqual({ staff_directory: [{ ...JOHN, email: "john@example.com", send_notes: "never" }] });
   });
 
   it("warns that renaming may remove a PIN they can't see", async () => {
@@ -3545,7 +3383,6 @@ describe("on phones: keyboards and the save bar", () => {
     renderSettings({ page: "departments" });
     expect(await screen.findByRole("textbox", { name: "Fallback extension" })).toHaveAttribute("inputmode", "numeric");
     for (const box of screen.getAllByRole("textbox", { name: "Extension" })) expect(box).toHaveAttribute("inputmode", "numeric");
-    for (const box of screen.getAllByRole("textbox", { name: /^Notes email/ })) expect(box).toHaveAttribute("inputmode", "email");
   });
 
   it("asks for them on the staff fields too", async () => {

@@ -289,6 +289,7 @@ TENANT_FIELD_CAPS: dict[str, Cap | tuple[Cap, ...] | None] = {
     "department_options": Cap.SETTINGS_DEPARTMENTS, "staff_directory": (Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_STAFF),
     "staff_extension_length": Cap.SETTINGS_DEPARTMENTS, "staff_strip_prefixes": Cap.SETTINGS_DEPARTMENTS,
     "staff_match_caller_name": Cap.SETTINGS_DEPARTMENTS,
+    "stop_department_notes": Cap.SETTINGS_DEPARTMENTS,  # a department's notes address from before #74
     # Who on the staff list a call can be emailed to: its own capability, never the staff list's, so whoever edits the
     # list can't also widen where it sends calls.
     "staff_share_mode": Cap.SETTINGS_SHARING,

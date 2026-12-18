@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.32.0] - 2026-12-18
+
+Call notes go to the person the caller asked for, at their own email (#74).
+
+### Changed
+
+- **Call notes are set for each person, in the Staff directory.** Each person has **Send notes**: Never (the start), Always, or Ask them. Always and Ask them need the person's email; Ask them isn't offered in a Cold department, where nobody is asked. Notes for a call put through to a person go to that person only. Notes for a call put through to a department go to everyone in it on Always, and, when whoever answers says yes, to everyone on Ask them. Nobody gets the same call's notes twice, and "Who calls can be emailed to" applies: someone it doesn't allow gets nothing, and the audit log says so. Changes to Send notes are in the audit log with the person's name.
+- **Departments no longer have Notes email or Send notes**, in Settings → Departments, its filters, or its file upload and download. An older departments file with a Notes email column still uploads, and says the column was ignored. The staff directory's file has a new **Send notes** column.
+- **Your department notes addresses move to people when you update.** On first start, each department's notes email moves to the person in the Staff directory with that email, with the department's choice (a Cold department's ask becomes Always), unless they already chose their own. An address that matches nobody keeps getting the department's notes, so none are lost: Settings → Departments lists these under **Call notes now go to people**, to give to the right person in the Staff directory or stop.
+
+### Fixed
+
+- **Notes for a named person went to their department's address.** A caller put through to someone by name had the notes sent to that person's department, and someone with no department never got any, even with their email in the Staff directory.
+
 ## [1.31.3] - 2026-12-18
 
 A warm transfer waits for the colleague's own yes.

@@ -16,12 +16,15 @@ export interface PreviewResult {
   rows: PreviewRow[];
   counts: Record<RowStatus, number>;
   over_limit: number;
+  /** Something about the file as a whole, e.g. an older departments file's Notes email column that's ignored now. */
+  notice?: string | null;
 }
 export interface ApplyResult {
   added: number;
   updated: number;
   skipped: number;
   errors: Array<{ line: number; reason: string }>;
+  notice?: string | null;
 }
 
 const UPLOAD_TIMEOUT_MS = 120_000;
