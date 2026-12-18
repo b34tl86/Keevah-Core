@@ -276,6 +276,40 @@ async def check_meeting_dialplan() -> Check | None:
     return result
 
 
+CONSULT_CONTEXT = "keevah-consult"
+_consult_checked: tuple[float, Check | None] = (0.0, None)
+
+
+async def check_consult_dialplan() -> Check | None:
+    """Asterisk has the [keevah-consult] context a warm transfer rings the colleague into (asterisk/extensions.conf.example).
+    Without it a colleague's phone rings and goes silent when answered, and the caller is told the transfer can't be
+    done. Asked, remembered and silent the same way as check_meeting_dialplan."""
+    global _consult_checked
+    if not settings.asterisk_ami_username:
+        return None
+    asked, last = _consult_checked
+    if time.monotonic() - asked < _MEETING_CHECK_SECONDS:
+        return last
+    name, label = "consult_dialplan", "Warm transfer dialplan"
+    missing = Check(name, label, "warning", f"Asterisk has no [{CONSULT_CONTEXT}] context, so a warm transfer rings the "
+                                            f"colleague but never asks them, and the caller is offered a message; {MEETING_FIX}")
+    result: Check | None
+    try:
+        async with AmiClient(settings.asterisk_ami_host, settings.asterisk_ami_port, settings.asterisk_ami_username,
+                             settings.asterisk_ami_secret, timeout=PROBE_TIMEOUT) as ami:
+            events = await ami.action_list("ShowDialPlan", Context=CONSULT_CONTEXT)
+    except (AmiAuthError, AmiProtocolError, OSError, TimeoutError):
+        result = None
+    except AmiError as exc:
+        said = str(exc).lower()
+        result = missing if "context" in said and "permission" not in said else None
+    else:
+        result = (missing if not events
+                  else Check(name, label, "ok", f"[{CONSULT_CONTEXT}] is in Asterisk's dialplan"))
+    _consult_checked = (time.monotonic(), result)
+    return result
+
+
 def check_live_calls() -> Check:
     count = len(registry.active(None))
     return Check("live_calls", "Calls in progress", "ok", f"{count} right now")
@@ -303,8 +337,7 @@ async def local_checks(db: Session) -> list[Check]:
               check_live_calls(), check_ai_problems(db), check_email(db), check_alerts(db), check_ai_notice(db),
               check_waiting_audio(db), check_asterisk_config(db), check_recordings_storage(db)]
     checks = [check for check in checks if check is not None]
-    meeting = await check_meeting_dialplan()
-    return checks + [meeting] if meeting else checks
+    return checks + [c for c in (await check_consult_dialplan(), await check_meeting_dialplan()) if c]
 
 
 async def check_gemini(chosen: "AiModels", api_key: str | None = None) -> list[Check]:

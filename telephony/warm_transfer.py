@@ -71,8 +71,10 @@ class AsteriskTransferer:
                 Variable=f"KEEVAH_CONSULT_ID={consult_id},AI_CALLER_CHANNEL={caller_channel}",
                 ChannelId=channel_id,
             )
-        except (AmiError, OSError, TimeoutError):
-            log.info("Extension %s did not answer the warm transfer", extension)
+        except (AmiError, OSError, TimeoutError) as exc:
+            # Asterisk's own words say whether it was no answer, busy, declined or a refusal (a wrong trunk or
+            # extension): they are what tells those apart when a warm transfer ends at once.
+            log.warning("Extension %s did not answer the warm transfer: %s", extension, str(exc)[:200] or type(exc).__name__)
             answered = False
         except asyncio.CancelledError:
             # The caller hung up or pressed 0 while the colleague's phone rings. Asterisk rings on regardless (and an

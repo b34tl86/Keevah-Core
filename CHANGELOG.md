@@ -10,6 +10,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 Keeva waits for the answer to a question before she asks the next.
 
+### Added
+
+- **The System page checks the warm transfer part of your phone system.** A new row, **Warm transfer dialplan**, warns when Asterisk has no `[keevah-consult]` section. Without it a warm transfer rings your colleague, but their phone goes silent when they answer and the caller is told the transfer can't be done. The row says how to fix it. The telephony log now also records Asterisk's own reason when a colleague's phone can't be rung, so a transfer that ends at once can be traced.
+
 ### Fixed
 
 - **Keeva waits for the answer to a question.** She could ask a second question before the caller had answered the first. Her rules now say a turn holds at most one question, that it is the last thing she says, and that she waits for the answer before asking the next one, including the name, company and reason she asks for before a transfer.

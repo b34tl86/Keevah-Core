@@ -190,6 +190,7 @@ def meeting_ami(monkeypatch):
     monkeypatch.setattr(settings, "asterisk_ami_username", "keevah")
     monkeypatch.setattr(system_status, "AmiClient", _FakeAmi)
     monkeypatch.setattr(system_status, "_meeting_checked", (0.0, None))
+    monkeypatch.setattr(system_status, "_consult_checked", (0.0, None))
     _FakeAmi.events, _FakeAmi.error, _FakeAmi.asked = [], None, []
     return _FakeAmi
 
@@ -245,3 +246,22 @@ def test_the_meeting_dialplan_check_asks_asterisk_once_a_minute(meeting_ami):
 def test_the_system_page_lists_the_meeting_dialplan_when_it_is_missing(super_admin_client, meeting_ami):
     body = super_admin_client.get("/api/system/status").json()
     assert _check(body, "meeting_dialplan")["status"] == "warning"
+
+
+def test_the_warm_transfer_dialplan_check_warns_when_the_context_is_missing(meeting_ami):
+    from backend.services.ami_service import AmiError
+
+    meeting_ami.error = AmiError("Did not find context keevah-consult")
+    check = asyncio.run(system_status.check_consult_dialplan())
+    assert check.status == "warning" and "[keevah-consult]" in check.detail and "fix-asterisk.sh" in check.detail
+    assert meeting_ami.asked == [{"action": "ShowDialPlan", "Context": "keevah-consult"}]
+
+
+def test_the_warm_transfer_dialplan_check_is_ok_with_the_context_and_silent_when_it_cannot_ask(meeting_ami, monkeypatch):
+    from backend.config import settings
+
+    meeting_ami.events = [{"Extension": "s"}]
+    assert asyncio.run(system_status.check_consult_dialplan()).status == "ok"
+    monkeypatch.setattr(system_status, "_consult_checked", (0.0, None))
+    monkeypatch.setattr(settings, "asterisk_ami_username", "")
+    assert asyncio.run(system_status.check_consult_dialplan()) is None
