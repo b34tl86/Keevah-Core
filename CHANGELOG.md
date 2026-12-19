@@ -6,11 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-### Fixed
-
-- Updates no longer warn "The updater didn't start" after an update that did start and finish. When the updater began in the same second as the request, the dashboard took its run for an older one.
-
-## [1.32.0] - 2026-12-18
+## [1.32.0] - 2026-12-19
 
 Call notes go to the person the caller asked for, at their own email (#74).
 
@@ -23,6 +19,7 @@ Call notes go to the person the caller asked for, at their own email (#74).
 ### Fixed
 
 - **Notes for a named person went to their department's address.** A caller put through to someone by name had the notes sent to that person's department, and someone with no department never got any, even with their email in the Staff directory.
+- **Updates said "The updater didn't start" after an update that had installed.** When the updater began in the same second as the request, the dashboard took its run for an older one.
 
 ## [1.31.3] - 2026-12-18
 
