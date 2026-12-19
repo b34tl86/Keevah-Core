@@ -9,7 +9,7 @@ bcrypt==4.0.1
 python-jose[cryptography]>=3.4.0
 slowapi>=0.1.9
 httpx>=0.27
-google-genai>=1.0
+google-genai>=2.0  # 2.x: silent tool results (FunctionResponseScheduling)
 cryptography>=43
 # time-zone data for opening hours where the OS has none (Windows, slim containers)
 tzdata>=2024.1

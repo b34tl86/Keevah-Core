@@ -199,6 +199,27 @@ async def test_tool_calls_surface_with_ids_and_results_are_returned():
     await bridge.close()
 
 
+async def test_a_recorded_caller_detail_doesnt_make_keeva_speak_again():
+    # Gemini answers a tool reply with a new turn unless it is SILENT: she said "What's the message about?" again
+    # before the caller could answer, after noting that they wanted to leave a message.
+    session = FakeSession([[tool_msg("c1", "collect_caller_info", {"intent": "message"}),
+                            tool_msg("c2", "request_warm_transfer", {})]])
+    bridge = await make_bridge(session)
+    await bridge.send_tool_result(await bridge.get_tool_call(), {"recorded": True})
+    await bridge.send_tool_result(await bridge.get_tool_call(), {"ok": True})
+    (noted,), (transfer,) = session.tool_responses
+    assert noted.scheduling == types.FunctionResponseScheduling.SILENT
+    assert transfer.scheduling is None  # a result she has to act on still gets her reply
+    await bridge.close()
+
+
+def test_the_caller_details_tool_doesnt_hold_up_the_conversation():
+    (tools,) = build_tools({})
+    declared = {d["name"]: d for d in tools["function_declarations"]}
+    assert declared["collect_caller_info"]["behavior"] == "NON_BLOCKING"
+    assert "behavior" not in declared["leave_voicemail_note"]
+
+
 async def test_transcription_fragments_merge_by_speaker():
     session = FakeSession([[
         content_msg(input_transcription=types.Transcription(text="Hi, ")),

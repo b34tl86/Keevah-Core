@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Keeva no longer asks the same question twice in a row.** When she noted something about the caller (that they want to leave a message, their name or company) while asking a question, the note's reply made her speak again, and she repeated the question before the caller could answer. Those notes are now taken in the background without a reply from her.
+
 ## [1.32.0] - 2026-12-19
 
 Call notes go to the person the caller asked for, at their own email (#74).
