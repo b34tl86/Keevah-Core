@@ -536,6 +536,20 @@ _OUTCOME_ACTIONS = {"succeeded": "system.update_succeeded", "rolled_back": "syst
                     "failed": "system.update_failed"}
 
 
+def _started_since(started_at: str | None, requested_at: str | None) -> bool:
+    """Whether the updater's run began at or after the request. The updater writes its start to the second and the
+    request has fractions of one, so they're compared as times, to the second: as text, a run that began in the same
+    second as the request looked older, and the update was reported as never started."""
+    if not started_at or not requested_at:
+        return False
+    try:
+        started = datetime.fromisoformat(started_at).replace(tzinfo=None)
+        requested = datetime.fromisoformat(requested_at).replace(tzinfo=None, microsecond=0)
+    except ValueError:
+        return False
+    return started >= requested
+
+
 def tick(session_factory: Callable[[], Session], now: datetime) -> None:
     """Every 30 seconds: start a schedule that's due (or call it missed), remind about one an hour ahead, stop an
     update whose backup wasn't downloaded within the hour, and audit each finished run once."""
@@ -585,8 +599,8 @@ def tick(session_factory: Callable[[], Session], now: datetime) -> None:
 
         preparing = state.get("preparing")
         if preparing and not preparing.get("error"):
-            started = run and run.get("id") and (run.get("started_at") or "") >= (preparing.get("requested_at") or "~")
             requested_at = preparing.get("requested_at")
+            started = bool(run and run.get("id")) and _started_since(run.get("started_at"), requested_at)
             backed_up_at = preparing.get("backed_up_at")
             if started:
                 state["preparing"] = None

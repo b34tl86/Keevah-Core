@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- Updates no longer warn "The updater didn't start" after an update that did start and finish. When the updater began in the same second as the request, the dashboard took its run for an older one.
+
 ## [1.32.0] - 2026-12-18
 
 Call notes go to the person the caller asked for, at their own email (#74).
