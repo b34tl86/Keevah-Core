@@ -328,6 +328,29 @@ def test_a_request_the_updater_never_picks_up_is_reported(db, factory, super_adm
     assert "didn't start" in updates.read_state(db)["preparing"]["error"]
 
 
+def test_an_updater_that_started_in_the_same_second_is_not_reported_as_never_starting(
+        db, factory, super_admin, update_dir, no_backups):
+    # The updater writes its start to the second; the request carries fractions of one.
+    asked = NOW + timedelta(seconds=5, microseconds=600_000)
+    updates.start(db, super_admin, "v1.5.0", now=asked)
+    updates.prepare(factory, "v1.5.0", super_admin.id, asked)
+    (update_dir / "status.json").write_text(json.dumps(
+        {"id": "20261105T120005Z", "step": "installing", "outcome": None, "started_at": "2026-11-05T12:00:05"}))
+    updates.tick(factory, asked + timedelta(minutes=6))
+    db.expire_all()
+    assert updates.read_state(db)["preparing"] is None
+
+
+def test_an_earlier_run_does_not_count_as_the_updater_starting(db, factory, super_admin, update_dir, no_backups):
+    (update_dir / "status.json").write_text(json.dumps(
+        {"id": "20261105T115900Z", "step": "done", "outcome": "succeeded", "started_at": "2026-11-05T11:59:00"}))
+    updates.start(db, super_admin, "v1.5.0", now=NOW)
+    updates.prepare(factory, "v1.5.0", super_admin.id, NOW)
+    updates.tick(factory, NOW + timedelta(minutes=6))
+    db.expire_all()
+    assert "didn't start" in updates.read_state(db)["preparing"]["error"]
+
+
 def test_the_check_is_stored_with_the_notes(db, monkeypatch, update_dir):
     monkeypatch.setattr(updates, "installed_version", lambda: "1.3.0")
     monkeypatch.setattr(updates, "list_tags", lambda token="": ["v1.3.0", "v1.4.0", "v1.5.0"])
