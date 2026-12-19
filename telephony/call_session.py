@@ -53,6 +53,10 @@ Summarizer = Callable[[list[dict], dict, dict], Awaitable[tuple[str | None, list
 DEAD_LETTER_SUFFIX = ".json.enc"  # Fernet-encrypted {"tenant_id", "payload"}; see scripts/replay_failed_ingest.py
 # What a warm transfer's colleague leg gets from the call's settings (telephony/consult.py): never the AI notice. The
 # Gemini key too: it's entered in the dashboard and comes with the call, and the server's .env usually has none.
+# collect_caller_info's result. Sent silent (gemini_audio_bridge.SILENT_TOOLS); the words are for a model that
+# replies anyway.
+RECORDED = {"recorded": True, "next_step": "Say nothing about this. If you have just asked the caller something, "
+                                           "wait for their answer."}
 CONSULT_SETTINGS = ("tenant_name", "receptionist_name", "ai_voice", "live_model", "noise_reduction", "gemini_api_key")
 # Endings where the session hangs up on purpose. Any other end of the audio connection with the caller still
 # on the line (a crash, a failed fallback redirect) makes the dialplan ring the fallback extension.
@@ -935,7 +939,7 @@ class CallSession:
         if intent:
             self.info["intent"] = intent if intent in INTENTS else "other"
         self._note_department(args.get("department"))
-        await self.bridge.send_tool_result(call, {"recorded": True})
+        await self.bridge.send_tool_result(call, RECORDED)
         await self._live(caller_name=self.info.get("caller_name"), caller_company=self.info.get("caller_company"),
                          intent=self.info.get("intent"))
         return False

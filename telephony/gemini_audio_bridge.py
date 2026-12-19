@@ -684,6 +684,10 @@ def _return_call_tools() -> list[dict]:
     ]
 
 
+# Tools that only take a note: their result needs no reply from her, so it never starts a turn of its own.
+SILENT_TOOLS = frozenset({"collect_caller_info"})
+
+
 def build_tools(departments: dict[str, str], *, knowledge: bool = False, staff: list[dict] | None = None,
                 caller_staff: list[dict] | None = None, dial_out: bool = False,
                 contacts: list[dict] | None = None, frustration: bool = False,
@@ -698,6 +702,7 @@ def build_tools(departments: dict[str, str], *, knowledge: bool = False, staff: 
             "name": "collect_caller_info",
             "description": ("Record what you know about the caller so far. Call it whenever you learn or confirm a "
                             "detail; you don't need every detail first, and the name can come later."),
+            "behavior": "NON_BLOCKING",  # a note in the background: she carries on talking (SILENT_TOOLS)
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -983,11 +988,14 @@ class GeminiLiveBridge:
         return None if self.closed else self._session
 
     async def send_tool_result(self, call: ToolCall, result: dict) -> None:
+        """A note-only tool's result (SILENT_TOOLS) is sent SILENT: Gemini adds it to what it knows without a new
+        turn. Without that she spoke again on each one, repeating the question she had just asked."""
         session = await self._usable_session()
         if session is None:
             return
+        silent = {"scheduling": types.FunctionResponseScheduling.SILENT} if call.name in SILENT_TOOLS else {}
         await session.send_tool_response(
-            function_responses=[types.FunctionResponse(id=call.id, name=call.name, response=result)]
+            function_responses=[types.FunctionResponse(id=call.id, name=call.name, response=result, **silent)]
         )
 
     async def notify(self, text: str) -> None:

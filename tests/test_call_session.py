@@ -380,7 +380,7 @@ async def test_collect_caller_info_updates_live_view_and_record():
     await asyncio.sleep(0.05)
     hang_up(reader)
     payload = await asyncio.wait_for(task, 3)
-    assert bridge.tool_results[0] == ("collect_caller_info", {"recorded": True})
+    assert bridge.tool_results[0][0] == "collect_caller_info" and bridge.tool_results[0][1]["recorded"] is True
     assert any(u.get("caller_name") == "John Doe" and u.get("intent") == "billing_inquiry" for u in backend.live)
     assert (payload["caller_name"], payload["caller_company"], payload["reference_number"]) == ("John Doe", "Acme", "INV-42")
     assert payload["intent_detected"] == "billing_inquiry"
