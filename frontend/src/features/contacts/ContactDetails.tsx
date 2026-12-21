@@ -77,6 +77,8 @@ export function ContactDetails({
               <Item label="Retention">
                 {contact.kept
                   ? "Kept: the retention period never removes it"
+                  : contact.source === "call" && tenant.isSuccess && days === null
+                    ? "Never removed: this organisation keeps callers' contacts"
                   : contact.source === "call"
                     ? `Can expire${expires ? `: removed on ${expires} unless they call again or you keep it` : ""}`
                     : "Stays: the retention period only removes contacts saved from calls"}

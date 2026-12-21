@@ -612,7 +612,7 @@ describe("ContactsPage: kept contacts, details and CSV (#68)", () => {
     await user.click(screen.getByRole("checkbox", { name: "Select Kept Kim" }));
     await user.click(screen.getByRole("button", { name: "Let expire" }));
     await waitFor(() => expect(sent.kept).toEqual([{ ids: [10], kept: false }]));
-    expect(await screen.findByText("1 contacts can expire again")).toBeInTheDocument();
+    expect(await screen.findByText("1 contact can expire again")).toBeInTheDocument();
   });
 
   it("opens the details with labelled numbers and the staff-only notes", async () => {
@@ -626,6 +626,23 @@ describe("ContactsPage: kept contacts, details and CSV (#68)", () => {
     expect(within(sheet).getByText("Prefers mornings")).toBeInTheDocument();
     expect(within(sheet).getByText("Weber GmbH")).toBeInTheDocument();
     expect(within(sheet).getByRole("button", { name: "Edit" })).toBeInTheDocument();
+  });
+
+  it("says when a contact can expire, and that nothing expires without a retention period", async () => {
+    mockContacts({ contacts: [FADING] });
+    server.use(http.get("/api/tenants/:id", () => HttpResponse.json(makeTenant({ id: 7, retention_days: 30 }))));
+    const first = await renderContacts();
+    await first.user.click(screen.getByRole("button", { name: "Fading Fay" }));
+    const sheet = await screen.findByRole("dialog", { name: "Fading Fay" });
+    expect(await within(sheet).findByText(/^Can expire: removed on /)).toBeInTheDocument();
+    first.unmount();
+
+    mockContacts({ contacts: [FADING] });
+    server.use(http.get("/api/tenants/:id", () => HttpResponse.json(makeTenant({ id: 7, retention_days: null }))));
+    const second = await renderContacts();
+    await second.user.click(screen.getByRole("button", { name: "Fading Fay" }));
+    const again = await screen.findByRole("dialog", { name: "Fading Fay" });
+    expect(await within(again).findByText("Never removed: this organisation keeps callers' contacts")).toBeInTheDocument();
   });
 
   it("imports a CSV file and lists the rows that didn't work", async () => {

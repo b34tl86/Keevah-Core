@@ -22,13 +22,13 @@ export const callerSettingsQuery = (tenantId: number) =>
     queryFn: ({ signal }) => api.get<CallerSettings>(`/api/tenants/${tenantId}/caller-settings`, undefined, signal),
   });
 
+/** The CSV download: a plain link, so the browser saves the file. */
+export const exportUrl = (tenantId: number) => `/api/tenants/${tenantId}/contacts/export`;
+
 /**
  * 422 on "name" or "number" in the API's own words (a clash with another contact included); 409 at the limit of
  * 1,000; 404 for a contact that has gone.
  */
-/** The CSV download: a plain link, so the browser saves the file. */
-export const exportUrl = (tenantId: number) => `/api/tenants/${tenantId}/contacts/export`;
-
 export const contactApi = {
   /** Keep contacts permanently, or let them expire with the retention period again. */
   keep: (tenantId: number, ids: number[], kept: boolean) =>

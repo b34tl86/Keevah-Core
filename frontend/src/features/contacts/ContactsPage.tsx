@@ -6,15 +6,16 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BookUserIcon,
   CombineIcon,
+  DownloadIcon,
   EllipsisIcon,
   PencilIcon,
   PhoneIcon,
   PlusIcon,
   SearchXIcon,
-  DownloadIcon,
   Trash2Icon,
   UploadIcon,
 } from "lucide-react";
+import { cn } from "cn";
 import { useMemo, useRef, useState } from "react";
 import { Link, Navigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
@@ -38,7 +39,6 @@ import { tenantQuery, tenantsQuery } from "@/features/tenants/api";
 import { FilterSelect, SearchInput, SkeletonRows, SortableHead, TableSummary } from "@/features/users/table-parts";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useTableControls } from "@/hooks/use-table-controls";
-import { cn } from "cn";
 import { useCan } from "@/lib/capabilities";
 import { errorMessage, isStatus } from "@/lib/errors";
 import { refocusSoon } from "@/lib/focus";
@@ -56,7 +56,6 @@ import { ContactRows, Suggestion } from "./ContactRows";
 import { KeptPin } from "./KeptPin";
 import { canExpire, historyLine, SOURCE_LABELS } from "./labels";
 import { MergeDialog } from "./MergeDialog";
-
 
 type SortKey = "name" | "lastCall" | "calls";
 type SourceFilter = "all" | ContactSource;
@@ -215,7 +214,11 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
     meta: { handlesErrors: true },
     onSuccess: ({ updated }, { kept }) => {
       setSelected(new Set());
-      toast.success(kept ? `Kept ${updated} contacts` : `${updated} contacts can expire again`);
+      toast.success(
+        kept
+          ? `Kept ${updated} ${updated === 1 ? "contact" : "contacts"}`
+          : `${updated} ${updated === 1 ? "contact can" : "contacts can"} expire again`,
+      );
     },
     onError: (error) => toast.error(errorMessage(error)),
     onSettled: refresh,
