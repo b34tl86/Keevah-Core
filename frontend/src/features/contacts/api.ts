@@ -1,6 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import type { CallerSettings, Contact, ContactInput } from "@/types/api";
+import type { CallerSettings, Contact, ContactImportResult, ContactInput } from "@/types/api";
 
 export const contactKeys = {
   all: ["contacts"] as const,
@@ -26,7 +26,16 @@ export const callerSettingsQuery = (tenantId: number) =>
  * 422 on "name" or "number" in the API's own words (a clash with another contact included); 409 at the limit of
  * 1,000; 404 for a contact that has gone.
  */
+/** The CSV download: a plain link, so the browser saves the file. */
+export const exportUrl = (tenantId: number) => `/api/tenants/${tenantId}/contacts/export`;
+
 export const contactApi = {
+  /** Keep contacts permanently, or let them expire with the retention period again. */
+  keep: (tenantId: number, ids: number[], kept: boolean) =>
+    api.post<{ updated: number }>(`/api/tenants/${tenantId}/contacts/keep`, { ids, kept }),
+  /** 422 on "file" when it isn't a usable CSV; 429 after 5 a minute. */
+  importFile: (tenantId: number, file: File) =>
+    api.upload<ContactImportResult>(`/api/tenants/${tenantId}/contacts/import`, file),
   create: (tenantId: number, body: ContactInput) => api.post<Contact>(`/api/tenants/${tenantId}/contacts`, body),
   update: (tenantId: number, id: number, body: ContactInput) =>
     api.put<Contact>(`/api/tenants/${tenantId}/contacts/${id}`, body),

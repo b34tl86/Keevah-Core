@@ -11,7 +11,9 @@ import {
   PhoneIcon,
   PlusIcon,
   SearchXIcon,
+  DownloadIcon,
   Trash2Icon,
+  UploadIcon,
 } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { Link, Navigate, useSearchParams } from "react-router";
@@ -24,6 +26,7 @@ import { PageHeader } from "@/components/common/PageHeader";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -35,6 +38,7 @@ import { tenantQuery, tenantsQuery } from "@/features/tenants/api";
 import { FilterSelect, SearchInput, SkeletonRows, SortableHead, TableSummary } from "@/features/users/table-parts";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useTableControls } from "@/hooks/use-table-controls";
+import { cn } from "cn";
 import { useCan } from "@/lib/capabilities";
 import { errorMessage, isStatus } from "@/lib/errors";
 import { refocusSoon } from "@/lib/focus";
@@ -43,15 +47,26 @@ import { parseTenantId } from "@/lib/params";
 import { formatUaeNational } from "@/lib/phone";
 import { isSuper as isSuperRole } from "@/lib/roles";
 import type { Contact, ContactSource } from "@/types/api";
-import { contactApi, contactKeys, contactsQuery } from "./api";
+import { contactApi, contactKeys, contactsQuery, exportUrl } from "./api";
 import { CallerSettingsCard } from "./CallerSettingsCard";
+import { ContactDetails } from "./ContactDetails";
 import { ContactDialog } from "./ContactDialog";
+import { ImportDialog } from "./ImportDialog";
 import { ContactRows, Suggestion } from "./ContactRows";
-import { historyLine, SOURCE_LABELS } from "./labels";
+import { KeptPin } from "./KeptPin";
+import { canExpire, historyLine, SOURCE_LABELS } from "./labels";
 import { MergeDialog } from "./MergeDialog";
+
 
 type SortKey = "name" | "lastCall" | "calls";
 type SourceFilter = "all" | ContactSource;
+type KeptFilter = "all" | "kept" | "expire";
+
+const KEPT_OPTIONS: ReadonlyArray<{ value: KeptFilter; label: string }> = [
+  { value: "all", label: "All contacts" },
+  { value: "kept", label: "Kept" },
+  { value: "expire", label: "Can expire" },
+];
 
 const SOURCE_OPTIONS: ReadonlyArray<{ value: SourceFilter; label: string }> = [
   { value: "all", label: "All contacts" },
@@ -63,11 +78,12 @@ const SOURCE_OPTIONS: ReadonlyArray<{ value: SourceFilter; label: string }> = [
 // Module-level so useTableControls' memo isn't invalidated every render. A number is found however it's typed:
 // "050 123", "0501234567" or "+97150…".
 const searchText = (c: Contact) => {
-  const numbers = [c.number, ...(c.other_numbers ?? [])].map((n) => {
+  const numbers = [c.number, ...c.other_numbers.map((o) => o.number)].map((n) => {
     const national = formatUaeNational(n);
     return `${n} ${national} ${national.replace(/\s/g, "")}`;
   });
-  return `${c.name} ${numbers.join(" ")}`;
+  const details = [c.company, c.email, c.job_title, c.notes, c.say_as].filter(Boolean).join(" ");
+  return `${c.name} ${details} ${numbers.join(" ")}`;
 };
 const sorters: Record<SortKey, (c: Contact) => string | number | null> = {
   name: (c) => c.name,
@@ -125,11 +141,20 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const [source, setSource] = useState<SourceFilter>("all");
+  const [keptFilter, setKeptFilter] = useState<KeptFilter>("all");
+  const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
+  const [detail, setDetail] = useState<Contact | null>(null);
+  const [importing, setImporting] = useState(false);
 
   const all = contacts.data;
   const fromSource = useMemo(
-    () => (source === "all" ? (all ?? []) : (all ?? []).filter((c) => c.source === source)),
-    [all, source],
+    () =>
+      (all ?? []).filter(
+        (c) =>
+          (source === "all" || c.source === source) &&
+          (keptFilter === "all" || (keptFilter === "kept" ? c.kept : canExpire(c))),
+      ),
+    [all, source, keptFilter],
   );
   const table = useTableControls<Contact, SortKey>({
     rows: fromSource,
@@ -139,6 +164,16 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
   });
   const rows = table.visible;
   const total = all?.length ?? 0;
+  // Only contacts still in the list count, so a deleted or filtered-out one isn't kept by mistake.
+  const chosen = rows.filter((c) => selected.has(c.id));
+  const allChosen = rows.length > 0 && chosen.length === rows.length;
+  const toggle = (id: number, on: boolean) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
 
   // `contact` survives closing so the dialog doesn't blank out mid-animation.
   const [dialog, setDialog] = useState<{ open: boolean; contact: Contact | null }>({ open: false, contact: null });
@@ -172,6 +207,17 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
       // Already gone: the list catches up, and that's all that was wanted.
       if (!isStatus(error, 404)) toast.error(errorMessage(error));
     },
+    onSettled: refresh,
+  });
+
+  const keep = useMutation({
+    mutationFn: ({ ids, kept }: { ids: number[]; kept: boolean }) => contactApi.keep(tenantId, ids, kept),
+    meta: { handlesErrors: true },
+    onSuccess: ({ updated }, { kept }) => {
+      setSelected(new Set());
+      toast.success(kept ? `Kept ${updated} contacts` : `${updated} contacts can expire again`);
+    },
+    onError: (error) => toast.error(errorMessage(error)),
     onSettled: refresh,
   });
 
@@ -233,11 +279,25 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
           </>
         }
         actions={
-          canEdit ? (
-            <Button ref={addButton} className={isMobile ? "min-h-11" : undefined} onClick={(event) => openDialog(null, event.currentTarget)}>
-              {addLabel}
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" className={isMobile ? "min-h-11" : undefined} asChild>
+              <a href={exportUrl(tenantId)} download>
+                <DownloadIcon data-icon="inline-start" aria-hidden="true" />
+                Export CSV
+              </a>
             </Button>
-          ) : undefined
+            {canEdit && (
+              <>
+                <Button variant="outline" className={isMobile ? "min-h-11" : undefined} onClick={() => setImporting(true)}>
+                  <UploadIcon data-icon="inline-start" aria-hidden="true" />
+                  Import CSV
+                </Button>
+                <Button ref={addButton} className={isMobile ? "min-h-11" : undefined} onClick={(event) => openDialog(null, event.currentTarget)}>
+                  {addLabel}
+                </Button>
+              </>
+            )}
+          </div>
         }
       />
 
@@ -267,13 +327,20 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
               <div className="flex flex-col gap-2 border-b p-(--card-spacing)">
                 <PhoneListBar
                   search={<div className="min-w-0 flex-1"><SearchInput label="Search contacts" placeholder="Search by name or number" value={table.query} onChange={table.setQuery} inputRef={searchInput} /></div>}
-                  chips={source === "all" ? [] : [{ key: "source", label: "From", value: SOURCE_LABELS[source] }]}
-                  onRemove={() => setSource("all")}
-                  onClearAll={() => setSource("all")}
+                  chips={[
+                    ...(source === "all" ? [] : [{ key: "source", label: "From", value: SOURCE_LABELS[source] }]),
+                    ...(keptFilter === "all" ? [] : [{ key: "kept", label: "Kept", value: KEPT_OPTIONS.find((o) => o.value === keptFilter)!.label }]),
+                  ]}
+                  onRemove={(key) => (key === "kept" ? setKeptFilter("all") : setSource("all"))}
+                  onClearAll={() => {
+                    setSource("all");
+                    setKeptFilter("all");
+                  }}
                   title="Filter contacts"
                   doneLabel="Show contacts"
                 >
                   <FilterSelect label="Filter by where they came from" value={source} onChange={setSource} options={SOURCE_OPTIONS} />
+                  <FilterSelect label="Filter by whether they're kept" value={keptFilter} onChange={setKeptFilter} options={KEPT_OPTIONS} />
                 </PhoneListBar>
                 <SortBar
                   controls={table}
@@ -285,6 +352,7 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
                 />
               </div>
             ) : (
+              <>
               <div className="flex flex-col gap-2 border-b p-(--card-spacing) sm:flex-row sm:items-center">
                 <SearchInput
                   label="Search contacts"
@@ -301,8 +369,29 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
                   options={SOURCE_OPTIONS}
                   className="sm:w-48"
                 />
+                <FilterSelect
+                  label="Filter by whether they're kept"
+                  value={keptFilter}
+                  onChange={setKeptFilter}
+                  options={KEPT_OPTIONS}
+                  className="sm:w-40"
+                />
               </div>
-
+              {canEdit && chosen.length > 0 && (
+                <div role="group" aria-label="Selected contacts" className="flex flex-wrap items-center gap-2 border-b bg-muted/40 px-(--card-spacing) py-2">
+                  <span className="me-2 text-sm font-medium">{chosen.length} selected</span>
+                  <Button size="sm" disabled={keep.isPending} onClick={() => keep.mutate({ ids: chosen.map((c) => c.id), kept: true })}>
+                    Keep permanently
+                  </Button>
+                  <Button size="sm" variant="outline" disabled={keep.isPending} onClick={() => keep.mutate({ ids: chosen.map((c) => c.id), kept: false })}>
+                    Let expire
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
+                    Clear
+                  </Button>
+                </div>
+              )}
+              </>
             )}
 
             {contacts.isPending ? (
@@ -319,7 +408,7 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
                 description={
                   table.query.trim()
                     ? `Nothing matches “${table.query.trim()}”.`
-                    : `No contacts are marked ${SOURCE_LABELS[source as ContactSource]}.`
+                    : `No contacts match these filters.`
                 }
                 action={
                   <Button
@@ -327,6 +416,7 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
                     onClick={() => {
                       table.setQuery("");
                       setSource("all");
+                      setKeptFilter("all");
                       searchInput.current?.focus();
                     }}
                   >
@@ -345,15 +435,29 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
                   onEdit={openDialog}
                   onMerge={openMerge}
                   onDelete={(c, t) => void onDelete(c, t)}
+                  onOpen={(c, t) => {
+                    returnFocus.current = t;
+                    setDetail(c);
+                  }}
                   suggestion={{ busy: suggestion.isPending, answer: (contact, accept) => suggestion.mutate({ contact, accept }) }}
                 />
               ) : (
               <Table aria-label="Contacts">
                 <TableHeader>
                   <TableRow className="hover:bg-transparent">
-                    <SortableHead sort={table.ariaSort("name")} onSort={() => table.toggleSort("name")} className="pl-(--card-spacing)">
+                    {canEdit && (
+                      <TableHead scope="col" className="w-10 pl-(--card-spacing)">
+                        <Checkbox
+                          aria-label="Select all contacts"
+                          checked={allChosen ? true : chosen.length > 0 ? "indeterminate" : false}
+                          onCheckedChange={(on) => setSelected(on === true ? new Set(rows.map((c) => c.id)) : new Set())}
+                        />
+                      </TableHead>
+                    )}
+                    <SortableHead sort={table.ariaSort("name")} onSort={() => table.toggleSort("name")} className={canEdit ? undefined : "pl-(--card-spacing)"}>
                       Name
                     </SortableHead>
+                    <TableHead scope="col">Company</TableHead>
                     <TableHead scope="col">Number</TableHead>
                     <SortableHead
                       sort={table.ariaSort("lastCall")}
@@ -382,11 +486,36 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
                 </TableHeader>
                 <TableBody>
                   {rows.map((contact) => (
-                    <TableRow key={contact.id}>
-                      <TableCell className="max-w-0 min-w-32 pl-(--card-spacing) whitespace-normal">
-                        <div className="font-medium break-words" dir="auto">
-                          {contact.name}
+                    <TableRow key={contact.id} data-state={selected.has(contact.id) ? "selected" : undefined}>
+                      {canEdit && (
+                        <TableCell className="w-10 pl-(--card-spacing)">
+                          <Checkbox
+                            aria-label={`Select ${contact.name}`}
+                            checked={selected.has(contact.id)}
+                            onCheckedChange={(on) => toggle(contact.id, on === true)}
+                          />
+                        </TableCell>
+                      )}
+                      <TableCell className={cn("max-w-0 min-w-32 whitespace-normal", !canEdit && "pl-(--card-spacing)")}>
+                        <div className="flex items-center gap-1.5 font-medium">
+                          <button
+                            type="button"
+                            className="min-w-0 rounded-sm text-start break-words underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                            dir="auto"
+                            onClick={(event) => {
+                              returnFocus.current = event.currentTarget;
+                              setDetail(contact);
+                            }}
+                          >
+                            {contact.name}
+                          </button>
+                          {contact.kept && <KeptPin />}
                         </div>
+                        {contact.job_title && (
+                          <div className="text-xs text-muted-foreground" dir="auto">
+                            {contact.job_title}
+                          </div>
+                        )}
                         <div className="text-xs text-muted-foreground">{SOURCE_LABELS[contact.source] ?? contact.source}</div>
                         {/* Phones: the history in a line or two, where its columns don't fit. */}
                         <div className="text-xs text-muted-foreground md:hidden">{historyLine(contact)}</div>
@@ -398,13 +527,14 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
                           />
                         )}
                       </TableCell>
+                      <TableCell className="max-w-48 break-words whitespace-normal" dir="auto">
+                        {contact.company}
+                      </TableCell>
                       <TableCell className="font-mono whitespace-nowrap tabular-nums">
                         <div>{formatUaeNational(contact.number)}</div>
-                        {contact.other_numbers?.map((other) => (
-                          <div key={other} className="text-xs text-muted-foreground">
-                            {formatUaeNational(other)}
-                          </div>
-                        ))}
+                        {contact.other_numbers.length > 0 && (
+                          <div className="text-xs text-muted-foreground">+{contact.other_numbers.length} other</div>
+                        )}
                       </TableCell>
                       <TableCell className="hidden text-muted-foreground tabular-nums md:table-cell">
                         {contact.last_called_at ? formatDateTime(contact.last_called_at) : "No calls yet"}
@@ -461,6 +591,26 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
         contact={dialog.contact}
         onCloseAutoFocus={onDialogCloseAutoFocus}
       />
+        {detail && (
+          <ContactDetails
+            contact={detail}
+            tenantId={tenantId}
+            onClose={() => setDetail(null)}
+            canEdit={canEdit}
+            canDelete={canDelete}
+            onEdit={(c) => {
+              setDetail(null);
+              openDialog(c, returnFocus.current);
+            }}
+            onDelete={(c) => {
+              setDetail(null);
+              void onDelete(c, returnFocus.current);
+            }}
+          />
+        )}
+        {importing && (
+          <ImportDialog open onOpenChange={setImporting} tenantId={tenantId} onCloseAutoFocus={onDialogCloseAutoFocus} />
+        )}
       <MergeDialog
         open={merging.open}
         onOpenChange={(open) => setMerging((m) => ({ ...m, open }))}

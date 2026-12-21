@@ -1,4 +1,5 @@
 import { CombineIcon, PencilIcon, PhoneIcon, Trash2Icon } from "lucide-react";
+import { KeptPin } from "./KeptPin";
 import { historyLine, SOURCE_LABELS } from "./labels";
 import { RowBody } from "@/components/common/RowBody";
 import { SwipeRow, type RowAction } from "@/components/common/SwipeRow";
@@ -61,6 +62,7 @@ export function ContactRows({
   onEdit,
   onMerge,
   onDelete,
+  onOpen,
   suggestion,
 }: {
   rows: Contact[];
@@ -71,6 +73,8 @@ export function ContactRows({
   onEdit: (contact: Contact, trigger: Trigger) => void;
   onMerge: (contact: Contact, trigger: Trigger) => void;
   onDelete: (contact: Contact, trigger: Trigger) => void;
+  /** The name was pressed: show the contact's details. */
+  onOpen: (contact: Contact, trigger: Trigger) => void;
   suggestion: { busy: boolean; answer: (contact: Contact, accept: boolean) => void };
 }) {
   return (
@@ -87,9 +91,19 @@ export function ContactRows({
         return (
           <SwipeRow key={contact.id} name={contact.name} actions={actions} swipe={false}>
             <RowBody
-              primary={contact.name}
+              primary={
+                <button
+                  type="button"
+                  className="flex min-h-11 w-full items-center gap-1.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  onClick={(event) => onOpen(contact, event.currentTarget)}
+                >
+                  <span className="truncate">{contact.name}</span>
+                  {contact.kept && <KeptPin />}
+                </button>
+              }
               secondary={
                 <>
+                  {contact.company && <span dir="auto">{contact.company} · </span>}
                   <span dir="ltr">{formatUaeNational(contact.number)}</span> · {SOURCE_LABELS[contact.source] ?? contact.source}
                 </>
               }

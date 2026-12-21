@@ -1,11 +1,18 @@
 import { formatDateTime } from "@/lib/format";
-import type { Contact, ContactSource } from "@/types/api";
+import type { Contact, ContactSource, NumberLabel } from "@/types/api";
 
 export const SOURCE_LABELS: Record<ContactSource, string> = {
   call: "From a call",
   dial_out: "Dial-out",
   admin: "Added by an admin",
 };
+
+export const NUMBER_LABELS: Record<NumberLabel, string> = { mobile: "Mobile", office: "Office", home: "Home", other: "Other" };
+
+export const KEPT_TOOLTIP = "Kept: the retention period never removes it";
+
+/** Saved from a call and not kept: the only contacts the retention period removes. */
+export const canExpire = (c: Contact) => c.source === "call" && !c.kept;
 
 export const times = (n: number) => (n === 1 ? "once" : `${n} times`);
 

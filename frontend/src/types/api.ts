@@ -223,8 +223,32 @@ export interface Contact {
   times_called: number;
   /** A different name a later caller gave: the admin accepts or dismisses it. */
   suggested_name: string | null;
-  /** Numbers of contacts merged into this one (E.164). */
-  other_numbers: string[] | null;
+  /** Numbers of contacts merged into this one, or added by hand (E.164), each labelled. */
+  other_numbers: ContactNumber[];
+  /** Kept permanently: the data retention period never removes it (#68). */
+  kept: boolean;
+  company: string | null;
+  email: string | null;
+  job_title: string | null;
+  /** For staff only: never said to callers. */
+  notes: string | null;
+  /** How Keeva says the name, when it isn't said as written. */
+  say_as: string | null;
+  suggested_say_as: string | null;
+}
+
+export type NumberLabel = "mobile" | "office" | "home" | "other";
+
+export interface ContactNumber {
+  number: string;
+  label: NumberLabel;
+}
+
+/** POST /api/tenants/{id}/contacts/import. Rows that didn't work come back as problems; the others are saved. */
+export interface ContactImportResult {
+  added: number;
+  updated: number;
+  problems: Array<{ row: number; field: string; message: string }>;
 }
 
 export type ContactSource = "admin" | "dial_out" | "call";
@@ -233,6 +257,13 @@ export type ContactSource = "admin" | "dial_out" | "call";
 export interface ContactInput {
   name: string;
   number: string;
+  company?: string | null;
+  email?: string | null;
+  job_title?: string | null;
+  notes?: string | null;
+  say_as?: string | null;
+  other_numbers?: ContactNumber[] | null;
+  kept?: boolean | null;
 }
 
 /** GET and PUT /api/tenants/{id}/caller-settings: returning callers (issue #41). */
