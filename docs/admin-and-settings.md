@@ -220,6 +220,10 @@ page has **Persona & instructions** (what the receptionist knows and how she ans
 **Reduce background noise on callers' audio**, **Write call summaries in English**, and **Notice frustrated callers**
 (see Frustrated callers).
 
+To switch a line of the instructions off without deleting it, start it with `//`. The line stays in the box, greyed
+out and crossed out, and the receptionist never hears it. Delete the `//` to switch it back on. A `//` elsewhere in a
+line, as in a web address, changes nothing.
+
 ### AI notice
 
 Settings → **AI notice** (under Receptionist). Every call opens with this recorded notice, before the receptionist

@@ -55,6 +55,7 @@ from backend.services import (
 from backend.services.phone_numbers import dial_string, uae_number
 from backend.services.call_service import ingest_call
 from backend.services.calendar import booking as calendar_booking
+from backend.services.instructions import spoken_instructions
 from backend.services.email_service import (
     send_call_summary_job,
     send_transfer_notes_job,
@@ -152,7 +153,7 @@ def telephony_config(tenant_id: int, request: Request, caller: str | None = Quer
     models = ai_models.get_models(db)
     notice = ai_notice.for_tenant(tenant, models.live_model) if tenant.ai_notice_enabled else None
     return TelephonyConfig(
-        tenant_id=tenant.id, tenant_name=tenant.name, ai_persona_prompt=tenant.ai_persona_prompt,
+        tenant_id=tenant.id, tenant_name=tenant.name, ai_persona_prompt=spoken_instructions(tenant.ai_persona_prompt),
         ai_voice=tenant.ai_voice or "Aoede",
         receptionist_name=tenant.receptionist_name,
         noise_reduction=tenant.noise_reduction is not False,
