@@ -1,7 +1,7 @@
 """Data retention: each organisation can have call history deleted once it is older than a set number of days.
 
 No period set (the default) keeps everything. Lines of who opened a call are removed after their own period. Contacts saved from calls go too, once their caller hasn't called within
-the period. The scheduler runs it once an hour; each deletion is written
+the period, unless someone kept them. The scheduler runs it once an hour; each deletion is written
 to the organisation's audit log.
 """
 import logging
@@ -65,11 +65,11 @@ def purge_expired(db: Session, now: datetime | None = None) -> dict[int, int]:
 
 
 def _purge_caller_contacts(db: Session, tenant: Tenant, now: datetime) -> int:
-    """Contacts saved from calls (issue #41) whose caller hasn't called within the retention period. Contacts an admin
-    added or staff dialled are the organisation's own list, and stay."""
+    """Contacts saved from calls (issue #41) whose caller hasn't called within the retention period, unless someone
+    kept them (#68). Contacts an admin added or staff dialled are the organisation's own list, and stay."""
     cutoff = now - timedelta(days=tenant.retention_days)
     expired = delete(Contact).where(
-        Contact.tenant_id == tenant.id, Contact.source == SOURCE_CALL,
+        Contact.tenant_id == tenant.id, Contact.source == SOURCE_CALL, Contact.kept.is_(False),
         func.coalesce(Contact.last_called_at, Contact.created_at) < cutoff)
     count = db.execute(expired).rowcount or 0
     if count:

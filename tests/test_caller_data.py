@@ -240,7 +240,21 @@ def test_contacts_staff_added_are_kept_and_shown(owner_api, db, tenant):
     assert _count(db, Contact) == 1 and _count(db, CallBlockEntry) == 1
 
 
-def _appointment(db, tenant, number, name, key, call_uuid=None):
+def test_erasing_a_caller_leaves_a_kept_contact_saved_from_a_call(owner_api, db, tenant):
+    kept = Contact(tenant_id=tenant.id, name="Johann", number=NUMBER, source="call", kept=True)
+    db.add(kept)
+    db.commit()
+    found = _sources(post(owner_api, tenant, "search", number=NUMBER).json())
+    assert found["contacts"]["kept"] == 1
+    body = post(owner_api, tenant, "erase", number=NUMBER, confirm=NUMBER).json()
+    assert body["erased"]["contacts"] == 0 and _count(db, Contact) == 1
+    kept.kept = False
+    db.commit()
+    body = post(owner_api, tenant, "erase", number=NUMBER, confirm=NUMBER).json()
+    assert body["erased"]["contacts"] == 1 and _count(db, Contact) == 0
+
+
+def _appointment(db,tenant, number, name, key, call_uuid=None):
     appt = Appointment(tenant_id=tenant.id, provider="google", type_id="service", type_name="Boiler service",
                        start_at=NOW + timedelta(days=2), end_at=NOW + timedelta(days=2, hours=1), time_zone="Asia/Dubai",
                        caller_name=name, caller_number=number, caller_email="sara@example.com", booking_key=key,

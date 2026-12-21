@@ -33,3 +33,15 @@ class Contact(Base):
     dismissed_name: Mapped[str | None] = mapped_column(String(80), default=None)
     # The numbers of contacts merged into this one (E.164), recognised as this contact too.
     other_numbers: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True), default=None)
+    # Kept permanently (#68): retention and caller erasure leave it alone, whatever its source.
+    kept: Mapped[bool] = mapped_column(default=False, server_default="0")
+    company: Mapped[str | None] = mapped_column(String(120), default=None)
+    email: Mapped[str | None] = mapped_column(String(254), default=None)
+    job_title: Mapped[str | None] = mapped_column(String(120), default=None)
+    notes: Mapped[str | None] = mapped_column(String(1000), default=None)
+    # How the receptionist says the name; a suggestion from a later call waits for an admin, like suggested_name.
+    say_as: Mapped[str | None] = mapped_column(String(60), default=None)
+    suggested_say_as: Mapped[str | None] = mapped_column(String(60), default=None)
+    dismissed_say_as: Mapped[str | None] = mapped_column(String(60), default=None)
+    # A label for each number, keyed by E.164.
+    number_labels: Mapped[dict[str, str] | None] = mapped_column(JSON(none_as_null=True), default=None)

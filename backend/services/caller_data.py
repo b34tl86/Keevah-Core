@@ -281,7 +281,7 @@ def _erase_calls(caller: Caller) -> int:
 def _find_contacts(caller: Caller) -> Found:
     items, kept = [], 0
     for contact in caller.contacts:
-        keep = contact.source != SOURCE_CALL
+        keep = contact.source != SOURCE_CALL or contact.kept
         kept += keep
         numbers = [readable(n) for n in (contact.number, *(contact.other_numbers or []))]
         items.append(_item(when=contact.created_at, title=contact.name, detail=", ".join(numbers),
@@ -297,9 +297,9 @@ def _export_contacts(caller: Caller) -> list:
 
 
 def _erase_contacts(caller: Caller) -> int:
-    """Contacts saved from their calls go. One an admin added or staff dialled is the organisation's own list: it stays,
-    and the page says so, for a person to remove by hand."""
-    ids = [c.id for c in caller.contacts if c.source == SOURCE_CALL]
+    """Contacts saved from their calls go, unless someone kept them. One an admin added or staff dialled is the
+    organisation's own list: it stays, and the page says so, for a person to remove by hand."""
+    ids = [c.id for c in caller.contacts if c.source == SOURCE_CALL and not c.kept]
     if ids:
         caller.db.execute(delete(Contact).where(Contact.id.in_(ids)))
     return len(ids)

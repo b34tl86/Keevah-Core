@@ -102,6 +102,21 @@ def test_the_hourly_job_purges_through_its_own_session(engine, tenant, db):
     assert retention.purge_once(sessionmaker(bind=engine)) == {tenant.id: 1}
 
 
+def test_a_kept_contact_saved_from_a_call_outlives_retention(db, tenant):
+    from sqlalchemy import select
+
+    from backend.models import Contact
+
+    tenant.retention_days = 30
+    old = NOW - timedelta(days=700)
+    db.add_all([
+        Contact(tenant_id=tenant.id, name="Johann", number="+971501111111", source="call", kept=True, last_called_at=old),
+        Contact(tenant_id=tenant.id, name="Sara", number="+971502222222", source="call", kept=False, last_called_at=old)])
+    db.commit()
+    purge_expired(db, now=NOW)
+    assert {c.name for c in db.scalars(select(Contact))} == {"Johann"}
+
+
 def test_upgrading_an_existing_database_keeps_everything(engine, tenant):
     with engine.begin() as conn:
         conn.execute(text("ALTER TABLE tenants DROP COLUMN retention_days"))  # a database from before this change
