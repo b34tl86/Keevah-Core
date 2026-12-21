@@ -7,6 +7,8 @@ import { Spinner } from "@/components/ui/spinner";
 import { api } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 
+const SAY_TIMEOUT_MS = 45_000; // a voice preview can take a while, as the notice and waiting-audio previews do
+
 /** The server's rule for how a name is said, in its words: letters of any script, spaces, ' and -, 1 to 60. */
 export const SAY_AS_RULE = "Use letters only, as it should sound, for example Yohann";
 const SAY_AS_PATTERN = /^[\p{L}\p{M}' -]+$/u;
@@ -24,7 +26,7 @@ export function SayItButton({ tenantId, text, label = "Play" }: { tenantId: numb
   useEffect(() => () => audio.current?.pause(), []);
 
   const say = useMutation({
-    mutationFn: (sayAs: string) => api.postForBytes(`/api/tenants/${tenantId}/contacts/say`, { say_as: sayAs }),
+    mutationFn: (sayAs: string) => api.postForBytes(`/api/tenants/${tenantId}/contacts/say`, { say_as: sayAs }, SAY_TIMEOUT_MS),
     meta: { handlesErrors: true },
     onSuccess: (bytes) => {
       const url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));

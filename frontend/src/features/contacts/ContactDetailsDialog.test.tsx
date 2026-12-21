@@ -156,4 +156,22 @@ describe("the name sounds card", () => {
     expect(await within(card).findByText("Dr Weber is already in the list.")).toBeInTheDocument();
     expect(within(card).getByLabelText("Name 2")).toHaveFocus();
   });
+
+  it("keeps an unsaved edit when the list is fetched again", async () => {
+    mock([JOHANN]);
+    let calls = 0;
+    server.use(
+      http.get("/api/tenants/7/name-sounds", () => {
+        calls++;
+        return HttpResponse.json([{ name: "Dr Weber", say_as: "Vayber" }]);
+      }),
+    );
+    const { user, queryClient } = renderPage(<ContactsPage />, { path: "/settings/contacts", me: makeMe("admin") });
+    const card = await screen.findByRole("region", { name: "How to say names" });
+    const field = await within(card).findByLabelText("Said as 1");
+    await user.type(field, "x");
+    await queryClient.invalidateQueries({ queryKey: ["contacts", "name-sounds", 7] });
+    await waitFor(() => expect(calls).toBeGreaterThan(1));
+    expect(within(card).getByLabelText("Said as 1")).toHaveValue("Vayberx");
+  });
 });

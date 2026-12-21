@@ -30,7 +30,7 @@ export function NameSoundsCard({ tenantId, canEdit }: { tenantId: number; canEdi
         {sounds.isError ? (
           <ErrorState error={sounds.error} title="Couldn't load these names" onRetry={() => void sounds.refetch()} />
         ) : sounds.data ? (
-          <NameSoundsForm key={JSON.stringify(sounds.data)} tenantId={tenantId} saved={sounds.data} canEdit={canEdit} />
+          <NameSoundsForm tenantId={tenantId} saved={sounds.data} canEdit={canEdit} />
         ) : (
           <p role="status" className="text-sm text-muted-foreground">
             Loading…
@@ -44,8 +44,10 @@ export function NameSoundsCard({ tenantId, canEdit }: { tenantId: number; canEdi
 function NameSoundsForm({ tenantId, saved, canEdit }: { tenantId: number; saved: NameSound[]; canEdit: boolean }) {
   const id = useId();
   const queryClient = useQueryClient();
-  const nextKey = useRef(saved.length);
-  const [rows, setRows] = useState<Row[]>(() => saved.map((item, key) => ({ ...item, key })));
+  const nextKey = useRef(0);
+  const toRows = (items: NameSound[]): Row[] => items.map((item) => ({ ...item, key: nextKey.current++ }));
+  // From the server on first load and after a save only: a background refetch must not wipe unsaved edits.
+  const [rows, setRows] = useState<Row[]>(() => toRows(saved));
   const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [checked, setChecked] = useState(false);
@@ -60,6 +62,7 @@ function NameSoundsForm({ tenantId, saved, canEdit }: { tenantId: number; saved:
     onSuccess: (next) => {
       toast.success("Names saved");
       queryClient.setQueryData(contactKeys.nameSounds(tenantId), next);
+      setRows(toRows(next));
     },
     onError: (error) => {
       if (error instanceof ApiError && Object.keys(error.fieldErrors).length) {
@@ -73,8 +76,21 @@ function NameSoundsForm({ tenantId, saved, canEdit }: { tenantId: number; saved:
     },
   });
 
+  /** Drop row `index`'s server errors; with `remove`, the rows after it move up one. */
+  const clearErrors = (index: number, remove = false) =>
+    setServerErrors((all) => {
+      const next: Record<string, string> = {};
+      for (const [key, message] of Object.entries(all)) {
+        const m = /^items\.(\d+)\.(.+)$/.exec(key);
+        if (!m) next[key] = message;
+        else if (Number(m[1]) < index) next[key] = message;
+        else if (remove && Number(m[1]) > index) next[`items.${Number(m[1]) - 1}.${m[2]}`] = message;
+      }
+      return remove ? next : Object.fromEntries(Object.entries(next).filter(([k]) => !k.startsWith(`items.${index}.`)));
+    });
+
   const update = (key: number, patch: Partial<NameSound>) => {
-    setServerErrors({});
+    clearErrors(rows.findIndex((r) => r.key === key));
     setRows((all) => all.map((row) => (row.key === key ? { ...row, ...patch } : row)));
   };
 
@@ -155,7 +171,7 @@ function NameSoundsForm({ tenantId, saved, canEdit }: { tenantId: number; saved:
                   size="icon-sm"
                   aria-label={`Remove ${row.name || `name ${i + 1}`}`}
                   onClick={() => {
-                    setServerErrors({});
+                    clearErrors(i, true);
                     setRows((all) => all.filter((r) => r.key !== row.key));
                   }}
                 >
@@ -187,6 +203,7 @@ function NameSoundsForm({ tenantId, saved, canEdit }: { tenantId: number; saved:
           <PlusIcon data-icon="inline-start" aria-hidden="true" />
           Add a name
         </Button>
+        {rows.length >= MAX_ROWS && <span className="text-xs text-muted-foreground">Up to {MAX_ROWS} names</span>}
         <Button type="button" size="sm" disabled={mutation.isPending} onClick={save}>
           {mutation.isPending && <Spinner data-icon="inline-start" aria-hidden="true" />}
           {mutation.isPending ? "Saving…" : "Save"}
