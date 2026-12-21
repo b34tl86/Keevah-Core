@@ -14,7 +14,7 @@ import { useNow } from "@/hooks/use-now";
 import { can } from "@/lib/capabilities";
 import { clockIn, dayLineIn, formatClock, parseUtc, pluralize } from "@/lib/format";
 import { useAlertPrefs } from "./alert-prefs";
-import { liveContextQuery } from "./api";
+import { liveContextQuery, withContactCompanies } from "./api";
 import { BigScreen } from "./BigScreen";
 import { HungUp } from "./HungUp";
 import { ReceptionCall } from "./ReceptionCall";
@@ -42,10 +42,13 @@ function Reception() {
   const [open, setOpen] = useState<string | null>(params.get("call"));
   const zone = user.time_zone || "UTC";
   const tenantId = user.active?.tenant_id;
-  const ordered = useMemo(() => receptionOrder(live.calls, now), [live.calls, now]);
+  const context = useQuery({ ...liveContextQuery(tenantId), enabled: tenantId !== undefined && live.calls.length > 0 });
+  const ordered = useMemo(
+    () => receptionOrder(withContactCompanies(live.calls, context.data), now),
+    [live.calls, context.data, now],
+  );
   const selected = ordered.find((c) => c.call_uuid === open) ?? null;
   const [prefs] = useAlertPrefs(user);
-  const context = useQuery({ ...liveContextQuery(tenantId), enabled: tenantId !== undefined && live.calls.length > 0 });
   const help = useShortcutHelp();
   const [bigScreen, setBigScreen] = useState(false);
   useReceptionShortcuts(help.show);

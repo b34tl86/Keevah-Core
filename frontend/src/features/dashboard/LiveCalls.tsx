@@ -12,6 +12,7 @@ import { formatPhone } from "@/lib/phone";
 import { liveCallStatus } from "@/lib/status";
 import { staffMatchLabel } from "@/features/call-logs/staff-match";
 import type { LiveCall } from "@/types/api";
+import { useCallsWithCompanies } from "@/features/reception/api";
 import { count } from "./figures";
 import { AttentionLine, LiveCallDialog } from "./LiveCallDialog";
 import { SectionHead } from "./SectionHead";
@@ -24,7 +25,7 @@ import type { LiveState } from "./use-live-calls";
  * (`organisationNames` given) each call also names its organisation.
  */
 export function LiveCalls({
-  calls,
+  calls: liveCalls,
   liveCount,
   summarizingCalls,
   status,
@@ -39,6 +40,7 @@ export function LiveCalls({
   organisationNames?: Map<number, string>;
 }) {
   const [open, setOpen] = useState<string | null>(null);
+  const calls = useCallsWithCompanies(liveCalls);
   const activeCount = calls.length;
   const summarizingList = Array.from(summarizingCalls.values());
   const totalCount = activeCount + summarizingList.length;
