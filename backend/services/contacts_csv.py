@@ -60,8 +60,8 @@ def write(items: list[Contact]) -> str:
         by_label = {label: [] for label in LABELS}
         for number in c.other_numbers or []:
             by_label[(c.number_labels or {}).get(number, "other")].append(number)
-        writer.writerow([_out(c.name), c.number, *(_out(getattr(c, f)) for f in TEXT[1:]), "yes" if c.kept else "no",
-                         *("; ".join(by_label[label]) for label in LABELS)])
+        writer.writerow([_out(c.name), _out(c.number), *(_out(getattr(c, f)) for f in TEXT[1:]), "yes" if c.kept else "no",
+                         *(_out("; ".join(by_label[label])) for label in LABELS)])
     return out.getvalue()
 
 

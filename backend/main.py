@@ -61,6 +61,7 @@ from backend.services import (
     call_tally,
     caller_numbers,
     contacts_caps_backfill,
+    contacts_csv,
     guide_caps_backfill,
     identity,
     membership_backfill,
@@ -194,6 +195,9 @@ def create_app() -> FastAPI:
     # List uploads: a 1 MB file plus room for the multipart framing, refused before the form is parsed.
     app.add_middleware(BodyLimit, pattern=r"/api/tenants/[^/]+/imports/", max_bytes=imports.MAX_BODY,
                        detail=imports.TOO_BIG)
+    # Contact lists (#68): a 1 MB file plus the framing, likewise.
+    app.add_middleware(BodyLimit, pattern=r"/api/tenants/[^/]+/contacts/import$",
+                       max_bytes=contacts_csv.MAX_BYTES + 64 * 1024, detail="The file is over 1 MB.")
     # Font uploads (#22): a 500 KB file plus the framing, likewise.
     app.add_middleware(BodyLimit, pattern=r"/api/tenants/[^/]+/branding/font/", max_bytes=brand_fonts.MAX_BODY,
                        detail=brand_fonts.TOO_BIG)

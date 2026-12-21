@@ -213,12 +213,16 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
   const keep = useMutation({
     mutationFn: ({ ids, kept }: { ids: number[]; kept: boolean }) => contactApi.keep(tenantId, ids, kept),
     meta: { handlesErrors: true },
-    onSuccess: ({ updated }, { kept }) => {
+    onSuccess: ({ updated }, { ids, kept }) => {
       setSelected(new Set());
+      // Retention only ever removes contacts saved from a call, so only those can "expire again".
+      const fromCalls = (contacts.data ?? []).filter((c) => ids.includes(c.id) && c.source === "call").length;
       toast.success(
         kept
           ? `Kept ${updated} ${updated === 1 ? "contact" : "contacts"}`
-          : `${updated} ${updated === 1 ? "contact can" : "contacts can"} expire again`,
+          : fromCalls > 0
+            ? `${fromCalls} ${fromCalls === 1 ? "contact can" : "contacts can"} expire again`
+            : `Updated ${updated} ${updated === 1 ? "contact" : "contacts"}`,
       );
     },
     onError: (error) => toast.error(errorMessage(error)),

@@ -11,7 +11,8 @@ const SAY_TIMEOUT_MS = 45_000; // a voice preview can take a while, as the notic
 
 /** The server's rule for how a name is said, in its words: letters of any script, spaces, ' and -, 1 to 60. */
 export const SAY_AS_RULE = "Use letters only, as it should sound, for example Yohann";
-const SAY_AS_PATTERN = /^[\p{L}\p{M}' -]+$/u;
+// The server needs a letter first, then letters, marks, spaces, ' and - (say_as_problem).
+const SAY_AS_PATTERN = /^\p{L}[\p{L}\p{M}' -]*$/u;
 
 /** The problem with `text` as a respelling, or null. Blank is fine where it's optional: callers check that. */
 export function sayAsProblem(text: string): string | null {

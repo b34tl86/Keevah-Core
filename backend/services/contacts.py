@@ -131,8 +131,10 @@ def checked_details(db: Session, tenant_id: int, payload, *, editing: Contact | 
         else:
             out["other_numbers"], out["number_labels"] = None, None
         return out
-    if len(given) > MAX_OTHER_NUMBERS:
-        raise field_error("other_numbers", f"Up to {MAX_OTHER_NUMBERS} other numbers", 422)
+    # Merging can leave a contact with more than the limit: it may keep what it has, but not grow past it.
+    allowed = max(MAX_OTHER_NUMBERS, len(editing.other_numbers or []) if editing is not None else 0)
+    if len(given) > allowed:
+        raise field_error("other_numbers", f"Up to {allowed} other numbers", 422)
     numbers: list[str] = []
     labels: dict[str, str] = {}
     for i, item in enumerate(given):

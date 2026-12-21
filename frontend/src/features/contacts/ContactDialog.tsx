@@ -305,7 +305,11 @@ function ContactForm({ tenantId, contact, onDone }: { tenantId: number; contact:
             <FieldLabel htmlFor={`${id}-kept`} className="cursor-pointer">
               Keep permanently
             </FieldLabel>
-            <FieldDescription>The retention period never removes a kept contact.</FieldDescription>
+            <FieldDescription>
+              {contact && contact.source !== "call"
+                ? "The retention period never removes this contact, kept or not."
+                : "The retention period never removes a kept contact."}
+            </FieldDescription>
           </div>
         </Field>
       </FieldGroup>

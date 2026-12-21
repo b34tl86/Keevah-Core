@@ -642,6 +642,15 @@ describe("ContactsPage: kept contacts, details and CSV (#68)", () => {
     expect(await screen.findByText("1 contact can expire again")).toBeInTheDocument();
   });
 
+  it("doesn't claim a hand-added contact can expire", async () => {
+    const sent = mockContacts({ contacts: [WEBER, FADING] });
+    const { user } = await renderContacts();
+    await user.click(screen.getByRole("checkbox", { name: "Select Walter" }));
+    await user.click(screen.getByRole("button", { name: "Let expire" }));
+    await waitFor(() => expect(sent.kept).toEqual([{ ids: [12], kept: false }]));
+    expect(await screen.findByText("Updated 1 contact")).toBeInTheDocument();
+  });
+
   it("opens the details with labelled numbers and the staff-only notes", async () => {
     mockContacts({ contacts: [WEBER] });
     const { user } = await renderContacts();

@@ -3,6 +3,7 @@ PIN (Owners, Admins and operators: Cap.DIAL_OUT_MANAGE)."""
 from datetime import datetime
 from typing import Annotated, Literal
 
+import anyio.from_thread
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, UploadFile, status
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, model_validator
 from sqlalchemy import delete, func, select
@@ -241,14 +242,15 @@ def replace_name_sounds(body: Annotated[list[NameSoundIn], Field(max_length=cont
 
 @router.post("/contacts/say")
 @limiter.limit(SAY_LIMIT, key_func=_per_person)
-async def say_name(body: SayIn, request: Request, db: Session = Depends(get_db), scope: OrgScope = Depends(EDIT)):
+def say_name(body: SayIn, request: Request, db: Session = Depends(get_db), scope: OrgScope = Depends(EDIT)):
     """Keeva saying `say_as` in the organisation's voice, so an admin can hear a respelling before keeping it."""
     problem = contacts.say_as_problem(body.say_as)
     if problem:
         raise field_error("say_as", problem, 422)
     tenant = db.get(Tenant, scope.tenant_id)
-    try:
-        audio = await say_text(body.say_as, tenant.ai_voice, ai_models.get_models(db).live_model)
+    voice, model = tenant.ai_voice, ai_models.get_models(db).live_model
+    try:  # a plain def (the session is used on this worker thread); the speech is handed to the event loop
+        audio = anyio.from_thread.run(say_text, body.say_as, voice, model)
     except PreviewUnavailable:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, SAY_UNAVAILABLE) from None
     return Response(content=audio, media_type="audio/wav", headers={"Cache-Control": "no-store"})

@@ -101,6 +101,21 @@ describe("the contact dialog's details", () => {
     expect(within(dialog).getByRole("button", { name: "Play" })).toBeDisabled();
   });
 
+  it.each(["'Yohann", "-Yohann", " 'Yo"])("rejects the respelling %j that the server refuses", async (text) => {
+    const sent = mock([JOHANN]);
+    const { user, dialog } = await openEdit();
+    await user.type(within(dialog).getByLabelText("How to say it"), text);
+    await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+    expect(await within(dialog).findByText("Use letters only, as it should sound, for example Yohann")).toBeInTheDocument();
+    expect(sent.updated).toHaveLength(0);
+  });
+
+  it("says a contact that wasn't saved from a call is kept anyway", async () => {
+    mock([JOHANN, { ...JOHANN, id: 2, name: "Caller Cy", source: "call" }]);
+    const { dialog } = await openEdit();
+    expect(within(dialog).getByText("The retention period never removes this contact, kept or not.")).toBeInTheDocument();
+  });
+
   it("plays how a name is said", async () => {
     const sent = mock([JOHANN]);
     const play = vi.fn(() => Promise.resolve());
