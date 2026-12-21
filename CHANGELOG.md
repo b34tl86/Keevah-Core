@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.32.4] - 2026-12-21
+
+Settings → Departments and the Staff directory no longer overlap.
+
+### Fixed
+
+- **Settings → Departments and the Staff directory no longer overlap.** The Rings choice ran into Transfer ("Fallback" showed as "Fall"). On a wide screen, Rings, Transfer and Send notes are now icons, each saying what it does when you point at it; on a narrower screen the words show beside the icons. Send notes is now a three-way choice like Transfer, with Ask them still off in a Cold department. The department and email columns are wider, a long one shows in full when you point at it, and the column headings all look alike. On a phone, the Departments headings no longer run into each other.
 ## [1.32.3] - 2026-12-21
 
 Keeva sounds more like a person.
