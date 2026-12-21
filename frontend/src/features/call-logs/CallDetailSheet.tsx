@@ -186,10 +186,11 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
   // Read in the zone the list behind it is read in: a super admin filtered to one organisation gets its zone.
   const zone = useCallLogZone(useCallLogFilters().filters.tenant_id);
   // The caller's number stays whole on its own line, however the company before it wraps.
+  const company = call.caller_company || call.contact_company;
   const subtitle = (
     <>
-      {call.caller_company}
-      {call.caller_company && call.caller_id && " · "}
+      {company}
+      {company && call.caller_id && " · "}
       {call.caller_id && <PhoneNumber value={call.caller_id} />}
     </>
   );

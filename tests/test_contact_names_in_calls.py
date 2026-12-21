@@ -71,3 +71,29 @@ def test_another_organisations_contact_is_not_used(admin_client, db, tenant):
     _contact(db, make_tenant(db, "Other Co", "other"))
     log = make_call_log(db, tenant, caller_name=None, caller_e164=NUMBER)
     assert admin_client.get(f"/api/call-logs/{log.id}").json()["caller_name"] is None
+
+
+def test_the_list_and_the_detail_carry_the_contacts_company(admin_client, db, tenant):
+    _contact(db, tenant, company="Emaar")
+    named = make_call_log(db, tenant, caller_name="Given", caller_company="Own Co", caller_e164=NUMBER)
+    other = make_call_log(db, tenant, caller_name=None, caller_e164="+15550009999")
+    rows = {r["id"]: r for r in admin_client.get("/api/call-logs").json()["items"]}
+    assert rows[named.id]["contact_company"] == "Emaar"  # the call's own company stays in caller_company
+    assert rows[named.id]["caller_company"] == "Own Co"
+    assert rows[other.id]["contact_company"] is None
+    assert admin_client.get(f"/api/call-logs/{named.id}").json()["contact_company"] == "Emaar"
+
+
+def test_a_contact_without_a_company_gives_none(admin_client, db, tenant):
+    _contact(db, tenant)
+    log = make_call_log(db, tenant, caller_name=None, caller_e164=NUMBER)
+    assert admin_client.get(f"/api/call-logs/{log.id}").json()["contact_company"] is None
+
+
+def test_a_caller_who_opted_out_gets_no_company(admin_client, db, tenant):
+    _contact(db, tenant, company="Emaar")
+    db.add(CallerOptOut(tenant_id=tenant.id, number_hash=caller_data.opt_out_hash(tenant.id, NUMBER)))
+    db.commit()
+    log = make_call_log(db, tenant, caller_name=None, caller_e164=NUMBER)
+    assert admin_client.get(f"/api/call-logs/{log.id}").json()["contact_company"] is None
+    assert admin_client.get("/api/call-logs").json()["items"][0]["contact_company"] is None

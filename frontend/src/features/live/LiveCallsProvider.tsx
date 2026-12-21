@@ -1,5 +1,5 @@
 // One live-calls stream for the whole app: the dashboard and the phone strip read the same connection.
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   createContext,
   useCallback,
@@ -16,6 +16,7 @@ import {
 } from "@/features/dashboard/use-live-calls";
 import { callLogKeys } from "@/features/call-logs/api";
 import { dashboardKeys } from "@/features/dashboard/api";
+import { liveContextQuery } from "@/features/reception/api";
 import { can } from "@/lib/capabilities";
 import type { LiveCall } from "@/types/api";
 
@@ -77,12 +78,25 @@ function Stream({
   );
   const live = useLiveCalls({ onCallEnded, organisation });
   // An operator's stream carries every organisation's calls; with one active, only that one's are shown.
-  const calls = useMemo(
+  const scoped = useMemo(
     () =>
       isSuper && organisation !== null
         ? live.calls.filter((c) => c.tenant_id === organisation)
         : live.calls,
     [isSuper, organisation, live.calls],
+  );
+  // The saved contact's company, beside the name, where the organisation is known (the Reception view shares this query).
+  const context = useQuery({
+    ...liveContextQuery(organisation ?? undefined),
+    enabled: organisation !== null && scoped.length > 0,
+  });
+  const calls = useMemo(
+    () =>
+      scoped.map((c) => {
+        const company = context.data?.[c.call_uuid]?.contact_company;
+        return company ? { ...c, contact_company: company } : c;
+      }),
+    [scoped, context.data],
   );
   const value = useMemo<Ctx>(
     () => ({ enabled: true, status: live.status, calls, listeners }),

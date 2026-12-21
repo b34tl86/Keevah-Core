@@ -18,7 +18,7 @@ from backend.middleware.rate_limit import limiter
 from backend.models import CallLog, Disposition, Membership, Tenant
 from backend.permissions import Cap
 from backend.schemas.common import STRICT_INPUT
-from backend.services import audit_service, contacts, telephony_control
+from backend.services import audit_service, caller_data, contacts, telephony_control
 from backend.services.phone_numbers import e164
 from backend.services.live_calls import registry
 from backend.services.phone_numbers import dial_string, national, uae_number
@@ -207,10 +207,12 @@ def live_call_context(db: Session = Depends(get_db), scope: OrgScope = Depends(o
     result: dict[str, dict] = {}
     for call in registry.active(scope.tenant_id, scope.departments):
         number = e164(call.get("caller_id"), tenant.country_code)
-        entry: dict = {"contact_name": None, "calls_this_week": None, "open_messages": None}
+        entry: dict = {"contact_name": None, "contact_company": None, "calls_this_week": None, "open_messages": None}
         if number is not None:
             contact = contacts.by_number(db, tenant.id, number)
             entry["contact_name"] = contact.name if contact is not None else None
+            if contact is not None and contact.company and number not in caller_data.opted_out_numbers(db, tenant.id, {number}):
+                entry["contact_company"] = contact.company
             if can_read_calls:
                 mine = (CallLog.tenant_id == tenant.id, CallLog.caller_e164 == number, CallLog.is_test.is_(False))
                 entry["calls_this_week"] = db.scalar(select(func.count()).select_from(CallLog).where(

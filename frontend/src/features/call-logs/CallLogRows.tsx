@@ -54,6 +54,7 @@ export function CallLogRows({
           actions.push({ label: "Mark returned", icon: CheckIcon, onSelect: () => void markReturned(log).catch(() => {}) });
         }
         const name = log.caller_name || "Unknown caller";
+        const company = log.caller_company || log.contact_company;
         const spoken = spokenBadge(log.languages);
         return (
           <SwipeRow key={log.id} name={log.caller_name || formatPhone(log.caller_id) || "this call"} actions={actions}>
@@ -71,6 +72,7 @@ export function CallLogRows({
                   <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{formatDateTime(log.started_at, zone)}</span>
                   <span className="truncate font-medium">{name}</span>
                 </span>
+                {company && <span className="block truncate text-xs text-muted-foreground">{company}</span>}
                 <span className="block truncate text-sm text-muted-foreground">{callReasonLabel(log.intent_detected)}</span>
               </span>
               <span className="flex max-w-[45%] shrink-0 flex-col items-end gap-1">

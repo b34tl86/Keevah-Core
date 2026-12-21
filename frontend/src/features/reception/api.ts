@@ -18,7 +18,9 @@ export const liveContextQuery = (tenantId: number | undefined) =>
 export function contextLine(context: LiveCallContext | undefined): string | null {
   if (!context) return null;
   const parts: string[] = [];
-  if (context.contact_name) parts.push(`Saved as ${context.contact_name}`);
+  if (context.contact_name) {
+    parts.push(`Saved as ${context.contact_name}${context.contact_company ? `, ${context.contact_company}` : ""}`);
+  }
   if (context.calls_this_week) {
     parts.push(
       context.calls_this_week === 1 ? "Called once this week" : `Called ${context.calls_this_week} times this week`,

@@ -183,7 +183,7 @@ function caller(call: LiveCall) {
   const number = formatPhone(call.caller_id);
   return {
     name: call.caller_name || number || "Unknown caller",
-    sub: [call.caller_company, call.caller_name ? number : null].filter(Boolean).join(" · "),
+    sub: [call.caller_company || call.contact_company, call.caller_name ? number : null].filter(Boolean).join(" · "),
   };
 }
 

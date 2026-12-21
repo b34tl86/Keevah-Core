@@ -128,6 +128,8 @@ export interface LiveCall {
   caller_id?: string | null;
   caller_name?: string | null;
   caller_company?: string | null;
+  /** The company saved on the caller's contact (from the reception context); caller_company wins. */
+  contact_company?: string | null;
   intent?: string | null;
   department?: string | null;
   status?: LiveStatus | null;
@@ -290,6 +292,8 @@ export interface CallLog {
   languages: string[] | null;
   /** The number the caller left to be called back on (or a note about it); null when they left none. */
   callback_number: string | null;
+  /** The company saved on the caller's contact; the call's own caller_company wins where both exist. */
+  contact_company?: string | null;
   /** The caller tried to get the receptionist's instructions or settings out of it (issue #7). */
   flagged?: boolean;
   /** Likely spam (issue #35), and why; null or absent when the call doesn't look like spam. */
@@ -1245,6 +1249,7 @@ export interface LiveCallDestination {
  * not read the call log or the number is withheld. */
 export interface LiveCallContext {
   contact_name: string | null;
+  contact_company: string | null;
   calls_this_week: number | null;
   open_messages: number | null;
 }

@@ -51,7 +51,7 @@ def _call(db, tenant, *, days_ago=1, disposition=Disposition.completed, returned
 
 def test_a_stranger_has_no_history(admin_client, live):
     entry = admin_client.get("/api/live-calls/context").json()[LIVE]
-    assert entry == {"contact_name": None, "calls_this_week": 0, "open_messages": 0}
+    assert entry == {"contact_name": None, "contact_company": None, "calls_this_week": 0, "open_messages": 0}
 
 
 def test_calls_this_week_and_open_messages(admin_client, db, tenant, live):
@@ -76,10 +76,26 @@ def test_a_saved_contact_is_named(admin_client, db, tenant, live):
     assert admin_client.get("/api/live-calls/context").json()[LIVE]["contact_name"] == "Ahmed at Emaar"
 
 
+def test_a_saved_contacts_company_comes_with_the_name(admin_client, db, tenant, live):
+    db.add(Contact(tenant_id=tenant.id, name="Johann Weber", number=NUMBER, company="Weber GmbH"))
+    db.commit()
+    entry = admin_client.get("/api/live-calls/context").json()[LIVE]
+    assert (entry["contact_name"], entry["contact_company"]) == ("Johann Weber", "Weber GmbH")
+
+
+def test_a_caller_who_opted_out_has_no_company_on_the_context(admin_client, db, tenant, live):
+    from backend.models import CallerOptOut
+    from backend.services import caller_data
+    db.add(Contact(tenant_id=tenant.id, name="Johann Weber", number=NUMBER, company="Weber GmbH"))
+    db.add(CallerOptOut(tenant_id=tenant.id, number_hash=caller_data.opt_out_hash(tenant.id, NUMBER)))
+    db.commit()
+    assert admin_client.get("/api/live-calls/context").json()[LIVE]["contact_company"] is None
+
+
 def test_a_withheld_number_has_nothing_to_look_up(admin_client, tenant, live):
     registry.upsert(LIVE, tenant.id, caller_id="anonymous")
     assert admin_client.get("/api/live-calls/context").json()[LIVE] == {
-        "contact_name": None, "calls_this_week": None, "open_messages": None}
+        "contact_name": None, "contact_company": None, "calls_this_week": None, "open_messages": None}
 
 
 def test_another_organisations_calls_are_not_listed(admin_client, live):

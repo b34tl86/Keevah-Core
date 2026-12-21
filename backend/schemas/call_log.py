@@ -218,6 +218,7 @@ class CallLogOut(BaseModel):
     kind: str = "call"  # "call" or "meeting" (#57)
     meeting: MeetingRecord | None = None
     callback_number: str | None = None  # the number the caller left, so a row can offer "Call back"
+    contact_company: str | None = None  # the company saved on the caller's contact; caller_company wins when set
     created_at: datetime
 
 

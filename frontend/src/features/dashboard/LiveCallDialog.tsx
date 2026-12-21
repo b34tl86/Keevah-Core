@@ -78,7 +78,7 @@ function LiveCallDetails({
           ["Staff", staffMatchLabel(call.staff_match, call.staff_match_names)],
         ] as Array<[string, string | null]>)
       : []),
-    ["Company", call.caller_company],
+    ["Company", call.caller_company || call.contact_company],
     ["Reason for calling", call.intent ? callReasonLabel(call.intent) : null],
     ["Transfer target", call.department ? humanize(call.department) : null],
     ...(call.taken_by ? [["Being put through by", call.taken_by] as [string, string]] : []),

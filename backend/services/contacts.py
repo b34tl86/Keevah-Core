@@ -217,9 +217,8 @@ def merge(contact: Contact, other: Contact) -> None:
         contact.suggested_name = other.suggested_name
 
 
-def names_for(db: Session, tenant_id: int, numbers) -> dict[str, str]:
-    """{E.164 number: the contact's name} for the numbers that are contacts, own number or merged in. A contact saved
-    with just a number as its name has no name to show, so it is left out."""
+def _by_number(db: Session, tenant_id: int, numbers) -> dict[str, Contact]:
+    """{E.164 number: the contact} for the numbers that are contacts, own number or merged in."""
     wanted = {n for n in numbers if n}
     if not wanted:
         return {}
@@ -227,10 +226,20 @@ def names_for(db: Session, tenant_id: int, numbers) -> dict[str, str]:
     for contact in db.scalars(select(Contact).where(Contact.tenant_id == tenant_id, Contact.other_numbers.is_not(None))):
         if wanted.intersection(contact.other_numbers or []):
             found.append(contact)
-    names: dict[str, str] = {}
+    out: dict[str, Contact] = {}
     for contact in found:
-        if any(ch.isalpha() for ch in contact.name):
-            for number in (contact.number, *(contact.other_numbers or [])):
-                if number in wanted:
-                    names.setdefault(number, contact.name)
-    return names
+        for number in (contact.number, *(contact.other_numbers or [])):
+            if number in wanted:
+                out.setdefault(number, contact)
+    return out
+
+
+def names_for(db: Session, tenant_id: int, numbers) -> dict[str, str]:
+    """{E.164 number: the contact's name} for the numbers that are contacts, own number or merged in. A contact saved
+    with just a number as its name has no name to show, so it is left out."""
+    return {n: c.name for n, c in _by_number(db, tenant_id, numbers).items() if any(ch.isalpha() for ch in c.name)}
+
+
+def companies_for(db: Session, tenant_id: int, numbers) -> dict[str, str]:
+    """{E.164 number: the contact's company} for the contacts that have one."""
+    return {n: c.company for n, c in _by_number(db, tenant_id, numbers).items() if c.company}

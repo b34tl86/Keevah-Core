@@ -198,6 +198,21 @@ def contact_names(db: Session, logs: list[CallLog]) -> dict[int, str]:
     return out
 
 
+def contact_companies(db: Session, logs: list[CallLog]) -> dict[int, str]:
+    """{call id: the company saved on the caller's contact}, for any call (the call's own company still wins where
+    it is shown). A caller who asked not to be recorded (#37) gets none."""
+    by_tenant: dict[int, list[CallLog]] = {}
+    for log in logs:
+        if log.caller_e164:
+            by_tenant.setdefault(log.tenant_id, []).append(log)
+    out: dict[int, str] = {}
+    for tenant_id, calls in by_tenant.items():
+        numbers = {c.caller_e164 for c in calls}
+        companies = contacts.companies_for(db, tenant_id, numbers - caller_data.opted_out_numbers(db, tenant_id, numbers))
+        out.update({c.id: companies[c.caller_e164] for c in calls if c.caller_e164 in companies})
+    return out
+
+
 def _remember_caller(db: Session, tenant_id: int, log: CallLog) -> None:
     """Count the call on the caller's contact, or save them as one (issue #41). Its own savepoint: a problem here is
     logged and never loses the call."""
