@@ -1073,7 +1073,7 @@ describe("CallDetailRoute on phones", () => {
     const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
 
     const headings = within(dialog).getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
-    expect(headings).toEqual(["Message left", "AI summary", "Action items"]);
+    expect(headings).toEqual(["Message left", "AI summary", "Action items", "Emails about this call"]);
     const summary = within(dialog).getByText("Transcript", { selector: "summary" });
     const details = summary.closest("details")!;
     const dl = within(dialog).getByText("Started").closest("dl")!;

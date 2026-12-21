@@ -26,6 +26,7 @@ import { errorMessage, isStatus } from "@/lib/errors";
 import { formatClock, formatDateTimeWithZone, formatDuration, formatTime, humanize } from "@/lib/format";
 import { can } from "@/lib/capabilities";
 import type { CallLogDetail, CallRecording, MeetingRecord, SecurityFlag, TranscriptEntry } from "@/types/api";
+import { DeliveryHistory } from "./DeliveryHistory";
 import { callLogKeys, callLogQuery, markReturned, resendSummary } from "./api";
 import { callBackNumber } from "./call-back";
 import { useMarkReturned } from "./use-mark-returned";
@@ -320,6 +321,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
       ))}
     </dl>
   );
+  const deliveries = <DeliveryHistory callId={call.id} zone={zone} />;
   const appointments = <CallAppointments callId={call.id} callUuid={call.call_uuid} tenantId={call.tenant_id} />;
 
   if (phone) {
@@ -370,6 +372,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
           </details>
           {details}
           {appointments}
+          {deliveries}
         </div>
 
         {hasBar && (
@@ -427,6 +430,8 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
         {actions}
 
         {appointments}
+
+        {deliveries}
 
         {message}
 

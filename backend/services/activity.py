@@ -28,6 +28,9 @@ _YOURS = {
     "auth.session_revoked": "A device was signed out",
     "auth.sessions_revoked": "Other devices were signed out",
     "user.invite_accepted": "Password set from your invite",
+    "call_logs.viewed": "You opened a call",
+    "call_logs.transcript_viewed": "You read a call's transcript",
+    "call_logs.email_sent": "You sent a call by email",  # only your own: a call's emails after it aren't yours
 }
 _BY_ADMIN = {
     "user.updated": "An administrator changed your details",

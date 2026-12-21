@@ -58,6 +58,19 @@ def record_in(db: Session, scope: "OrgScope", action: str, *, request: Request |
                   request=request, **kw)
 
 
+# Opening a call, and reading its transcript, is one line per person per call in this window.
+VIEW_WINDOW = timedelta(minutes=5)
+
+
+def done_lately(db: Session, *, action: str, actor_id: int, tenant_id: int, call_id: int, window: timedelta) -> bool:
+    """Whether this person's action on this call is already in the audit log from the last few minutes, so a repeat
+    (seeking in a recording, reopening a call) isn't a new line."""
+    return db.scalar(select(AuditEvent.id).where(
+        AuditEvent.action == action, AuditEvent.actor_id == actor_id, AuditEvent.tenant_id == tenant_id,
+        AuditEvent.target_type == "call_log", AuditEvent.target_id == str(call_id),
+        AuditEvent.created_at >= utcnow() - window).limit(1)) is not None
+
+
 def org_view_clause(tenant_id: int) -> ColumnElement[bool]:
     """What an organisation's audit log shows: its own lines, plus the sign-in lines (auth.*, which carry no
     organisation) of anyone who is a member of it now. Operators are never members, so their account lines never
