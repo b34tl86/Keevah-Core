@@ -164,13 +164,15 @@ MAX_NAME_SOUNDS = 100
 
 def _name_sounds_lines(name_sounds: object, skip: str | None = None) -> str:
     """How the organisation says some names (#68). `skip`: a returning caller's name with a respelling of their own,
-    which wins over the list's (it is never contradicted in the prompt)."""
+    which wins over the list's: an entry whose words are all in that name ("Johann" for "Johann Weber") is left out,
+    so it is never contradicted in the prompt."""
+    theirs = set((skip or "").lower().split())
     said = []
     for entry in name_sounds if isinstance(name_sounds, (list, tuple)) else []:
         if not isinstance(entry, dict):
             continue
         name, say_as = _plain_text(entry.get("name"), 80, " .'-&,()"), plain_say_as(entry.get("say_as"))
-        if name and say_as and (skip is None or name.lower() != skip.lower()):
+        if name and say_as and not (theirs and set(name.lower().split()) <= theirs):
             said.append(f'{name} is said "{say_as}"')
     if not said:
         return ""

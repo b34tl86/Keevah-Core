@@ -1133,8 +1133,9 @@ class CallSession:
         # How the name is said (#68): as the caller said it on this call, or as their contact has it when the name is
         # the contact's. Left out when there's none, so the colleague's instruction is as it was.
         said = plain_say_as(self.info.get("name_said_as")) if given else None
-        theirs = isinstance(returning, dict) and (saved or given and " ".join(given.split()).lower() == " ".join(
-            str(returning.get("name") or "").split()).lower())
+        contact_name = " ".join(str(returning.get("name") or "").split()).lower() if isinstance(returning, dict) else ""
+        theirs = isinstance(returning, dict) and (
+            bool(saved) or (bool(given) and " ".join(given.split()).lower() == contact_name))
         if said is None and theirs:
             said = plain_say_as(returning.get("say_as"))
         if said:

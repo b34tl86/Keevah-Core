@@ -268,6 +268,23 @@ def test_a_returning_callers_own_respelling_wins_over_the_name_sounds():
                                                   name_sounds=[{"name": "johann", "say_as": "Joe Hann"}])
 
 
+def test_a_list_entry_for_part_of_a_respelt_name_is_left_out():
+    prompt = _prompt({"name": "Johann Weber", "open_message": None, "say_as": "Yohann Vayber"},
+                     name_sounds=[{"name": "Johann", "say_as": "Joe Hann"}, {"name": "WEBER", "say_as": "Webber"},
+                                  {"name": "Johann Weber", "say_as": "Joe Webber"}])
+    assert "Joe Hann" not in prompt and "Webber" not in prompt and "How to say some names" not in prompt
+    assert 'said "Yohann Vayber"' in prompt
+
+
+def test_an_unrelated_list_entry_stays_beside_a_respelt_name():
+    prompt = _prompt({"name": "Johann Weber", "open_message": None, "say_as": "Yohann Vayber"},
+                     name_sounds=[{"name": "Johann", "say_as": "Joe Hann"}, {"name": "Fatima", "say_as": "Fa-tee-ma"},
+                                  {"name": "Johann Schmidt", "say_as": "Yohann Shmit"}])
+    assert "Joe Hann" not in prompt
+    assert ('How to say some names: when you say one of these, say it the way shown. Fatima is said "Fa-tee-ma"; '
+            'Johann Schmidt is said "Yohann Shmit".') in prompt
+
+
 def test_a_prompt_without_any_of_this_is_unchanged():
     # Byte for byte what it was before respellings, companies and name sounds (#68).
     for prompt in (_prompt({"name": "Johann", "open_message": None}),
