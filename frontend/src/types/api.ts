@@ -582,6 +582,8 @@ export interface Tenant {
   opening_hours: Record<string, string[][]> | null;
   /** Delete call history older than this many days; null keeps it forever. */
   retention_days: number | null;
+  /** Audit lines of who opened a call are removed after this many days (30, 90, 180 or 365); null keeps them. */
+  activity_view_days?: number | null;
   /** Call handling: an agent's ring time, the longest call, and the silent-caller check-in and hang-up. */
   ring_seconds: number;
   max_call_minutes: number;
@@ -689,6 +691,7 @@ export interface TenantCreate {
   time_zone?: string;
   opening_hours?: Record<string, string[][]> | null;
   retention_days?: number | null;
+  activity_view_days?: number | null;
   ring_seconds?: number;
   max_call_minutes?: number;
   silence_prompt_seconds?: number;

@@ -143,6 +143,7 @@ export const FIELD_SECTIONS: Record<string, SectionId> = {
   hours: "hours",
   hours_enabled: "hours",
   retention_days: "retention",
+  activity_view_days: "retention",
   waiting_source: "waiting-audio",
   waiting_track: "waiting-audio",
   waiting_file: "waiting-audio",
@@ -262,6 +263,14 @@ export function retentionChoices(saved: number | null | undefined): number[] {
   const days = RETENTION_PERIODS.map(([d]) => d);
   return saved && !days.includes(saved) ? [...days, saved].sort((a, b) => a - b) : days;
 }
+
+/** How long records of who opened calls are kept, in days; backend/schemas/tenant.py ActivityViewDays takes just these. */
+export const ACTIVITY_VIEW_PERIODS: ReadonlyArray<readonly [number, string]> = [
+  [30, "30 days"],
+  [90, "90 days"],
+  [180, "6 months"],
+  [365, "1 year"],
+];
 
 export const RECEPTIONIST_NAME_MAX = 40;
 
@@ -685,6 +694,7 @@ export function makeSchema(isSuper: boolean) {
     frustration_action: z.enum(["offer", "transfer"]),
     time_zone: z.string().min(1, "Choose a time zone."),
     retention_days: z.string(), // "" keeps call history forever
+    activity_view_days: z.string(), // "" keeps records of who opened calls
     ring_seconds: wholeIn(10, 120),
     max_call_minutes: wholeIn(2, 120),
     silence_prompt_seconds: wholeIn(5, 120),
@@ -806,6 +816,7 @@ export function valuesFrom(tenant: Tenant): SettingsValues {
     frustration_action: tenant.frustration_action === "transfer" ? "transfer" : "offer",
     time_zone: tenant.time_zone ?? "UTC",
     retention_days: tenant.retention_days ? String(tenant.retention_days) : "",
+    activity_view_days: tenant.activity_view_days === null ? "" : String(tenant.activity_view_days ?? 365),
     ring_seconds: String(tenant.ring_seconds ?? 25),
     max_call_minutes: String(tenant.max_call_minutes ?? 30),
     silence_prompt_seconds: String(tenant.silence_prompt_seconds ?? 15),
@@ -929,6 +940,7 @@ export function buildPayload(values: SettingsValues, me: Me, saved: Tenant): Ten
     frustration_action: values.frustration_action,
     time_zone: values.time_zone,
     retention_days: values.retention_days ? Number(values.retention_days) : null,
+    activity_view_days: values.activity_view_days ? Number(values.activity_view_days) : null,
     ring_seconds: Number(values.ring_seconds),
     max_call_minutes: Number(values.max_call_minutes),
     silence_prompt_seconds: Number(values.silence_prompt_seconds),
@@ -1014,6 +1026,7 @@ const FIELD_CAPS: Record<string, Capability> = {
   // In the Opening hours card, but it is the receptionist's clock: read-only there without settings.reception.
   time_zone: "settings.reception",
   retention_days: "settings.reception",
+  activity_view_days: "settings.reception",
   ring_seconds: "settings.reception",
   max_call_minutes: "settings.reception",
   silence_prompt_seconds: "settings.reception",
@@ -1102,6 +1115,7 @@ const DIRECT_FIELDS = [
   "staff_share_mode",
   "time_zone",
   "retention_days",
+  "activity_view_days",
   "ai_fallback_extension",
   "press_zero_enabled",
   "notification_email",
@@ -1132,6 +1146,7 @@ const FIELD_LABELS: Record<string, string> = {
   time_zone: "Time zone",
   opening_hours: "Opening hours",
   retention_days: "Keep call history for",
+  activity_view_days: "Keep records of who opened calls for",
   ring_seconds: "Ring a person for",
   max_call_minutes: "Longest call",
   silence_prompt_seconds: "Check on a silent caller after",

@@ -72,6 +72,7 @@ const LABELS: Record<string, string> = {
   "reports.schedule_send_requested": "Asked to send a report email now",
   "tenant.report_attachment_domains_changed": "Changed the allowed email domains for report attachments",
   "call_logs.purged": "Deleted old calls (data retention)",
+  "audit.views_purged": "Removed old records of who opened calls",
   "call_logs.email_sent": "Emailed a call",
   "call_logs.email_failed": "Couldn't email a call",
   "call_logs.email_not_sent": "Didn't email a call",
@@ -235,6 +236,7 @@ const FIELD_LABELS: Record<string, string> = {
   time_zone: "Time zone",
   opening_hours: "Opening hours",
   retention_days: "Data retention",
+  activity_view_days: "Records of who opened calls",
   noise_reduction: "Noise reduction",
   english_summaries: "English call summaries",
   ai_notice_enabled: "AI notice",
@@ -352,6 +354,7 @@ export function eventLabel(action: string): string {
 }
 
 function showField(field: string, value: unknown): string {
+  if (field === "activity_view_days") return typeof value === "number" ? `${value} days` : "kept";
   if (field === "retention_days") return typeof value === "number" ? `${value} days` : "kept forever";
   if ((field === "dial_out_enabled" || field === "return_calls_enabled" || field === "meetings_enabled" || field === "call_recording_enabled" || field === "call_recording_in_backups" || field === "allow_live_transfer" || field === "staff_match_caller_name") && typeof value === "boolean") {
     return value ? "on" : "off";

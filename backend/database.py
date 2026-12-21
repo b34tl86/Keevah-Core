@@ -111,6 +111,7 @@ def run_migrations(eng: Engine) -> None:
         if "retention_days" not in cols:
             conn.execute(text("ALTER TABLE tenants ADD COLUMN retention_days INTEGER"))
             conn.commit()
+        _ensure_column(conn, "tenants", "activity_view_days", "INTEGER DEFAULT 365")
         for column, default in (("ring_seconds", 25), ("max_call_minutes", 30),
                                 ("silence_prompt_seconds", 15), ("silence_hangup_seconds", 30),
                                 ("wait_amber_seconds", 30), ("wait_red_seconds", 60)):

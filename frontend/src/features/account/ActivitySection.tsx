@@ -18,6 +18,9 @@ export function ActivitySection() {
 
   return (
     <Section id="activity" title="Recent activity" info="Sign-ins and changes to your account, newest first.">
+      <p className="mb-3 text-sm text-muted-foreground">
+        Keevah records what you open and change in the dashboard, so your organisation's admins can see it in the Audit log.
+      </p>
       {activity.isError ? (
         <ErrorState
           error={activity.error}

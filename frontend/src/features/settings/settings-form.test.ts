@@ -163,6 +163,7 @@ describe("buildPayload", () => {
       time_zone: "UTC",
       opening_hours: null,
       retention_days: null,
+      activity_view_days: 365,
       ring_seconds: 25,
       max_call_minutes: 30,
       silence_prompt_seconds: 15,

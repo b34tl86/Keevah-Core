@@ -289,7 +289,7 @@ def get_tenant(
     return tenant_view(db, scope)
 
 
-NULLABLE_FIELDS = {"notification_email", "receptionist_name", "opening_hours", "retention_days", "ai_notice_template",
+NULLABLE_FIELDS = {"notification_email", "receptionist_name", "opening_hours", "retention_days", "activity_view_days", "ai_notice_template",
                    "sip_extension", "staff_extension_length", "waiting_audio", "call_recording_keep_days",
                    *WIRING_FIELDS}
 RECORDING_FIELDS = ("call_recording_enabled", "call_recording_keep_days", "call_recording_excluded_departments",

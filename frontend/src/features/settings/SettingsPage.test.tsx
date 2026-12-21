@@ -349,6 +349,7 @@ describe("SettingsPage: saving", () => {
       time_zone: "UTC",
       opening_hours: null,
       retention_days: null,
+      activity_view_days: 365,
       ring_seconds: 25,
       max_call_minutes: 30,
       silence_prompt_seconds: 15,
@@ -477,6 +478,31 @@ describe("SettingsPage: saving", () => {
 
     await screen.findByText(SAVED);
     expect(puts[0]).toMatchObject({ retention_days: null });
+  });
+
+  it("keeps records of who opened calls for a year, and saves another period", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings({ page: "retention" });
+
+    const period = await screen.findByLabelText("Keep records of who opened calls for");
+    expect(period).toHaveValue("365");
+    expect(within(period).getByRole("option", { selected: true })).toHaveTextContent("1 year");
+    await user.selectOptions(period, "90 days");
+    await user.click(saveButton());
+
+    await screen.findByText(SAVED);
+    expect(puts[0]).toMatchObject({ activity_view_days: 90 });
+  });
+
+  it("sends no period when records of who opened calls are kept", async () => {
+    const { puts } = mockTenantApi();
+    const { user } = renderSettings({ page: "retention" });
+
+    await user.selectOptions(await screen.findByLabelText("Keep records of who opened calls for"), "Keep them");
+    await user.click(saveButton());
+
+    await screen.findByText(SAVED);
+    expect(puts[0]).toMatchObject({ activity_view_days: null });
   });
 
   it("sends call summaries to the organisation's own address, for the calls it chooses", async () => {

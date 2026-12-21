@@ -4,7 +4,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { NativeSelect } from "@/components/ui/native-select";
 import { InfoTip } from "@/components/common/InfoTip";
-import { describedBy, retentionChoices, retentionLabel, type SettingsValues } from "./settings-form";
+import { ACTIVITY_VIEW_PERIODS, describedBy, retentionChoices, retentionLabel, type SettingsValues } from "./settings-form";
 import { SettingsSection } from "./SettingsSection";
 
 export function RetentionSection({ form }: { form: UseFormReturn<SettingsValues> }) {
@@ -38,6 +38,26 @@ export function RetentionSection({ form }: { form: UseFormReturn<SettingsValues>
                 {retentionLabel(days)}
               </option>
             ))}
+          </NativeSelect>
+        </Field>
+        <Field className="[&>*:not([data-slot=field-description])]:max-w-sm">
+          <div className="flex items-center gap-1">
+            <FieldLabel htmlFor="activity-view-days">Keep records of who opened calls for</FieldLabel>
+            <InfoTip label="Keep records of who opened calls for" id="activity-view-days-description">
+              Only the Audit log lines saying who opened a call or its transcript are removed, once an hour. Every other line is kept.
+            </InfoTip>
+          </div>
+          <NativeSelect
+            id="activity-view-days"
+            aria-describedby="activity-view-days-description"
+            {...form.register("activity_view_days")}
+          >
+            {ACTIVITY_VIEW_PERIODS.map(([days, label]) => (
+              <option key={days} value={String(days)}>
+                {label}
+              </option>
+            ))}
+            <option value="">Keep them</option>
           </NativeSelect>
         </Field>
         {deletes && (

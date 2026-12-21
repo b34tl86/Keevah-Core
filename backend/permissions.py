@@ -277,6 +277,7 @@ TENANT_FIELD_CAPS: dict[str, Cap | tuple[Cap, ...] | None] = {
     "receptionist_name": Cap.SETTINGS_RECEPTION, "noise_reduction": Cap.SETTINGS_RECEPTION,
     "english_summaries": Cap.SETTINGS_RECEPTION,
     "time_zone": Cap.SETTINGS_RECEPTION, "retention_days": Cap.SETTINGS_RECEPTION,
+    "activity_view_days": Cap.SETTINGS_RECEPTION,
     "ring_seconds": Cap.SETTINGS_RECEPTION, "max_call_minutes": Cap.SETTINGS_RECEPTION,
     "silence_prompt_seconds": Cap.SETTINGS_RECEPTION, "silence_hangup_seconds": Cap.SETTINGS_RECEPTION,
     "wait_amber_seconds": Cap.SETTINGS_RECEPTION, "wait_red_seconds": Cap.SETTINGS_RECEPTION,
