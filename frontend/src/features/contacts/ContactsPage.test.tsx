@@ -241,7 +241,19 @@ describe("ContactsPage: add, edit and delete", () => {
     await user.click(within(dialog).getByRole("button", { name: "Add contact" }));
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(sent.created).toEqual([{ name: "Emirates NBD", number: "050 999 8888" }]);
+    expect(sent.created).toEqual([
+      {
+        name: "Emirates NBD",
+        number: "050 999 8888",
+        say_as: null,
+        company: null,
+        job_title: null,
+        email: null,
+        other_numbers: [],
+        notes: null,
+        kept: true,
+      },
+    ]);
     expect(await screen.findByText("Emirates NBD added")).toBeInTheDocument();
     expect(await screen.findByRole("row", { name: /Emirates NBD/ })).toBeInTheDocument();
   });
@@ -292,7 +304,22 @@ describe("ContactsPage: add, edit and delete", () => {
     await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(sent.updated).toEqual([["1", { name: "Ahmed (Emaar)", number: "050 123 4567" }]]);
+    expect(sent.updated).toEqual([
+      [
+        "1",
+        {
+          name: "Ahmed (Emaar)",
+          number: "050 123 4567",
+          say_as: null,
+          company: null,
+          job_title: null,
+          email: null,
+          other_numbers: [],
+          notes: null,
+          kept: false,
+        },
+      ],
+    ]);
     expect(await screen.findByRole("row", { name: /Ahmed \(Emaar\)/ })).toBeInTheDocument();
   });
 

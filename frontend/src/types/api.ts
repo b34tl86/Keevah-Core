@@ -253,6 +253,12 @@ export interface ContactImportResult {
 
 export type ContactSource = "admin" | "dial_out" | "call";
 
+/** One entry of GET and PUT /api/tenants/{id}/contacts/name-sounds. */
+export interface NameSound {
+  name: string;
+  say_as: string;
+}
+
 /** POST and PUT /api/tenants/{id}/contacts. */
 export interface ContactInput {
   name: string;

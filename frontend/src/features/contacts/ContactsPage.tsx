@@ -51,6 +51,7 @@ import { contactApi, contactKeys, contactsQuery, exportUrl } from "./api";
 import { CallerSettingsCard } from "./CallerSettingsCard";
 import { ContactDetails } from "./ContactDetails";
 import { ContactDialog } from "./ContactDialog";
+import { NameSoundsCard } from "./NameSoundsCard";
 import { ImportDialog } from "./ImportDialog";
 import { ContactRows, Suggestion } from "./ContactRows";
 import { KeptPin } from "./KeptPin";
@@ -225,10 +226,19 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
   });
 
   const suggestion = useMutation({
-    mutationFn: ({ contact, accept }: { contact: Contact; accept: boolean }) =>
-      contactApi.answerSuggestion(tenantId, contact.id, accept),
+    mutationFn: ({ contact, accept, field }: { contact: Contact; accept: boolean; field: "name" | "say_as" }) =>
+      contactApi.answerSuggestion(tenantId, contact.id, accept, field),
     meta: { handlesErrors: true },
-    onSuccess: (saved, { accept }) => toast.success(accept ? `Renamed to ${saved.name}` : `Kept ${saved.name}`),
+    onSuccess: (saved, { accept, field }) =>
+      toast.success(
+        field === "say_as"
+          ? accept
+            ? `Keeva will say ${saved.name} as ${saved.say_as}`
+            : `Kept the way ${saved.name} is said`
+          : accept
+            ? `Renamed to ${saved.name}`
+            : `Kept ${saved.name}`,
+      ),
     onError: (error) => {
       if (!isStatus(error, 404) && !isStatus(error, 409)) toast.error(errorMessage(error));
     },
@@ -305,6 +315,8 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
       />
 
       {canDialOut && <CallerSettingsCard tenantId={tenantId} />}
+
+      <NameSoundsCard tenantId={tenantId} canEdit={canEdit} />
 
       <Card className="gap-0 py-0">
         {contacts.isError ? (
@@ -442,7 +454,7 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
                     returnFocus.current = t;
                     setDetail(c);
                   }}
-                  suggestion={{ busy: suggestion.isPending, answer: (contact, accept) => suggestion.mutate({ contact, accept }) }}
+                  suggestion={{ busy: suggestion.isPending, answer: (contact, accept, field) => suggestion.mutate({ contact, accept, field }) }}
                 />
               ) : (
               <Table aria-label="Contacts">
@@ -526,7 +538,15 @@ function Contacts({ tenantId, isSuper }: { tenantId: number; isSuper: boolean })
                           <Suggestion
                             contact={contact}
                             busy={suggestion.isPending}
-                            onAnswer={(accept) => suggestion.mutate({ contact, accept })}
+                            onAnswer={(accept) => suggestion.mutate({ contact, accept, field: "name" })}
+                          />
+                        )}
+                        {contact.suggested_say_as && canEdit && (
+                          <Suggestion
+                            contact={contact}
+                            field="say_as"
+                            busy={suggestion.isPending}
+                            onAnswer={(accept) => suggestion.mutate({ contact, accept, field: "say_as" })}
                           />
                         )}
                       </TableCell>
