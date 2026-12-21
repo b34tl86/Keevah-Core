@@ -63,13 +63,13 @@ type SourceFilter = "all" | ContactSource;
 type KeptFilter = "all" | "kept" | "expire";
 
 const KEPT_OPTIONS: ReadonlyArray<{ value: KeptFilter; label: string }> = [
-  { value: "all", label: "All contacts" },
+  { value: "all", label: "Kept or not" },
   { value: "kept", label: "Kept" },
   { value: "expire", label: "Can expire" },
 ];
 
 const SOURCE_OPTIONS: ReadonlyArray<{ value: SourceFilter; label: string }> = [
-  { value: "all", label: "All contacts" },
+  { value: "all", label: "Any source" },
   { value: "call", label: SOURCE_LABELS.call },
   { value: "dial_out", label: SOURCE_LABELS.dial_out },
   { value: "admin", label: SOURCE_LABELS.admin },
