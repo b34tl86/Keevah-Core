@@ -23,6 +23,7 @@ NO_NAME = "Enter a name."
 BAD_NAME = "Use letters, digits, spaces and . ' - & , ( ) only, up to 80 characters."
 BAD_NUMBER = "Enter a UAE mobile or landline number, like 050 123 4567."
 TOO_MANY = "Up to 1,000 contacts."
+DETAIL_FIELDS = ("company", "email", "job_title", "notes", "say_as")
 COMPANY_MAX, TITLE_MAX, NOTES_MAX, SAY_AS_MAX, MAX_OTHER_NUMBERS = 120, 80, 1000, 60, 4
 BAD_EMAIL = "Enter an email address like name@example.com"
 BAD_SAY_AS = "Use letters only, as it should sound, for example Yohann"
@@ -100,24 +101,32 @@ def checked_details(db: Session, tenant_id: int, payload, *, editing: Contact | 
     their `number_labels`; or a 422 under the field that's wrong. `number` is the contact's own main number (E.164).
     Without other numbers in the payload, an existing contact keeps the ones it has."""
     out: dict = {}
+    if editing is not None:  # a detail the request leaves out stays as it is; only one sent (blank or null) changes
+        out = {f: getattr(editing, f) for f in DETAIL_FIELDS if f not in payload.model_fields_set}
     for field, limit in (("company", COMPANY_MAX), ("job_title", TITLE_MAX), ("notes", NOTES_MAX)):
+        if field in out:
+            continue
         value = _blank_to_none(getattr(payload, field))
         if value is not None and len(value) > limit:
             raise field_error(field, f"Use up to {limit} characters.", 422)
         out[field] = value
-    email = _blank_to_none(payload.email)
-    if email is not None and (email := validators.email(email)) is None:
-        raise field_error("email", BAD_EMAIL, 422)
-    out["email"] = email
-    say_as = tidy(payload.say_as) or None
-    if say_as is not None and (problem := say_as_problem(say_as)):
-        raise field_error("say_as", problem, 422)
-    out["say_as"] = say_as
+    if "email" not in out:
+        email = _blank_to_none(payload.email)
+        if email is not None and (email := validators.email(email)) is None:
+            raise field_error("email", BAD_EMAIL, 422)
+        out["email"] = email
+    if "say_as" not in out:
+        say_as = tidy(payload.say_as) or None
+        if say_as is not None and (problem := say_as_problem(say_as)):
+            raise field_error("say_as", problem, 422)
+        out["say_as"] = say_as
 
     given = payload.other_numbers
     if given is None:
-        if editing is not None:
-            out["other_numbers"], out["number_labels"] = editing.other_numbers, editing.number_labels
+        if editing is not None:  # as they are, less the main number if it was moved onto one of them
+            kept_numbers = [n for n in editing.other_numbers or [] if n != number]
+            labels = {n: lab for n, lab in (editing.number_labels or {}).items() if n in kept_numbers}
+            out["other_numbers"], out["number_labels"] = kept_numbers or None, labels or None
         else:
             out["other_numbers"], out["number_labels"] = None, None
         return out
@@ -135,6 +144,8 @@ def checked_details(db: Session, tenant_id: int, payload, *, editing: Contact | 
         if e164 in numbers:
             raise field_error(field, "This number is listed twice", 422)
         owner = by_number(db, tenant_id, e164)
+        if e164 == number and editing is not None and number in (editing.other_numbers or []):
+            continue  # the main number was moved onto one of this contact's own other numbers
         if e164 == number:
             raise field_error(field, "This is the contact's main number", 422)
         if owner is not None and owner is not editing:

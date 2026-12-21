@@ -96,12 +96,45 @@ def test_editing_keeps_what_isnt_sent_and_keeping_goes_through_put(db, admin_cli
     r = admin_client.put(_url(tenant, f"/{c['id']}"), json={"name": "Johann Weber", "number": "0501111111",
                                                             "kept": False}, headers=H)
     assert r.status_code == 200
-    assert r.json()["kept"] is False and r.json()["company"] is None
+    assert r.json()["kept"] is False and r.json()["company"] == "Weber GmbH"
     assert r.json()["other_numbers"] == [{"number": "+97142222222", "label": "office"}]  # not sent: unchanged
     again = admin_client.put(_url(tenant, f"/{c['id']}"), json={"name": "Johann Weber", "number": "0501111111"},
                              headers=H)
     assert again.json()["kept"] is False  # not sent: unchanged
     assert _audit(db, "contact.updated")[0].details["kept"] is False
+
+
+def test_a_put_with_only_name_and_number_changes_none_of_the_details(admin_client, tenant):
+    c = _add(admin_client, tenant, **JOHANN)
+    r = admin_client.put(_url(tenant, f"/{c['id']}"), json={"name": "Johann Weber", "number": "0501111111"}, headers=H)
+    assert r.status_code == 200 and r.json() == c
+
+
+def test_only_a_detail_that_is_sent_blank_or_null_is_cleared(admin_client, tenant):
+    c = _add(admin_client, tenant, **JOHANN)
+    r = admin_client.put(_url(tenant, f"/{c['id']}"), json={"name": "Johann Weber", "number": "0501111111",
+                                                            "company": None, "notes": "  "}, headers=H).json()
+    assert (r["company"], r["notes"], r["email"], r["say_as"]) == (None, None, "johann@weber.de", "Yohann")
+
+
+@pytest.mark.parametrize("send_numbers", [False, True])
+def test_moving_the_main_number_onto_an_other_number_does_not_leave_it_in_both(db, admin_client, tenant, send_numbers):
+    c = _add(admin_client, tenant, **JOHANN)
+    body = {"name": "Johann Weber", "number": "042222222"}
+    if send_numbers:
+        body["other_numbers"] = [{"number": "042222222", "label": "office"}, {"number": "0503333333", "label": "home"}]
+    r = admin_client.put(_url(tenant, f"/{c['id']}"), json=body, headers=H)
+    assert r.status_code == 200 and r.json()["number"] == "+97142222222"
+    others = [o["number"] for o in r.json()["other_numbers"]]
+    assert "+97142222222" not in others
+    db.expire_all()
+    assert "+97142222222" not in (db.get(Contact, c["id"]).number_labels or {})
+
+
+def test_an_email_over_254_characters_is_refused(admin_client, tenant):
+    r = admin_client.post(_url(tenant), json={"name": "A", "number": "0501111111",
+                                              "email": "a" * 250 + "@x.com"}, headers=H)
+    assert r.status_code == 422 and _error_field(r) == "email"
 
 
 def test_the_labels_can_change_and_numbers_can_be_removed(admin_client, tenant):
