@@ -854,14 +854,14 @@ def test_a_sales_question_it_cannot_answer_is_a_message_unless_there_is_a_sales_
 # The instruction as it was before the AI notice, plus the confidentiality rule (issue #7) and the contact-details
 # rules (issue #29), as sha256 of the output.
 UNCHANGED = [
-    (("Be kind.", "Acme", {}), {}, "5ead2c6291725e015285f2e3beb0a2ff4883bb301170ee78e1b6f130e2451dbd"),
+    (("Be kind.", "Acme", {}), {}, "567bae0a08727569e375c58eaba4cb3408b79bb2814960b323314123266a0a96"),
     (("Be kind.", "Acme", {"billing": "1001", "Sales": "1002"}),
      {"caller_number": "+971 50 123 4567", "receptionist_name": "Sarah", "press_zero": True},
-     "ff112f45c1889267d4b87465c2640f27f09c5b9c6ae0742ccbf4e5225d3702fc"),
+     "9ca4afc929a7b65df0697516d039debafe79cac40589fe844d7b027d1cb380d3"),
     (("Be kind.", "Acme", {"Sales": "1"}),
      {"receptionist_name": "Sarah", "press_zero": True, "knowledge": True, "sales_department": "Sales"},
-     "37243ffa17201e6c63dc24207a8fc41e85b9b412e8e8d849074e152a45248343"),
-    (("P", "Globex", {}), {"knowledge": True}, "0e54d1fa3de83e17f81d6e5974dc01f2573231023d8e779f02c62432413b6588"),
+     "27dcee6c59d85976144f5dd6d24841c1f134d2e96c1a66f99e03dfcb2e1e792f"),
+    (("P", "Globex", {}), {"knowledge": True}, "4c7ba4b8e3bb1e9aae06ec51a874594d441aa6c386f824fadcfcac5a160aa9d0"),
 ]
 
 
@@ -1204,3 +1204,14 @@ def test_the_ai_is_told_to_stop_after_a_question_and_wait_for_the_answer():
     text = build_system_instruction("x", "Acme", {"billing": "1"})
     assert "at most one question" in text and "stop speaking and wait for the caller's answer" in text
     assert "ask one, wait for the answer, then ask the next" in text
+
+
+def test_the_ai_responds_to_what_the_caller_said_like_a_person_not_a_form():
+    # #79: "Sure, what's the message about?" sounded like a form. She reacts to what was said, in her own words,
+    # varies how she starts, and asks the way a person would; still one question at a time.
+    text = build_system_instruction("x", "Acme", {"billing": "1"})
+    assert "having a real conversation, not a form" in text and "never so short that you sound curt" in text
+    assert "respond to what the caller actually said, in your own words" in text
+    assert 'never open with "Sure" twice in a row' in text
+    assert '"What would you like me to pass on?" rather than "What is the message about?"' in text
+    assert "brief, usually one or two short sentences" not in text and "at most one question" in text
