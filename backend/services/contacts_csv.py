@@ -53,6 +53,7 @@ def _in(value: str | None) -> str:
 
 def write(items: list[Contact]) -> str:
     out = io.StringIO()
+    out.write("\ufeff")  # a byte-order mark, so Excel reads Arabic and accented names as UTF-8
     writer = csv.writer(out, lineterminator="\r\n")
     writer.writerow(COLUMNS)
     for c in items:

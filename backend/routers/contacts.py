@@ -170,11 +170,11 @@ def export_contacts(request: Request, db: Session = Depends(get_db), scope: OrgS
 
 @router.post("/contacts/import", response_model=ImportOut)
 @limiter.limit("5/minute")
-async def import_contacts(request: Request, file: UploadFile, db: Session = Depends(get_db),
-                          scope: OrgScope = Depends(EDIT)):
+def import_contacts(request: Request, file: UploadFile, db: Session = Depends(get_db),
+                    scope: OrgScope = Depends(EDIT)):
     """Add or update contacts from a CSV file (the export's columns; only name and number are needed). Each row is
     checked like a contact added by hand: the good rows are saved and the others come back as problems."""
-    data = await file.read(contacts_csv.MAX_BYTES + 1)
+    data = file.file.read(contacts_csv.MAX_BYTES + 1)  # a plain def: FastAPI runs it off the event loop
     try:
         result = contacts_csv.read(db, scope.tenant_id, data, _who(scope))
     except contacts_csv.BadFile as exc:

@@ -55,7 +55,8 @@ def test_export_lists_every_field_with_numbers_grouped_by_label(admin_client, te
     r = admin_client.get(_url(tenant, "/export"))
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
     assert 'filename="contacts.csv"' in r.headers["content-disposition"]
-    rows = list(csv.DictReader(io.StringIO(r.text)))
+    assert r.content.startswith(b"\xef\xbb\xbf")  # a byte-order mark, for Excel
+    rows = list(csv.DictReader(io.StringIO(r.text.removeprefix("\ufeff"))))
     assert list(rows[0]) == COLUMNS
     assert rows[0] == {"name": "Johann Weber", "number": "+971501111111", "company": "Weber GmbH",
                        "email": "johann@weber.de", "job_title": "Buyer", "notes": "Prefers, morning\ncalls",
