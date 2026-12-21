@@ -1,5 +1,12 @@
-import { PlusIcon, Trash2Icon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import {
+  Building2Icon,
+  LifeBuoyIcon,
+  PlusIcon,
+  SnowflakeIcon,
+  FlameIcon,
+  Trash2Icon,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Controller, useFieldArray, useWatch, type UseFormReturn } from "react-hook-form";
 import { cn } from "cn";
 import { useConfirm } from "@/components/common/confirm";
@@ -15,6 +22,7 @@ import { useHeldOrder } from "@/hooks/use-held-order";
 import { useListControls, type FilterDef } from "@/hooks/use-list-controls";
 import { pluralize } from "@/lib/format";
 import type { DepartmentOptions, NotesToSort as NotesToSortRow } from "@/types/api";
+import { ChoiceSegments as Segmented, type Choice } from "./ChoiceSegments";
 import { NotesToSort } from "./NotesToSort";
 import {
   ASK_ON_COLD,
@@ -33,10 +41,10 @@ import {
 } from "./settings-form";
 import { SettingsSection } from "./SettingsSection";
 
-const ROW_GRID = "grid grid-cols-[minmax(0,1fr)_minmax(0,7rem)_2rem] items-start gap-2 sm:grid-cols-[minmax(0,1fr)_10rem_2rem]";
+const ROW_GRID = "grid grid-cols-[minmax(0,1fr)_5rem_2rem] items-start gap-2 sm:grid-cols-[minmax(0,1fr)_10rem_2rem]";
 // From 50rem of list width each department is one line: its two stacked parts join one grid, headed once.
 // The header uses it with "!" so it wins over ROW_GRID's own columns at that width.
-const WIDE_COLUMNS = "@min-[50rem]/depts:grid-cols-[minmax(0,1fr)_7rem_8rem_7.5rem_2rem]!";
+const WIDE_COLUMNS = "@min-[50rem]/depts:grid-cols-[minmax(0,1fr)_7rem_5.5rem_5.5rem_2rem]!";
 const UNSAVED = "Save or discard your changes first.";
 const HELP_ID = "dept-transfer-help";
 const helpFor = (receptionist: string) =>
@@ -45,13 +53,15 @@ const helpFor = (receptionist: string) =>
 type Transfer = DepartmentOptions["transfer"];
 type Ring = NonNullable<DepartmentOptions["ring"]>;
 const RINGS: Array<Choice<Ring>> = [
-  { value: "department", label: "Department" },
-  { value: "fallback", label: "Fallback" },
+  { value: "department", label: "Department", icon: Building2Icon, hint: "Department: rings the department's own extension" },
+  { value: "fallback", label: "Fallback", icon: LifeBuoyIcon, hint: "Fallback: rings the fallback extension instead" },
 ];
 const TRANSFERS: Array<Choice<Transfer>> = [
-  { value: "cold", label: "Cold" },
-  { value: "warm", label: "Warm" },
+  { value: "cold", label: "Cold", icon: SnowflakeIcon, hint: "Cold: puts the caller straight through" },
+  { value: "warm", label: "Warm", icon: FlameIcon, hint: "Warm: your colleague is asked first, and takes the call only on a yes" },
 ];
+// On one line, each choice is its icon (its word is still read out, and its hint says it on hover).
+const ICONS_ONLY = "@min-[50rem]/depts:sr-only";
 const NO_ROWS: DepartmentRow[] = [];
 type ListRow = DepartmentRow & { openedAs: string; index: number };
 type DepartmentSort = "order" | "name" | "extension" | "transfer";
@@ -67,6 +77,8 @@ const SORTERS: Record<DepartmentSort, (row: ListRow) => string | number | null> 
 const INITIAL_SORT: { key: DepartmentSort; direction: "asc" | "desc" } = { key: "order", direction: "asc" };
 const searchText = (row: DepartmentRow) => `${row.name} ${row.extension}`;
 /** A small label over a row's option. */
+/** A column heading that doesn't sort, set like the ones that do. */
+const PLAIN_HEAD = "text-xs font-semibold tracking-[0.06em] text-muted-foreground uppercase";
 const OPTION_LABEL = "mb-1.5 block text-xs font-medium text-muted-foreground @min-[50rem]/depts:sr-only";
 
 /**
@@ -310,7 +322,7 @@ export function DepartmentsSection({
             <div className={`${ROW_GRID} pt-2 text-sm font-medium ${WIDE_COLUMNS}`}>
               <SortHeader inForm label="Department name" sortKey="name" controls={controls} />
               <SortHeader inForm label="Extension" sortKey="extension" controls={controls} />
-              <span aria-hidden="true" data-column-head="" className="hidden self-center @min-[50rem]/depts:block">
+              <span aria-hidden="true" data-column-head="" className={cn("hidden self-center @min-[50rem]/depts:block", PLAIN_HEAD)}>
                 Rings
               </span>
               <SortHeader inForm label="Transfer" sortKey="transfer" controls={controls} className="hidden @min-[50rem]/depts:block" />
@@ -408,7 +420,7 @@ function DepartmentItem({
     <li
       className={cn(
         "group/dept relative space-y-1 py-4 first:pt-0 last:pb-0",
-        "@min-[50rem]/depts:grid @min-[50rem]/depts:grid-cols-[minmax(0,1fr)_7rem_8rem_7.5rem_2rem] @min-[50rem]/depts:items-start @min-[50rem]/depts:gap-x-2 @min-[50rem]/depts:gap-y-1 @min-[50rem]/depts:space-y-0 @min-[50rem]/depts:py-2.5",
+        "@min-[50rem]/depts:grid @min-[50rem]/depts:grid-cols-[minmax(0,1fr)_7rem_5.5rem_5.5rem_2rem] @min-[50rem]/depts:items-start @min-[50rem]/depts:gap-x-2 @min-[50rem]/depts:gap-y-1 @min-[50rem]/depts:space-y-0 @min-[50rem]/depts:py-2.5",
       )}
     >
       <span id={rowLabelId} hidden>
@@ -467,6 +479,8 @@ function DepartmentItem({
             render={({ field }) => (
               <Segmented
                 legend="Rings"
+                legendClassName={OPTION_LABEL}
+                compact={ICONS_ONLY}
                 labelledBy={rowLabelId}
                 name={`${id}-ring`}
                 choices={RINGS}
@@ -489,6 +503,8 @@ function DepartmentItem({
             render={({ field }) => (
               <Segmented
                 legend="Transfer"
+                legendClassName={OPTION_LABEL}
+                compact={ICONS_ONLY}
                 labelledBy={rowLabelId}
                 name={`${id}-transfer`}
                 choices={TRANSFERS}
@@ -531,97 +547,5 @@ function DepartmentItem({
         <Trash2Icon aria-hidden="true" />
       </Button>
     </li>
-  );
-}
-
-type Choice<T extends string> = { value: T; label: string };
-
-/**
- * A segmented choice made of native radios, so it is one tab stop and the arrow keys move the choice. The chosen
- * segment is filled, as the dashboard's quick dates are. Each segment is a 44px target on phones.
- */
-function Segmented<T extends string>({
-  legend,
-  labelledBy,
-  name,
-  choices,
-  value,
-  onChange,
-  inputRef,
-  disabled = false,
-  invalid = false,
-  describedBy: description,
-  error,
-  className,
-}: {
-  legend: string;
-  /** Text that finishes the group's name after the legend, e.g. "for billing". */
-  labelledBy?: string;
-  name: string;
-  choices: Array<Choice<T>>;
-  value: T;
-  onChange: (value: T) => void;
-  /** Where focus goes for an error: the chosen radio, or the first. */
-  inputRef: Ref<HTMLInputElement>;
-  disabled?: boolean;
-  invalid?: boolean;
-  describedBy?: string;
-  /** Shown under the choices: a hint, an error. */
-  error?: ReactNode;
-  className?: string;
-}) {
-  const focusIndex = Math.max(
-    0,
-    choices.findIndex((choice) => choice.value === value),
-  );
-  return (
-    <div className={cn("min-w-0", className)}>
-      <fieldset
-        role="radiogroup"
-        disabled={disabled}
-        aria-labelledby={labelledBy ? `${name}-legend ${labelledBy}` : undefined}
-        aria-invalid={invalid || undefined}
-        aria-describedby={description}
-      >
-        <legend id={`${name}-legend`} className={OPTION_LABEL}>
-          {legend}
-        </legend>
-        <div
-          className={cn(
-            "flex w-full overflow-hidden rounded-lg border bg-card @min-[24rem]:w-fit",
-            invalid && "border-destructive ring-3 ring-destructive/20",
-            disabled && "opacity-50",
-          )}
-        >
-          {choices.map((choice, i) => (
-            <label
-              key={choice.value}
-              className={cn(
-                // 30px from 640px, so with its border the control lines up with the 32px email field beside it.
-                "flex min-h-11 flex-1 items-center justify-center px-3 py-1.5 text-center text-sm whitespace-nowrap transition-colors sm:min-h-0 sm:py-[5px] @min-[24rem]:flex-none",
-                // Drawn inside, in the segment's own text colour, so it shows on a chosen segment as on the others.
-                "has-focus-visible:outline-2 has-focus-visible:-outline-offset-4 has-focus-visible:outline-current",
-                disabled ? "cursor-not-allowed" : "cursor-pointer",
-                choice.value === value
-                  ? "bg-primary font-semibold text-primary-foreground"
-                  : cn("text-muted-foreground", !disabled && "hover:bg-muted hover:text-foreground"),
-              )}
-            >
-              <input
-                ref={i === focusIndex ? inputRef : undefined}
-                type="radio"
-                className="sr-only"
-                name={name}
-                value={choice.value}
-                checked={choice.value === value}
-                onChange={() => onChange(choice.value)}
-              />
-              {choice.label}
-            </label>
-          ))}
-        </div>
-      </fieldset>
-      {error}
-    </div>
   );
 }

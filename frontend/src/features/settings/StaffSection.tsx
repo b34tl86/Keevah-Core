@@ -1,4 +1,4 @@
-import { PlusIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
+import { BanIcon, MailIcon, MessageCircleQuestionMarkIcon, PlusIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
 import { Controller, useFieldArray, useWatch, type UseFormReturn } from "react-hook-form";
 import { cn } from "cn";
@@ -32,6 +32,7 @@ import {
   type SettingsValues,
   type StaffRow,
 } from "./settings-form";
+import { ChoiceSegments, type Choice } from "./ChoiceSegments";
 import { SettingsSection } from "./SettingsSection";
 import { StaffPinButton } from "./StaffPinDialog";
 
@@ -42,8 +43,15 @@ import { StaffPinButton } from "./StaffPinDialog";
 const ACTIONS_WIDTH = "6.5rem";
 const ROW_GRID =
   "grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_6.5rem] items-start gap-2 sm:grid-cols-[minmax(0,1fr)_8rem_11rem_6.5rem] " +
-  "lg:grid-cols-[minmax(0,1.2fr)_7rem_minmax(0,10rem)_minmax(0,1.4fr)_8.5rem_6.5rem]";
-const SEND_NOTES_CHOICES: SendNotes[] = ["never", "always", "ask"];
+  "lg:grid-cols-[minmax(0,1fr)_5.5rem_minmax(0,1.15fr)_minmax(0,1.4fr)_8rem_6.5rem]";
+const SEND_NOTES_CHOICES: Array<Choice<SendNotes>> = [
+  { value: "never", label: SEND_NOTES_LABELS.never, icon: BanIcon, hint: "Never: no call notes" },
+  { value: "always", label: SEND_NOTES_LABELS.always, icon: MailIcon, hint: "Always: notes after every call put through to them or their department" },
+  { value: "ask", label: SEND_NOTES_LABELS.ask, icon: MessageCircleQuestionMarkIcon, hint: "Ask them: a warm transfer asks whether they want the notes" },
+];
+const ASK_OFF_HINT = "Ask them isn't offered in a Cold department, where nobody is asked";
+/** A column heading that doesn't sort, set like the ones that do. */
+const PLAIN_HEAD = "self-center text-xs font-semibold tracking-[0.06em] text-muted-foreground uppercase";
 /** Over each field on a phone, where the column labels don't fit; for screen readers only from 640px. */
 const FIELD_LABEL = "mb-1.5 block text-xs font-medium text-muted-foreground sm:sr-only";
 const LIMIT_ID = "staff-limit";
@@ -122,7 +130,7 @@ function staffFilters(departments: string[]): Record<StaffFilter, FilterDef<Staf
     },
     notes: {
       label: "Call notes",
-      options: SEND_NOTES_CHOICES.map((value) => ({
+      options: SEND_NOTES_CHOICES.map(({ value }) => ({
         value,
         label: SEND_NOTES_LABELS[value],
         test: ({ row }: StaffItemData) => row.send_notes === value,
@@ -324,7 +332,7 @@ export function StaffSection({
               {SORT_COLUMNS.map(([key, label]) => (
                 <SortHeader key={key} inForm label={label} sortKey={key} controls={controls} />
               ))}
-              <span aria-hidden="true" className="self-center text-sm font-medium">
+              <span aria-hidden="true" className={PLAIN_HEAD}>
                 Send notes
               </span>
             </div>
@@ -491,6 +499,7 @@ function StaffItem({
               // Controlled, so the choice shown follows the list as departments are added, renamed and removed.
               <NativeSelect
                 id={`${id}-department`}
+                title={field.value ? humanize(field.value) : undefined}
                 ref={field.ref}
                 name={field.name}
                 value={field.value}
@@ -519,6 +528,7 @@ function StaffItem({
           </label>
           <Input
             id={`${id}-email`}
+            title={row?.email || undefined}
             type="text"
             inputMode="email"
             dir="ltr"
@@ -536,37 +546,38 @@ function StaffItem({
           />
         </div>
         <div className="col-span-3 min-w-0 sm:col-span-2 lg:col-span-1">
-          <label htmlFor={`${id}-send-notes`} className={FIELD_LABEL}>
-            Send notes
-          </label>
+          <span id={`${id}-for`} hidden>
+            for {label}
+          </span>
           <Controller
             control={control}
             name={`${path}.send_notes`}
             render={({ field }) => (
-              <NativeSelect
-                id={`${id}-send-notes`}
-                ref={field.ref}
-                name={field.name}
+              <ChoiceSegments
+                legend="Send notes"
+                legendClassName={FIELD_LABEL}
+                labelledBy={`${id}-for`}
+                name={`${id}-send-notes`}
+                compact="lg:sr-only"
+                // A choice already saved stays, so it can be seen and changed; it's refused on Save.
+                choices={SEND_NOTES_CHOICES.map((choice) =>
+                  choice.value === "ask" && cold && field.value !== "ask"
+                    ? { ...choice, disabled: true, hint: ASK_OFF_HINT }
+                    : choice,
+                )}
                 value={field.value}
-                onChange={(event) => {
-                  field.onChange(event);
+                inputRef={field.ref}
+                invalid={!!notesError}
+                describedBy={describedBy(notesError && `${id}-send-notes-error`)}
+                onChange={(next) => {
+                  field.onChange(next);
                   form.clearErrors(`${path}.send_notes`);
                   // Always and Ask need an email: say so on the email now, not only on Save.
-                  if (form.getFieldState(`${path}.email`).error || event.target.value !== "never") {
+                  if (form.getFieldState(`${path}.email`).error || next !== "never") {
                     void form.trigger(`${path}.email`);
                   }
                 }}
-                onBlur={field.onBlur}
-                aria-invalid={!!notesError}
-                aria-describedby={describedBy(notesError && `${id}-send-notes-error`)}
-              >
-                {SEND_NOTES_CHOICES.map((value) => (
-                  // A choice already saved stays, so it can be seen and changed; it's refused on Save.
-                  <option key={value} value={value} disabled={value === "ask" && cold && field.value !== "ask"}>
-                    {SEND_NOTES_LABELS[value]}
-                  </option>
-                ))}
-              </NativeSelect>
+              />
             )}
           />
         </div>
