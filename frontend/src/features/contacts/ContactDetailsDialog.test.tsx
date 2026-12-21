@@ -174,4 +174,52 @@ describe("the name sounds card", () => {
     await waitFor(() => expect(calls).toBeGreaterThan(1));
     expect(within(card).getByLabelText("Said as 1")).toHaveValue("Vayberx");
   });
+
+  describe("with a 422 on rows 1 and 3", () => {
+    async function setup() {
+      mock([JOHANN]);
+      server.use(
+        http.get("/api/tenants/7/name-sounds", () =>
+          HttpResponse.json([
+            { name: "A", say_as: "Aa" },
+            { name: "B", say_as: "Bb" },
+            { name: "C", say_as: "Cc" },
+          ]),
+        ),
+        http.put("/api/tenants/7/name-sounds", () =>
+          HttpResponse.json(
+            {
+              detail: [
+                { loc: ["body", "items", 0, "name"], msg: "Bad first.", type: "value_error" },
+                { loc: ["body", "items", 2, "name"], msg: "Bad third.", type: "value_error" },
+              ],
+            },
+            { status: 422 },
+          ),
+        ),
+      );
+      const { user } = renderPage(<ContactsPage />, { path: "/settings/contacts", me: makeMe("admin") });
+      const card = await screen.findByRole("region", { name: "How to say names" });
+      await within(card).findByDisplayValue("Bb");
+      await user.click(within(card).getByRole("button", { name: "Save" }));
+      await within(card).findByText("Bad third.");
+      return { user, card };
+    }
+
+    it("editing the first row keeps the third row's error", async () => {
+      const { user, card } = await setup();
+      await user.type(within(card).getByLabelText("Name 1"), "x");
+      expect(within(card).queryByText("Bad first.")).not.toBeInTheDocument();
+      expect(within(card).getByText("Bad third.")).toBeInTheDocument();
+    });
+
+    it("removing the first row moves the third row's error to the second", async () => {
+      const { user, card } = await setup();
+      await user.click(within(card).getByRole("button", { name: "Remove A" }));
+      expect(within(card).queryByText("Bad first.")).not.toBeInTheDocument();
+      expect(within(card).getByLabelText("Name 2")).toHaveAttribute("aria-invalid", "true");
+      expect(within(card).getByLabelText("Name 1")).not.toHaveAttribute("aria-invalid", "true");
+      expect(within(card).getByText("Bad third.")).toBeInTheDocument();
+    });
+  });
 });

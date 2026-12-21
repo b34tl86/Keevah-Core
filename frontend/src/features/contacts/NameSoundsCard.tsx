@@ -82,11 +82,11 @@ function NameSoundsForm({ tenantId, saved, canEdit }: { tenantId: number; saved:
       const next: Record<string, string> = {};
       for (const [key, message] of Object.entries(all)) {
         const m = /^items\.(\d+)\.(.+)$/.exec(key);
-        if (!m) next[key] = message;
-        else if (Number(m[1]) < index) next[key] = message;
-        else if (remove && Number(m[1]) > index) next[`items.${Number(m[1]) - 1}.${m[2]}`] = message;
+        const row = m ? Number(m[1]) : -1;
+        if (!m || row < index) next[key] = message;
+        else if (row > index) next[remove ? `items.${row - 1}.${m[2]}` : key] = message;
       }
-      return remove ? next : Object.fromEntries(Object.entries(next).filter(([k]) => !k.startsWith(`items.${index}.`)));
+      return next;
     });
 
   const update = (key: number, patch: Partial<NameSound>) => {
