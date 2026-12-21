@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Switch a line of the receptionist's instructions off without deleting it.** In Settings → Receptionist, start a line of **Persona & instructions** with `//`: it stays in the box, greyed out and crossed out, and the receptionist never hears it. The box counts the lines switched off. Delete the `//` to switch the line back on.
+
 ## [1.32.1] - 2026-12-19
 
 Keeva no longer asks the same question twice in a row.

@@ -8,11 +8,12 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
-import { Textarea } from "@/components/ui/textarea";
 import type { Tenant } from "@/types/api";
+import { InstructionsInput } from "./InstructionsInput";
 import { NoticeField } from "./NoticeField";
 import { charCount, describedBy, formatCount, PROMPT_MAX, type SettingsValues } from "./settings-form";
 import { SettingsSection } from "./SettingsSection";
+import { switchedOffCount } from "./switched-off";
 import { DEFAULT_VOICE, VOICE_OPTIONS, voicesQuery, useVoicePreview } from "./voices";
 import { InfoTip } from "@/components/common/InfoTip";
 
@@ -31,9 +32,11 @@ export function ReceptionistSection({ form }: { form: UseFormReturn<SettingsValu
           <FieldLabel htmlFor="ai-persona">Persona &amp; instructions</FieldLabel>
           <FieldDescription id="ai-persona-description">
             Company name, greeting, tone, opening hours and FAQs. Caller-info collection and transfer rules are added
-            automatically.
+            automatically. Start a line with // to switch it off: the receptionist skips it, and it stays here for
+            later.
           </FieldDescription>
-          <Textarea
+          <InstructionsInput
+            control={form.control}
             id="ai-persona"
             rows={5}
             // Five lines when empty, growing with what's written up to about the old 12 lines, then it scrolls.
@@ -377,6 +380,7 @@ function VoicePicker({ form }: { form: UseFormReturn<SettingsValues> }) {
 function PromptCounter({ control }: { control: Control<SettingsValues> }) {
   const value = useWatch({ control, name: "ai_persona_prompt" }) ?? "";
   const count = charCount(value);
+  const off = switchedOffCount(value);
   const over = count > PROMPT_MAX;
   return (
     <p
@@ -389,6 +393,7 @@ function PromptCounter({ control }: { control: Control<SettingsValues> }) {
       {over && <TriangleAlertIcon className="mr-1 inline-block size-3.5 align-[-0.15em]" aria-hidden="true" />}
       {formatCount(count)} / {formatCount(PROMPT_MAX)} <span className="sr-only">characters</span>
       {over && <> ({formatCount(count - PROMPT_MAX)} over the limit)</>}
+      {off > 0 && <span className="block">{off === 1 ? "1 line switched off" : `${formatCount(off)} lines switched off`}</span>}
     </p>
   );
 }
