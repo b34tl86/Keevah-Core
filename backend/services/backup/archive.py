@@ -344,6 +344,7 @@ ORG_ROWS: dict[str, str] = {
     "call_tallies": "tenant_id = :t",
     "call_tally_breakdowns": "tenant_id = :t",
     "contacts": "tenant_id = :t",
+    "name_sounds": "tenant_id = :t",  # #68: how to say its names
     "staff_pins": "tenant_id = :t",
     "test_calls": "tenant_id = :t",
     "incidents": "tenant_id = :t",
