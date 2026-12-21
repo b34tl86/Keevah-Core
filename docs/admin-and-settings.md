@@ -905,6 +905,34 @@ departments can't make a token.
 
 How another system uses a token is in Keevah's API guide (docs/api.md).
 
+### Audit log (issue #71)
+
+The Audit log (Settings → **Audit log**, for people with **View the audit log**) records who did what in your
+organisation's dashboard. It never holds what a call or message said: no transcripts, summaries, message text or
+email subjects, and never a caller's name or number.
+
+- **Six types.** Sign-ins, Calls, Messages and shares, Exports, Users and Settings. Pick one or more to narrow the list.
+- **Filters and export.** Filter by person, by call, by date and by result (succeeded, failed or skipped). **Export CSV**
+  downloads what you are looking at, and the export is itself recorded under Exports.
+- **Emails about a call.** Every email Keevah sends about a call (the summary, a resend, a share, transfer notes, a
+  return-call message and meeting notes) leaves one line per person, so you can see who it reached. Open a call and
+  look at **Emails about this call**: each person shows **Sent**, **Failed** or **Not sent**, and who sent it.
+  People with **View the audit log** also see the address and, for Failed and Not sent, the reason. If the person's
+  saved address has been changed since the email went, the line says **This address has changed since**, so you know
+  the email went to the old one.
+- **Who opened what.** Opening a call, and reading its transcript, is recorded with the person's name and the time. It
+  is written at most once every 5 minutes for the same person and call, so scrolling back and forth doesn't fill the log.
+- **A person's Activity.** On **Members**, **View activity** (and on the operator Accounts page) shows one person's
+  lines, when they last signed in and when they were last active.
+- **How long records of who opened calls are kept.** Settings → **Retention** → **Keep records of who opened calls
+  for**: 30 days, 90 days, 6 months, 1 year (the default) or **Keep them**. Only the "opened a call" lines are
+  removed after that; every other line is kept.
+- **Everyone is told.** My account says: "Keevah records what you open and change in the dashboard, so your
+  organisation's admins can see it in the Audit log."
+- **When a caller or an organisation is erased.** These lines never hold a caller's name or number, so erasing a
+  caller leaves nothing of them here. Removing an organisation keeps its lines (what happened, who and when) and
+  clears their details.
+
 ### Caller data requests (issue #37)
 
 Settings → **Privacy → Caller data requests** (`callers.data_requests`, **Handle caller data requests**: Owners and

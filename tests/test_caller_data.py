@@ -27,6 +27,7 @@ from backend.services import audit_service, caller_data, system_status
 from backend.services.crypto import encrypt_value
 from backend.services.live_calls import registry
 from tests.conftest import authenticate, make_call_log, make_member, make_tenant
+from tests.test_email_service import H, _no_server_from_env, outbox  # noqa: F401 (fixtures)
 
 SECRET = {"X-Internal-Secret": settings.internal_api_secret}
 CSRF = {"X-CSRF-Token": "test-csrf-token"}
@@ -346,3 +347,35 @@ def test_a_number_from_another_country_is_found_by_its_international_form(db, te
     found = caller_data.find_caller(db, tenant, "+1 555 000 1111")
     assert [c.caller_id for c in found.calls] == ["+15550001111"]
     assert caller_data.find_caller(db, tenant, "1234") is None  # an extension, not a caller
+
+
+def test_erasing_a_caller_leaves_nothing_of_them_in_delivery_and_view_lines(owner_api, db, tenant, super_admin,
+                                                                           monkeypatch, outbox):
+    """Delivery and view lines never held the caller, so the erase has nothing to blank there (#71)."""
+    from backend.models import MemberRole
+    from backend.services import email_service
+    from tests.test_email_service import save_server
+
+    tenant.notification_email = "front-desk@acme.example.com"
+    save_server(db, super_admin)
+    colleague = make_member(db, tenant, "colleague@test.com", MemberRole.staff)
+    call = make_call_log(db, tenant, caller_name="Johann Weber", caller_id=NUMBER)
+    call_id = call.id
+    assert email_service.deliver_call_summary(db, tenant, call)[0]
+    monkeypatch.setattr(email_service, "_sync_send_email", lambda *a, **k: (False, "Mailbox unavailable: 550"))
+    shared = owner_api.post(f"/api/call-logs/{call_id}/share", headers=CSRF,
+                            json={"user_ids": [colleague.id]})
+    assert shared.status_code == 502  # nobody reached
+    assert owner_api.get(f"/api/call-logs/{call_id}").status_code == 200
+    assert owner_api.get(f"/api/call-logs/{call_id}").status_code == 200
+
+    response = post(owner_api, tenant, "erase", number=NUMBER, confirm=NUMBER)
+
+    assert response.status_code == 200, response.text
+    db.expire_all()
+    lines = [e for e in db.scalars(select(AuditEvent)) if e.action.startswith("call_logs.")
+             and e.target_id == str(call_id)]
+    actions = {e.action for e in lines}
+    assert {"call_logs.email_sent", "call_logs.email_failed", "call_logs.viewed"} <= actions
+    written = json.dumps([e.details for e in lines])
+    assert "501234567" not in written and "Johann" not in written and "Weber" not in written
