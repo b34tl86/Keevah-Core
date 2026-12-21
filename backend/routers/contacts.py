@@ -3,14 +3,15 @@ PIN (Owners, Admins and operators: Cap.DIAL_OUT_MANAGE)."""
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, UploadFile, status
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.dependencies import get_db, org_scope
+from backend.middleware.rate_limit import limiter
 from backend.permissions import Cap
-from backend.services import audit_service, caller_numbers, contacts, staff_pins
+from backend.services import audit_service, caller_numbers, contacts, contacts_csv, staff_pins
 from backend.services.errors import field_error
 from backend.services.scope import OrgScope
 
@@ -91,6 +92,19 @@ class ContactOut(BaseModel):
     suggested_say_as: str | None
 
 
+class ImportProblem(BaseModel):
+    row: int
+    field: str
+    message: str
+
+
+class ImportOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    added: int
+    updated: int
+    problems: list[ImportProblem]
+
+
 class KeepIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     ids: Annotated[list[int], Field(min_length=1, max_length=500)]
@@ -141,6 +155,34 @@ def _found(db: Session, scope: OrgScope, contact_id: int) -> contacts.Contact:
 @router.get("/contacts", response_model=list[ContactOut])
 def list_contacts(db: Session = Depends(get_db), scope: OrgScope = Depends(VIEW)):
     return contacts.listed(db, scope.tenant_id)
+
+
+@router.get("/contacts/export")
+def export_contacts(request: Request, db: Session = Depends(get_db), scope: OrgScope = Depends(VIEW)):
+    """Every contact as a CSV file, to keep or to edit and import again."""
+    items = contacts.listed(db, scope.tenant_id)
+    _audit(db, scope, request, "contacts.exported", {"rows": len(items)})
+    db.commit()
+    return Response(contacts_csv.write(items), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="contacts.csv"',
+                             "Cache-Control": "private, no-store"})
+
+
+@router.post("/contacts/import", response_model=ImportOut)
+@limiter.limit("5/minute")
+async def import_contacts(request: Request, file: UploadFile, db: Session = Depends(get_db),
+                          scope: OrgScope = Depends(EDIT)):
+    """Add or update contacts from a CSV file (the export's columns; only name and number are needed). Each row is
+    checked like a contact added by hand: the good rows are saved and the others come back as problems."""
+    data = await file.read(contacts_csv.MAX_BYTES + 1)
+    try:
+        result = contacts_csv.read(db, scope.tenant_id, data, _who(scope))
+    except contacts_csv.BadFile as exc:
+        raise field_error("file", str(exc), 422) from None
+    _audit(db, scope, request, "contacts.imported",
+           {"added": result.added, "updated": result.updated, "problems": len(result.problems)})
+    db.commit()
+    return result
 
 
 @router.post("/contacts", response_model=ContactOut, status_code=status.HTTP_201_CREATED)

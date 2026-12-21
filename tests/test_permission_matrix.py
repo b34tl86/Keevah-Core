@@ -294,6 +294,8 @@ ROWS: list[Row] = [
     Row("DELETE", "/api/system/updates/github-token", outsider(SUPER, DENY)),
     # --- contacts and dial-out PINs
     Row("GET", "/api/tenants/{tenant_id}/contacts", outsider(FRONT_DESK_VIEWERS, HIDDEN)),
+    Row("GET", "/api/tenants/{tenant_id}/contacts/export", outsider(FRONT_DESK_VIEWERS, HIDDEN)),
+    Row("POST", "/api/tenants/{tenant_id}/contacts/import", outsider(ADMINS, HIDDEN)),  # past the guard: 422, no file
     Row("POST", "/api/tenants/{tenant_id}/contacts", outsider(ADMINS, HIDDEN), body={"name": "Sara", "number": "050 765 4321"}),
     Row("POST", "/api/tenants/{tenant_id}/contacts/keep", outsider(ADMINS, HIDDEN), body={"ids": [0], "kept": True}),
     Row("PUT", "/api/tenants/{tenant_id}/contacts/{contact_id}", outsider(ADMINS, HIDDEN), body={"name": "Ahmed", "number": "050 123 4567"}),
