@@ -115,6 +115,9 @@ def after_call(db: Session, tenant: Tenant, call: CallLog) -> None:
         db.add(contact)
     elif given and given.lower() not in {contact.name.lower(), (contact.dismissed_name or "").lower()}:
         contact.suggested_name = given  # never overwritten: an admin accepts or dismisses it
+    said = (call.caller_say_as or "").strip()
+    if said and said.lower() not in {(contact.say_as or "").lower(), (contact.dismissed_say_as or "").lower()}:
+        contact.suggested_say_as = said
     contact.times_called = (contact.times_called or 0) + 1
     if contact.last_called_at is None or call.started_at > contact.last_called_at:
         contact.last_called_at = call.started_at

@@ -28,7 +28,7 @@ class Row:
     method: str
     path: str  # FastAPI template, e.g. "/api/call-logs/{call_id}"
     expect: dict[str, str]  # person -> ALLOW | DENY | HIDDEN
-    body: dict | None = None
+    body: dict | list | None = None
     params: dict[str, str] | None = None  # path parameter -> World.ids key, when not its own name
 
 
@@ -297,6 +297,9 @@ ROWS: list[Row] = [
     Row("GET", "/api/tenants/{tenant_id}/contacts/export", outsider(FRONT_DESK_VIEWERS, HIDDEN)),
     Row("POST", "/api/tenants/{tenant_id}/contacts/import", outsider(ADMINS, HIDDEN)),  # past the guard: 422, no file
     Row("POST", "/api/tenants/{tenant_id}/contacts", outsider(ADMINS, HIDDEN), body={"name": "Sara", "number": "050 765 4321"}),
+    Row("GET", "/api/tenants/{tenant_id}/name-sounds", outsider(FRONT_DESK_VIEWERS, HIDDEN)),
+    Row("PUT", "/api/tenants/{tenant_id}/name-sounds", outsider(ADMINS, HIDDEN), body=[]),
+    Row("POST", "/api/tenants/{tenant_id}/contacts/say", outsider(ADMINS, HIDDEN), body={"say_as": "4"}),  # 422 past the guard
     Row("POST", "/api/tenants/{tenant_id}/contacts/keep", outsider(ADMINS, HIDDEN), body={"ids": [0], "kept": True}),
     Row("PUT", "/api/tenants/{tenant_id}/contacts/{contact_id}", outsider(ADMINS, HIDDEN), body={"name": "Ahmed", "number": "050 123 4567"}),
     Row("DELETE", "/api/tenants/{tenant_id}/contacts/{contact_id}", outsider(ADMINS, HIDDEN)),

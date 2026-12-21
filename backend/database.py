@@ -194,6 +194,7 @@ def run_migrations(eng: Engine) -> None:
         _ensure_column(conn, "tenants", "staff_strip_prefixes", "JSON NOT NULL DEFAULT '[]'")
         _ensure_column(conn, "tenants", "staff_match_caller_name", "BOOLEAN NOT NULL DEFAULT 0")
         _ensure_column(conn, "call_logs", "caller_id_name", "VARCHAR(80)")
+        _ensure_column(conn, "call_logs", "caller_say_as", "VARCHAR(60)")
         _ensure_column(conn, "call_logs", "staff_match", "VARCHAR(20)")
         _ensure_column(conn, "call_logs", "staff_match_names", "JSON")
         _ensure_column(conn, "call_logs", "staff_match_rule", "VARCHAR(20)")

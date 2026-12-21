@@ -5,14 +5,16 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, UploadFile, status
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, model_validator
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from backend.dependencies import get_db, org_scope
+from backend.models import NameSound, Tenant
 from backend.middleware.rate_limit import limiter
 from backend.permissions import Cap
-from backend.services import audit_service, caller_numbers, contacts, contacts_csv, staff_pins
+from backend.services import ai_models, audit_service, caller_numbers, contacts, contacts_csv, staff_pins
 from backend.services.errors import field_error
+from backend.services.voice_service import PreviewUnavailable, say_text
 from backend.services.scope import OrgScope
 
 router = APIRouter(prefix="/api/tenants/{tenant_id}", tags=["contacts"])
@@ -119,6 +121,28 @@ class MergeIn(BaseModel):
 class SuggestionIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     accept: bool
+    field: Literal["name", "say_as"] = "name"
+
+
+class NameSoundIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
+    say_as: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
+
+
+class NameSoundOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    name: str
+    say_as: str
+
+
+class SayIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    say_as: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
+
+
+SAY_LIMIT = "10/minute"  # each preview costs a Gemini session
+SAY_UNAVAILABLE = "Keeva can't say it right now. Try again in a minute."
 
 
 class CallerSettings(BaseModel):
@@ -185,6 +209,48 @@ def import_contacts(request: Request, file: UploadFile, db: Session = Depends(ge
     return result
 
 
+@router.get("/name-sounds", response_model=list[NameSoundOut])
+def list_name_sounds(db: Session = Depends(get_db), scope: OrgScope = Depends(VIEW)):
+    return list(db.scalars(select(NameSound).where(NameSound.tenant_id == scope.tenant_id)
+                           .order_by(func.lower(NameSound.name))))
+
+
+@router.put("/name-sounds", response_model=list[NameSoundOut])
+def replace_name_sounds(body: Annotated[list[NameSoundIn], Field(max_length=contacts.MAX_NAME_SOUNDS)],
+                        request: Request, db: Session = Depends(get_db), scope: OrgScope = Depends(EDIT)):
+    """The organisation's own list of how names are said, replaced as a whole."""
+    seen: set[str] = set()
+    for i, item in enumerate(body):
+        for field, problem in (("name", contacts.name_problem(item.name)), ("say_as", contacts.say_as_problem(item.say_as))):
+            if problem:
+                raise HTTPException(422, [{"loc": ["body", "items", i, field], "msg": problem, "type": "value_error"}])
+        if item.name.lower() in seen:
+            raise HTTPException(422, [{"loc": ["body", "items", i, "name"], "type": "value_error",
+                                       "msg": f"{item.name} is already in the list."}])
+        seen.add(item.name.lower())
+    db.execute(delete(NameSound).where(NameSound.tenant_id == scope.tenant_id))
+    for item in body:
+        db.add(NameSound(tenant_id=scope.tenant_id, name=item.name, say_as=item.say_as, created_by=_who(scope)))
+    _audit(db, scope, request, "contacts.name_sounds_changed", {"count": len(body)})
+    db.commit()
+    return list_name_sounds(db, scope)
+
+
+@router.post("/contacts/say")
+@limiter.limit(SAY_LIMIT)
+async def say_name(body: SayIn, request: Request, db: Session = Depends(get_db), scope: OrgScope = Depends(EDIT)):
+    """Keeva saying `say_as` in the organisation's voice, so an admin can hear a respelling before keeping it."""
+    problem = contacts.say_as_problem(body.say_as)
+    if problem:
+        raise field_error("say_as", problem, 422)
+    tenant = db.get(Tenant, scope.tenant_id)
+    try:
+        audio = await say_text(body.say_as, tenant.ai_voice, ai_models.get_models(db).live_model)
+    except PreviewUnavailable:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, SAY_UNAVAILABLE) from None
+    return Response(content=audio, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+
 @router.post("/contacts", response_model=ContactOut, status_code=status.HTTP_201_CREATED)
 def add_contact(body: ContactIn, request: Request, db: Session = Depends(get_db), scope: OrgScope = Depends(EDIT)):
     if contacts.count(db, scope.tenant_id) >= contacts.MAX_CONTACTS:
@@ -239,11 +305,33 @@ def edit_contact(contact_id: int, body: ContactIn, request: Request, db: Session
     return contact
 
 
+def _answer_say_as(db: Session, scope: OrgScope, request: Request, contact, accept: bool):
+    suggested = contact.suggested_say_as
+    if suggested is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "There's no suggested way to say this name any more.")
+    if accept:
+        problem = contacts.say_as_problem(suggested)
+        if problem:
+            raise field_error("say_as", problem, 422)
+        if suggested != contact.say_as:
+            _audit(db, scope, request, "contact.updated", {"before": {"name": contact.name, "number": contact.number},
+                   "after": {"name": contact.name, "number": contact.number}, "changed": ["say_as"], "suggested": True})
+        contact.say_as = suggested
+    else:
+        contact.dismissed_say_as = suggested
+    contact.suggested_say_as = None
+    db.commit()
+    db.refresh(contact)
+    return contact
+
+
 @router.post("/contacts/{contact_id}/suggestion", response_model=ContactOut)
 def answer_suggestion(contact_id: int, body: SuggestionIn, request: Request, db: Session = Depends(get_db),
                       scope: OrgScope = Depends(EDIT)):
     """A later caller gave a different name: use it, or keep the contact's name and stop suggesting that one."""
     contact = _found(db, scope, contact_id)
+    if body.field == "say_as":
+        return _answer_say_as(db, scope, request, contact, body.accept)
     suggested = contact.suggested_name
     if suggested is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "There's no suggested name for this contact any more.")

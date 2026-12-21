@@ -41,6 +41,7 @@ class CallLog(Base):
     call_uuid: Mapped[str | None] = mapped_column(String(36), unique=True)
     caller_id: Mapped[str] = mapped_column(String(64), index=True)
     caller_name: Mapped[str | None] = mapped_column(String(200))
+    caller_say_as: Mapped[str | None] = mapped_column(String(60))  # how the caller said their name (#68)
     caller_company: Mapped[str | None] = mapped_column(String(200))
     reference_number: Mapped[str | None] = mapped_column(String(100))
     intent_detected: Mapped[str | None] = mapped_column(String(50))

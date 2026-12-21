@@ -72,3 +72,23 @@ async def get_voice_preview(voice: str, model: str | None = None) -> bytes:
         except OSError:
             log.warning("Couldn't cache the voice sample for %s", voice)
         return wav
+
+
+async def say_text(text: str, voice: str, model: str) -> bytes:
+    """WAV of Keeva saying exactly `text` in `voice`. Nothing is cached: names are free text.
+    Raises PreviewUnavailable when there is no key or Gemini fails."""
+    from telephony.gemini_audio_bridge import gemini_connector, synthesize_announcement
+
+    try:
+        key = gemini_key.current()
+        if not key:
+            raise PreviewUnavailable(voice)
+        pcm = await synthesize_announcement(gemini_connector(key), model, text, timeout=15, voice=voice)
+    except PreviewUnavailable:
+        raise
+    except Exception as exc:
+        log.warning("Saying a name failed: %s", type(exc).__name__)
+        raise PreviewUnavailable(voice) from exc
+    if not pcm:
+        raise PreviewUnavailable(voice)
+    return pcm_to_wav(pcm)

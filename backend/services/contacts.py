@@ -26,6 +26,7 @@ TOO_MANY = "Up to 1,000 contacts."
 DETAIL_FIELDS = ("company", "email", "job_title", "notes", "say_as")
 COMPANY_MAX, TITLE_MAX, NOTES_MAX, SAY_AS_MAX, MAX_OTHER_NUMBERS = 120, 80, 1000, 60, 4
 BAD_EMAIL = "Enter an email address like name@example.com"
+MAX_NAME_SOUNDS = 100  # how an organisation says names: a list beside the contacts
 BAD_SAY_AS = "Use letters only, as it should sound, for example Yohann"
 DIALLABLE = (SOURCE_ADMIN, SOURCE_DIAL_OUT)
 
