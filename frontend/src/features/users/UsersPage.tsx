@@ -2,9 +2,10 @@
 // People are invited to an organisation from its Members page; here operators add other operators, fix an account's
 // details, and switch a login off everywhere.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { EllipsisIcon, PencilIcon, PlusIcon, SearchXIcon, Trash2Icon, UserCheckIcon, UsersIcon, UserXIcon } from "lucide-react";
+import { EllipsisIcon, HistoryIcon, PencilIcon, PlusIcon, SearchXIcon, Trash2Icon, UserCheckIcon, UsersIcon, UserXIcon } from "lucide-react";
 import { useMemo, useRef, useState, type MouseEvent } from "react";
 import { toast } from "sonner";
+import { useNavigate } from "react-router";
 import { cn } from "cn";
 import { useUser } from "@/auth/auth";
 import { ActiveBadge, RoleBadge } from "@/components/common/badges";
@@ -23,6 +24,7 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useTableControls } from "@/hooks/use-table-controls";
 import { errorMessage } from "@/lib/errors";
+import { can } from "@/lib/capabilities";
 import { refocusSoon } from "@/lib/focus";
 import { formatDateTime, parseUtc } from "@/lib/format";
 import type { Account } from "@/types/api";
@@ -308,6 +310,8 @@ function RowActions({
   onDelete: (account: Account, trigger: HTMLElement | null) => void;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
+  const me = useUser();
+  const navigate = useNavigate();
   // When an item opens a dialog, that dialog owns focus; don't let the menu pull it back.
   const handOff = useRef(false);
   return (
@@ -334,6 +338,12 @@ function RowActions({
           <PencilIcon aria-hidden="true" />
           Edit
         </DropdownMenuItem>
+        {can(me, "audit.view") && (
+          <DropdownMenuItem onSelect={() => void navigate(`/audit/people/${account.id}`)}>
+            <HistoryIcon aria-hidden="true" />
+            View activity
+          </DropdownMenuItem>
+        )}
         {account.is_active ? (
           <DropdownMenuItem
             variant="destructive"

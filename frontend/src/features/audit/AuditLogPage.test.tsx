@@ -76,8 +76,8 @@ describe("AuditLogPage", () => {
     const { user } = renderPage(<AuditLogPage />, { path: "/audit", me: makeMe("admin") });
     await screen.findByRole("table", { name: "Audit log" });
     await user.click(screen.getByRole("combobox", { name: "Filter by type" }));
-    await user.click(await screen.findByRole("option", { name: "Sign-ins & passwords" }));
-    await waitFor(() => expect(seen.at(-1)?.get("category")).toBe("auth"));
+    await user.click(await screen.findByRole("option", { name: "Sign-ins" }));
+    await waitFor(() => expect(seen.at(-1)?.get("category")).toBe("signins"));
     expect(seen.at(-1)?.get("page")).toBe("1");
   });
 
@@ -107,13 +107,13 @@ describe("AuditLogPage: on phones (#56)", () => {
     const { user } = renderPage(<AuditLogPage />, { path: "/audit", me: makeMe("admin") });
     await screen.findByText("Sign-in failed");
     await user.click(screen.getByRole("button", { name: "Filter" }));
-    await user.click(await screen.findByRole("combobox", { name: "Filter by outcome" }));
+    await user.click(await screen.findByRole("combobox", { name: "Filter by result" }));
     await user.click(await screen.findByRole("option", { name: "Failed" }));
     await waitFor(() => expect(seen.at(-1)!.get("outcome")).toBe("failure"));
     await user.click(screen.getByRole("button", { name: "Show events" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(screen.getByText("Outcome:")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Remove filter: Outcome" }));
+    expect(screen.getByText("Result:")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Remove filter: Result" }));
     await waitFor(() => expect(seen.at(-1)!.get("outcome")).toBeNull());
   });
 });
@@ -140,5 +140,62 @@ describe("AuditLogPage: find box tap target", () => {
     renderPage(<AuditLogPage />, { path: "/audit", me: makeMe("admin") });
     await screen.findByText("Sign-in failed");
     expect(screen.getByRole("searchbox", { name: "Search by email" }).classList.contains("min-h-11")).toBe(expected);
+  });
+});
+
+describe("AuditLogPage: types, dates, export and call filter (#71)", () => {
+  it("sends the type and 'Not sent' result", async () => {
+    const seen = mockEvents();
+    const { user } = renderPage(<AuditLogPage />, { path: "/audit", me: makeMe("admin") });
+    await screen.findByRole("table", { name: "Audit log" });
+    await user.click(screen.getByRole("combobox", { name: "Filter by type" }));
+    await user.click(await screen.findByRole("option", { name: "Messages and shares" }));
+    await user.click(screen.getByRole("combobox", { name: "Filter by result" }));
+    await user.click(await screen.findByRole("option", { name: "Not sent" }));
+    await waitFor(() => {
+      expect(seen.at(-1)?.get("category")).toBe("messages");
+      expect(seen.at(-1)?.get("outcome")).toBe("skipped");
+    });
+  });
+
+  it("sends the date range", async () => {
+    const seen = mockEvents();
+    const { user } = renderPage(<AuditLogPage />, { path: "/audit", me: makeMe("admin") });
+    await screen.findByRole("table", { name: "Audit log" });
+    await user.type(screen.getByLabelText("From"), "2026-12-01");
+    await user.type(screen.getByLabelText("To"), "2026-12-15");
+    await waitFor(() => {
+      expect(seen.at(-1)?.get("date_from")).toBe("2026-12-01");
+      expect(seen.at(-1)?.get("date_to")).toBe("2026-12-15");
+    });
+  });
+
+  it("exports with the same filters", async () => {
+    mockEvents();
+    const { user } = renderPage(<AuditLogPage />, { path: "/audit?call=12", me: makeMe("admin") });
+    await screen.findByRole("table", { name: "Audit log" });
+    await user.type(screen.getByLabelText("From"), "2026-12-01");
+    await user.click(screen.getByRole("combobox", { name: "Filter by result" }));
+    await user.click(await screen.findByRole("option", { name: "Failed" }));
+    await waitFor(() => {
+      const href = screen.getByRole("link", { name: "Export CSV" }).getAttribute("href")!;
+      const url = new URL(href, "http://x");
+      expect(url.pathname).toBe("/api/audit-events/export");
+      expect(url.searchParams.get("call")).toBe("12");
+      expect(url.searchParams.get("outcome")).toBe("failure");
+      expect(url.searchParams.get("date_from")).toBe("2026-12-01");
+      expect(url.searchParams.get("page")).toBeNull();
+    });
+  });
+
+  it("shows a call chip from a link and drops it when removed", async () => {
+    const seen = mockEvents();
+    const { user } = renderPage(<AuditLogPage />, { path: "/audit?call=12", me: makeMe("admin") });
+    await screen.findByRole("table", { name: "Audit log" });
+    expect(seen.at(-1)?.get("call")).toBe("12");
+    expect(screen.getByText("Call #12")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Remove filter: Call #12" }));
+    await waitFor(() => expect(seen.at(-1)?.get("call")).toBeNull());
+    expect(screen.queryByText("Call #12")).toBeNull();
   });
 });

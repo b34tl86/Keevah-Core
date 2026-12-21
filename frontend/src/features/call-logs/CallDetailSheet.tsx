@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LinkIcon, MailIcon, SearchXIcon, UsersIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
-import { useHref, useLocation, useNavigate, useOutletContext, useParams } from "react-router";
+import { Link, useHref, useLocation, useNavigate, useOutletContext, useParams } from "react-router";
 import { toast } from "sonner";
 import { cn } from "cn";
 import { useUser } from "@/auth/auth";
@@ -321,7 +321,16 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
       ))}
     </dl>
   );
-  const deliveries = <DeliveryHistory callId={call.id} zone={zone} />;
+  const deliveries = (
+    <div className="space-y-2">
+      <DeliveryHistory callId={call.id} zone={zone} />
+      {can(user, "audit.view") && (
+        <Link to={`/audit?call=${call.id}`} className="inline-block text-sm font-medium underline underline-offset-4">
+          See in the Audit log
+        </Link>
+      )}
+    </div>
+  );
   const appointments = <CallAppointments callId={call.id} callUuid={call.call_uuid} tenantId={call.tenant_id} />;
 
   if (phone) {

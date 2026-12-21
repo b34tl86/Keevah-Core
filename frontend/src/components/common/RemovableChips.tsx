@@ -3,6 +3,7 @@ import { useEffect, useEffectEvent, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { useIsMobile } from "@/hooks/use-mobile";
 
+/** An empty `value` shows the label alone: a chip that reads as one phrase, such as "Call #12". */
 export type Chip = { key: string; label: string; value: string };
 
 /** One removable chip per active filter, plus "Clear all". Renders nothing when there are none. */
@@ -48,9 +49,15 @@ export function RemovableChips({
                 : "inline-flex h-7 max-w-full min-w-0 items-center gap-1 rounded-full border bg-card pr-0.5 pl-3 text-xs"
             }
           >
-            <span className="max-w-64 truncate" title={`${chip.label}: ${chip.value}`}>
-              <span className="text-muted-foreground">{chip.label}:</span>{" "}
-              <span className="font-medium">{chip.value}</span>
+            <span className="max-w-64 truncate" title={chip.value ? `${chip.label}: ${chip.value}` : chip.label}>
+              {chip.value ? (
+                <>
+                  <span className="text-muted-foreground">{chip.label}:</span>{" "}
+                  <span className="font-medium">{chip.value}</span>
+                </>
+              ) : (
+                <span className="font-medium">{chip.label}</span>
+              )}
             </span>
             <Button
               type="button"

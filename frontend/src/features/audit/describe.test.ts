@@ -96,7 +96,7 @@ describe("message events", () => {
 
 describe("email events", () => {
   it("say plainly when a call summary couldn't be emailed, and why", () => {
-    expect(eventLabel("call_logs.email_failed")).toBe("Couldn't email a call summary");
+    expect(eventLabel("call_logs.email_failed")).toBe("Couldn't email a call");
     expect(
       eventSummary(event("call_logs.email_failed", { to: "desk@acme.example.com", reason: "Authentication failed: 535" })),
     ).toBe("To desk@acme.example.com: Authentication failed: 535");
@@ -650,5 +650,31 @@ describe("the sign-in page event", () => {
     expect(eventSummary(event("branding.signin_changed", { changes: { signin_welcome: [null, "Welcome to Acme"] } }))).toBe(
       "Welcome line: none → Welcome to Acme",
     );
+  });
+});
+
+describe("delivery lines (#71)", () => {
+  const line = (action: string, details: Record<string, unknown>) => event(action, details);
+
+  it("words the new actions", () => {
+    expect(eventLabel("call_logs.email_sent")).toBe("Emailed a call");
+    expect(eventLabel("call_logs.email_failed")).toBe("Couldn't email a call");
+    expect(eventLabel("call_logs.email_not_sent")).toBe("Didn't email a call");
+    expect(eventLabel("call_logs.viewed")).toBe("Opened a call");
+    expect(eventLabel("call_logs.transcript_viewed")).toBe("Read a call's transcript");
+    expect(eventLabel("audit.exported")).toBe("Exported the audit log");
+  });
+
+  it("says what was sent and to whom", () => {
+    expect(eventSummary(line("call_logs.email_sent", { kind: "transfer_notes", intended: { type: "department", name: "Sales" } }))).toBe("Call notes to Sales");
+    expect(eventSummary(line("call_logs.email_sent", { kind: "share", intended: { type: "member", name: "Sara Ali" } }))).toBe("Shared with Sara Ali");
+    expect(eventSummary(line("call_logs.email_sent", { kind: "summary", intended: { type: "org" } }))).toBe("Summary to your organisation's address");
+    expect(eventSummary(line("call_logs.email_sent", { kind: "resend", intended: { type: "staff", name: "Omar" } }))).toBe("Summary sent again to Omar");
+    expect(eventSummary(line("call_logs.email_sent", { kind: "return_call", intended: { type: "member", name: "Omar" } }))).toBe("Return-call message to Omar");
+    expect(eventSummary(line("call_logs.email_sent", { kind: "meeting_notes", intended: { type: "member", name: "Omar" } }))).toBe("Meeting notes to Omar");
+  });
+
+  it("copes with a missing recipient and adds the reason", () => {
+    expect(eventSummary(line("call_logs.email_failed", { kind: "summary", result: "failed", reason: "Mailbox full" }))).toBe("Summary to Unknown recipient. Mailbox full");
   });
 });
