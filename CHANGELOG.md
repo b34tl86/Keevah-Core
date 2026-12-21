@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **Keeva sounds more like a person (#79).** Before she asks anything, she responds to what the caller said in her own words ("Of course, I can pass a message on to the team"), varies how she starts instead of opening with "Sure", and asks the way a person would ("What would you like me to pass on?"). Her turns can be a little longer, never curt. She still asks one question at a time and waits for the answer.
+
 ## [1.32.2] - 2026-12-21
 
 Switch a line of the receptionist's instructions off without deleting it.

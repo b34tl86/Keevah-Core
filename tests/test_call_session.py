@@ -1832,8 +1832,8 @@ def test_instruction_unchanged():
         return hashlib.sha256(build_system_instruction(*args).encode()).hexdigest()
 
     assert digest("Be warm.", "Acme Corp", {"billing": "1001", "tech_support": "1002"}) == \
-        "5b18739ec5f7dc139d66ca964d2c49b1a6ae6ea38c0430987b20c56964d89cb1"
-    assert digest("Be warm.", "Acme Corp", {}) == "072de92e452c4b40b109b85f4b0afe9f7360260e8144746b231daace8c6eae0e"
+        "d0912642ba658ed2cf24dbcacb0da1cb40fd38b1f741edfd76e5739da93bf365"
+    assert digest("Be warm.", "Acme Corp", {}) == "1ad12275f60f35ce64d564f92d6f6188ea4d0a93519daa106d4029eba12eb20f"
 
 
 class OldDialplan(FakeTransferer):
