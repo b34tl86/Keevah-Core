@@ -443,8 +443,8 @@ def deliver_call_summary(db: Session, tenant: Tenant, call_log: CallLog, *, kind
                          actor: User | None = None, actor_role: str | None = None,
                          request: Request | None = None) -> tuple[bool, str]:
     """Emails the call's summary to the organisation's recipient now, whatever the email trigger says. The audit log
-    gets one line for it, sent, failed or not sent (kind "resend", and who pressed it, when a person asked). Returns (sent, why
-    not)."""
+    gets one line for it, sent, failed or not sent (kind "resend", and who pressed it, when a person asked). Returns
+    (sent, why not)."""
     to = tenant.notification_email
     if not to:
         return False, NO_RECIPIENT
@@ -768,9 +768,6 @@ def send_meeting_notes_job(tenant_id: int, call_log_id: int, db_engine: Any = No
             if caller_data.is_opted_out(db, tenant_id, call_log.caller_e164):
                 return  # kept private (#37): nothing that was said is kept, so nothing is sent
             to, is_member, why, intended = _meeting_recipient(db, tenant, meeting)
-            if intended is None:  # still the colleague who asked, by the name the meeting kept
-                name = _meeting_text(meeting.get("asked_by"), MEETING_NAME_MAX)
-                intended = {"type": "staff" if meeting.get("via") == "phone" else "member", "name": name} if name else None
 
             def delivery(result: str, reason: str = "") -> None:  # one line; addresses stay out of the server log
                 deliveries.record(db, tenant.id, call_log.id, kind="meeting_notes", result=result, to=to,

@@ -223,6 +223,7 @@ def test_meeting_notes_with_nobody_to_send_to_are_not_sent_with_the_reason(db, t
     (a,) = _lines(db, nobody.id)
     (b,) = _lines(db, refused.id)
     assert (a.action, a.details["reason"], "to" in a.details) == ("call_logs.email_not_sent", "no_address", False)
+    assert "intended" not in a.details  # nobody was matched, so no name is guessed
     assert (b.details["reason"], b.details["intended"]) == ("not_allowed", {"type": "staff", "name": "Ana Diaz"})
     assert outbox == []
 
