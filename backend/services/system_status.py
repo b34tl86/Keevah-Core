@@ -151,7 +151,8 @@ def check_email(db: Session, tenant: Tenant | None = None) -> Check:
 
     name, label = "email", "Call summary emails (24 h)"
     query = select(func.count(AuditEvent.id)).where(
-        AuditEvent.action == "call_logs.email_failed", AuditEvent.created_at >= utcnow() - timedelta(hours=24))
+        AuditEvent.action.in_(("call_logs.email_failed", "call_logs.email_not_sent")),
+        AuditEvent.created_at >= utcnow() - timedelta(hours=24))
     if tenant is not None:
         query = query.where(AuditEvent.tenant_id == tenant.id)
     failed = db.scalar(query)

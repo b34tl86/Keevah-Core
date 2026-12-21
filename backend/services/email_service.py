@@ -433,18 +433,22 @@ def send_call_summary_job(tenant_id: int, call_log_id: int, db_engine: Any = Non
         deliver_call_summary(db, tenant, call_log)
 
 
+def _call_parts(tenant: Tenant) -> list[str]:
+    """What format_call_email puts in with no choices made: the details and summary, and the transcript if the
+    organisation's settings say so."""
+    return ["details", "summary"] + (["transcript"] if tenant.email_include_transcript else [])
+
+
 def deliver_call_summary(db: Session, tenant: Tenant, call_log: CallLog, *, kind: str = "summary",
                          actor: User | None = None, actor_role: str | None = None,
                          request: Request | None = None) -> tuple[bool, str]:
     """Emails the call's summary to the organisation's recipient now, whatever the email trigger says. The audit log
-    gets one line for it, sent or failed (kind "resend", and who pressed it, when a person asked). Returns (sent, why
+    gets one line for it, sent, failed or not sent (kind "resend", and who pressed it, when a person asked). Returns (sent, why
     not)."""
     to = tenant.notification_email
     if not to:
         return False, NO_RECIPIENT
-    # What format_call_email puts in with no choices made: the details and summary, and the transcript if the
-    # organisation's settings say so.
-    parts = ["details", "summary"] + (["transcript"] if tenant.email_include_transcript else [])
+    parts = _call_parts(tenant)
     who = {"actor": actor, "actor_role": actor_role, "request": request}
     intended = deliveries.org(tenant)
     config = resolve_smtp_config(db, tenant)
@@ -453,7 +457,10 @@ def deliver_call_summary(db: Session, tenant: Tenant, call_log: CallLog, *, kind
                           parts=parts, reason=NO_SERVER, **who)
         return False, NO_SERVER
     if call_log.kind == "meeting" and (call_log.meeting or {}).get("notes") and not is_encrypted(config):
-        return False, NO_TLS  # the room's notes only ever go over an encrypted connection
+        # the room's notes only ever go over an encrypted connection
+        deliveries.record(db, tenant.id, call_log.id, kind=kind, result=deliveries.NOT_SENT, to=to, intended=intended,
+                          parts=parts, reason="no_tls", **who)
+        return False, NO_TLS
     brand = email_brand(db, tenant)
     subject, plain_text, html_content = format_call_email(tenant, call_log, brand=brand)
     ok, msg = _send_call_email(config, to, subject, plain_text, html_content, brand)
@@ -496,7 +503,8 @@ def send_transfer_notes_job(tenant_id: int, call_log_id: int, due: list[tuple[st
     from the staff directory (services/transfer_notes.py): the person the caller asked for, or the department's people
     set to get them. Nobody gets the same call's notes twice. A person the organisation's "who calls can be emailed
     to" setting doesn't allow, or one with no address, gets nothing, and the audit log says so. Addresses never go in
-    the logs: the audit entry keeps them."""
+    the logs: the audit entry keeps them. One audit line per recipient (kind "transfer_notes"): sent, failed, or not sent
+    (a person or department with nobody to send to)."""
     from backend.routers.call_logs import _StaffGate, _members  # call_logs imports this module
     from backend.services import transfer_notes
 
@@ -506,23 +514,36 @@ def send_transfer_notes_job(tenant_id: int, call_log_id: int, due: list[tuple[st
         if not tenant:
             return
         gate = None
-        sends: dict[str, tuple[str, str | None]] = {}  # address (any case) -> (address, the subject's "for")
+        parts = _call_parts(tenant)
+        # address (any case) -> (address, the subject's "for", who the address is for)
+        sends: dict[str, tuple[str, str | None, dict]] = {}
         for department, person, yes in due:
             found, problem = transfer_notes.recipients(tenant, department, person, yes)
             where = {"department": department or ""} | ({"person": person} if person else {})
+            said = (department or "").replace("_", " ")
             if problem:
-                _record_failure(db, tenant, call_log_id, problem, to=None, **where)
+                deliveries.record(db, tenant.id, call_log_id, kind="transfer_notes", result=deliveries.NOT_SENT,
+                                  to=None, intended=deliveries.staff(person) if person else deliveries.department(said),
+                                  parts=parts, reason=problem, extra=where)
             for recipient in found:
                 address = recipient.address
+                if person and recipient.person is not None:  # the caller asked for this person
+                    intended = deliveries.staff(recipient.person["name"])
+                elif person and not recipient.department:  # an address from before #74, for a person with no department
+                    intended = deliveries.staff(recipient.named)
+                else:
+                    intended = deliveries.department((recipient.department or recipient.named).replace("_", " "))
                 if recipient.person is not None:
                     gate = gate or _StaffGate(db, _members(db, tenant.id), tenant.staff_share_mode)
                     reason = gate.reason(recipient.person)
                     address = gate.address(recipient.person) if reason in (None, "member") else None
                     if address is None:
-                        _record_failure(db, tenant, call_log_id, transfer_notes.NOT_ALLOWED, to=None,
-                                        **(where | {"person": recipient.person["name"]}))
+                        deliveries.record(db, tenant.id, call_log_id, kind="transfer_notes",
+                                          result=deliveries.NOT_SENT, to=None, intended=intended, parts=parts,
+                                          reason=transfer_notes.NOT_ALLOWED,
+                                          extra=where | {"person": recipient.person["name"]})
                         continue
-                sends.setdefault(address.casefold(), (address, recipient.named))
+                sends.setdefault(address.casefold(), (address, recipient.named, intended))
         if not sends:
             return
         call_log = db.scalar(
@@ -531,21 +552,23 @@ def send_transfer_notes_job(tenant_id: int, call_log_id: int, due: list[tuple[st
             return
         config = resolve_smtp_config(db, tenant)
         if not config:
-            for address, _ in sends.values():
-                _record_failure(db, tenant, call_log_id, NO_SERVER, to=address, department="")
+            for address, _, intended in sends.values():
+                deliveries.record(db, tenant.id, call_log_id, kind="transfer_notes", result=deliveries.FAILED,
+                                  to=address, intended=intended, parts=parts, reason=NO_SERVER, quiet=True)
             return
         brand = email_brand(db, tenant)
         _, plain_text, html_content = format_call_email(tenant, call_log, brand=brand)
         caller = call_log.caller_name or call_log.caller_id or "Unknown caller"
-        for address, named in sends.values():
+        for address, named, intended in sends.values():
             subject = f"Call notes: {caller} for {named}"
             if call_log.is_test:  # from Setup's test call, as the summary email says too
                 subject = f"[Test call] {subject}"
             ok, msg = _send_call_email(config, address, subject, plain_text, html_content, brand)
             if ok:
                 log.info("Sent call notes for call %s", call_log_id)
-            else:
-                _record_failure(db, tenant, call_log_id, msg, to=address, department="")
+            deliveries.record(db, tenant.id, call_log_id, kind="transfer_notes",
+                              result=deliveries.SENT if ok else deliveries.FAILED, to=address, intended=intended,
+                              parts=parts, reason="" if ok else msg, quiet=True)
 
 
 RETURN_CALL_SUBJECT = "Message from a caller returning your call"
@@ -565,28 +588,33 @@ def send_return_call_message_job(tenant_id: int, call_log_id: int, db_engine: An
         extension = (call_log.return_call or {}).get("extension")
         if not extension:
             return
-        addresses = list(dict.fromkeys(db.scalars(
-            select(User.email).join(Membership, Membership.user_id == User.id)
-            .where(Membership.tenant_id == tenant.id, Membership.is_active.is_(True),
-                   Membership.accepted_at.is_not(None), User.is_active.is_(True),
-                   Membership.extension == extension, User.email.is_not(None), User.email != "")
-            .order_by(Membership.id))))
-        if not addresses:
+        colleagues: dict[str, User] = {}  # one per address, in membership order
+        for user in db.scalars(
+                select(User).join(Membership, Membership.user_id == User.id)
+                .where(Membership.tenant_id == tenant.id, Membership.is_active.is_(True),
+                       Membership.accepted_at.is_not(None), User.is_active.is_(True),
+                       Membership.extension == extension, User.email.is_not(None), User.email != "")
+                .order_by(Membership.id)):
+            colleagues.setdefault(user.email, user)
+        if not colleagues:
             return
+        parts = _call_parts(tenant)
         config = resolve_smtp_config(db, tenant)
         if not config:
-            for address in addresses:
-                _record_failure(db, tenant, call_log_id, NO_SERVER, to=address)
+            for address, user in colleagues.items():
+                deliveries.record(db, tenant.id, call_log_id, kind="return_call", result=deliveries.FAILED,
+                                  to=address, intended=deliveries.member(user), parts=parts, reason=NO_SERVER)
             return
         brand = email_brand(db, tenant)
         _, plain_text, html_content = format_call_email(tenant, call_log, brand=brand)
         subject = f"[Test call] {RETURN_CALL_SUBJECT}" if call_log.is_test else RETURN_CALL_SUBJECT
-        for address in addresses:
+        for address, user in colleagues.items():
             ok, msg = _send_call_email(config, address, subject, plain_text, html_content, brand)
             if ok:
                 log.info("Sent a return call message for call %s to a colleague", call_log_id)
-            else:
-                _record_failure(db, tenant, call_log_id, msg, to=address)
+            deliveries.record(db, tenant.id, call_log_id, kind="return_call",
+                              result=deliveries.SENT if ok else deliveries.FAILED, to=address,
+                              intended=deliveries.member(user), parts=parts, reason="" if ok else msg)
 
 
 MEETING_TEXT_MAX, MEETING_NAME_MAX, MEETING_ITEM_MAX, MEETING_ITEMS_MAX = 5000, 80, 500, 30
@@ -680,8 +708,9 @@ def format_meeting_email(tenant: Tenant, log: CallLog, *, link: bool = True) -> 
     return subject, "\n".join(lines), page
 
 
-def _meeting_recipient(db: Session, tenant: Tenant, meeting: dict) -> tuple[str | None, bool, str | None]:
-    """(address, is a member, why not) for the one person who asked. A dashboard request is that member's own account
+def _meeting_recipient(db: Session, tenant: Tenant, meeting: dict) -> tuple[str | None, bool, str | None, dict | None]:
+    """(address, is a member, why not, who it is for) for the one person who asked. The address of a person the staff
+    gate refuses is still given with why not, for the audit line. A dashboard request is that member's own account
     email, if they are an active member of this organisation; a phone request is the staff-list entry whose extension
     is the caller's own (set by the telephony service), if the staff gate allows it. Never anything from the
     transcript, the summary or a request."""
@@ -689,31 +718,34 @@ def _meeting_recipient(db: Session, tenant: Tenant, meeting: dict) -> tuple[str 
         from backend.routers.call_logs import _StaffGate, _members  # call_logs imports this module
         extension = str(meeting.get("asked_by_extension") or "").strip()
         if extension:  # a member's own extension first: exactly one active member of this organisation has it
-            emails = list(dict.fromkeys(db.scalars(
-                select(User.email).join(Membership, Membership.user_id == User.id)
+            users = list({u.email: u for u in db.scalars(
+                select(User).join(Membership, Membership.user_id == User.id)
                 .where(Membership.tenant_id == tenant.id, Membership.is_active.is_(True),
                        Membership.accepted_at.is_not(None), User.is_active.is_(True),
-                       Membership.extension == extension, User.email.is_not(None), User.email != ""))))
-            if len(emails) == 1:
-                return emails[0], True, None
+                       Membership.extension == extension, User.email.is_not(None), User.email != ""))}.values())
+            if len(users) == 1:
+                return users[0].email, True, None, deliveries.member(users[0])
         found = [p for p in tenant.staff_directory or [] if isinstance(p, dict) and extension
                  and str(p.get("extension") or "").strip() == extension]
         if len(found) != 1:  # none, or an ambiguous extension: nobody to send to
-            return None, False, "no_address"
+            return None, False, "no_address", None
+        entry = found[0]
+        who = deliveries.staff(entry["name"]) if isinstance(entry.get("name"), str) and entry["name"] else None
+        listed = entry.get("email").strip() if isinstance(entry.get("email"), str) and entry["email"].strip() else None
         gate = _StaffGate(db, _members(db, tenant.id), tenant.staff_share_mode)
-        if gate.reason(found[0]):  # reason, not problem: an entry without a name is refused, not a KeyError
-            return None, False, "not_allowed"
-        address = gate.address(found[0])
-        return (address, False, None) if address else (None, False, "not_allowed")
+        if gate.reason(entry):  # reason, not problem: an entry without a name is refused, not a KeyError
+            return listed, False, "not_allowed", who
+        address = gate.address(entry)
+        return (address, False, None, who) if address else (listed, False, "not_allowed", who)
     user_id = meeting.get("asked_by_user_id")
     if not isinstance(user_id, int):
-        return None, False, "no_address"
-    address = db.scalar(
-        select(User.email).join(Membership, Membership.user_id == User.id)
+        return None, False, "no_address", None
+    user = db.scalar(
+        select(User).join(Membership, Membership.user_id == User.id)
         .where(User.id == user_id, Membership.tenant_id == tenant.id, Membership.is_active.is_(True),
                Membership.accepted_at.is_not(None), User.is_active.is_(True), User.email.is_not(None),
                User.email != ""))
-    return (address, True, None) if address else (None, False, "no_address")
+    return (user.email, True, None, deliveries.member(user)) if user else (None, False, "no_address", None)
 
 
 def _set_meeting_email(db: Session, call_log: CallLog, state: str) -> None:
@@ -735,40 +767,41 @@ def send_meeting_notes_job(tenant_id: int, call_log_id: int, db_engine: Any = No
             from backend.services import caller_data  # it imports more than this module needs at load time
             if caller_data.is_opted_out(db, tenant_id, call_log.caller_e164):
                 return  # kept private (#37): nothing that was said is kept, so nothing is sent
-            to, is_member, why = _meeting_recipient(db, tenant, meeting)
-            if not to:
+            to, is_member, why, intended = _meeting_recipient(db, tenant, meeting)
+            if intended is None:  # still the colleague who asked, by the name the meeting kept
+                name = _meeting_text(meeting.get("asked_by"), MEETING_NAME_MAX)
+                intended = {"type": "staff" if meeting.get("via") == "phone" else "member", "name": name} if name else None
+
+            def delivery(result: str, reason: str = "") -> None:  # one line; addresses stay out of the server log
+                deliveries.record(db, tenant.id, call_log.id, kind="meeting_notes", result=result, to=to,
+                                  intended=intended, parts=["notes"], reason=reason, quiet=True)
+
+            if not to or why:
+                delivery(deliveries.NOT_SENT, why or "no_address")
                 _set_meeting_email(db, call_log, why or "no_address")
                 return
             config = resolve_smtp_config(db, tenant)
             if not config:
-                _record_failure(db, tenant, call_log.id, NO_SERVER, to=to, quiet=True)
+                delivery(deliveries.FAILED, NO_SERVER)
                 _set_meeting_email(db, call_log, "failed")
                 return
             if not is_encrypted(config):
+                delivery(deliveries.NOT_SENT, "no_tls")
                 _set_meeting_email(db, call_log, "no_tls")
                 return
             subject, plain_text, html_content = format_meeting_email(tenant, call_log, link=is_member)
             ok, msg = _send_call_email(config, to, subject, plain_text, html_content, None)
             if not ok:
-                _record_failure(db, tenant, call_log.id, msg, to=to, quiet=True)
+                delivery(deliveries.FAILED, msg)
                 _set_meeting_email(db, call_log, "failed")
                 return
+            delivery(deliveries.SENT)
             audit_service.record(db, "meetings.notes_sent", tenant_id=tenant.id, target_type="call_log",
                                  target_id=call_log.id, details={"via": meeting.get("via")})
             _set_meeting_email(db, call_log, "sent")
             log.info("Sent the notes of meeting call %s to the person who asked", call_log_id)
     except Exception:
         log.exception("Couldn't email the notes of meeting call %s", call_log_id)
-
-
-def _record_failure(db: Session, tenant: Tenant, call_log_id: int, reason: str, *, to: str | None,
-                    quiet: bool = False, intended: dict | None = None, **details: str) -> None:
-    """A summary or department's notes nobody receives must not fail silently: it goes in the organisation's audit log
-    (with the address, if there was one), and the System page counts them. A department's notes, and a meeting's
-    (quiet), are logged by call only: a refused recipient's error names the address. A thin wrapper over
-    deliveries.record: intended (left out when None) says who the address was for; department and person ride along."""
-    deliveries.record(db, tenant.id, call_log_id, kind="summary", result=deliveries.FAILED, to=to, intended=intended,
-                      reason=reason, quiet=quiet, extra=details)
 
 
 async def send_test_email(config: SmtpConfig, recipient: str, organisation: str | None = None) -> tuple[bool, str]:

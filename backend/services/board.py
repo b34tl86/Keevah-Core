@@ -69,7 +69,8 @@ def build_board(db: Session, scope: "OrgScope") -> Board:
         CallLog.end_reason.in_(AI_PROBLEM_END_REASONS), *mine,
     ).group_by(CallLog.tenant_id))
     failed_emails = _per_tenant(db, select(AuditEvent.tenant_id, func.count()).where(
-        AuditEvent.tenant_id.in_(ids), AuditEvent.action == "call_logs.email_failed", AuditEvent.created_at >= since,
+        AuditEvent.tenant_id.in_(ids), AuditEvent.action.in_(("call_logs.email_failed", "call_logs.email_not_sent")),
+        AuditEvent.created_at >= since,
     ).group_by(AuditEvent.tenant_id))
     last_calls = dict(db.execute(select(CallLog.tenant_id, func.max(CallLog.started_at)).where(
         CallLog.tenant_id.in_(ids), CallLog.is_test.is_(False), *mine).group_by(CallLog.tenant_id)).all())
