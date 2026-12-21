@@ -26,7 +26,7 @@ export function PersonActivityPage() {
 
   return (
     <AuditLog
-      title={person.data?.name ?? "Activity"}
+      title={person.data?.name || person.data?.email || "Activity"}
       back={{ to: "/audit", label: "Audit log" }}
       person={userId}
       description={

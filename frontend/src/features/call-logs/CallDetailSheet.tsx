@@ -440,11 +440,11 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
 
         {appointments}
 
-        {deliveries}
-
         {message}
 
         <DetailSection title="Transcript">{transcript}</DetailSection>
+
+        {deliveries}
       </div>
     </>
   );
@@ -695,6 +695,7 @@ function ReturnedControl({ call }: { call: CallLogDetail }) {
  */
 function ResendSummaryButton({ callId }: { callId: number }) {
   const user = useUser();
+  const queryClient = useQueryClient();
   const [announcement, setAnnouncement] = useState("");
   const resend = useMutation({
     mutationFn: () => resendSummary(callId),
@@ -708,6 +709,8 @@ function ResendSummaryButton({ callId }: { callId: number }) {
       toast.error(message);
       setAnnouncement(message);
     },
+    // A failed send writes a line too.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: callLogKeys.deliveries(callId) }),
   });
   if (!can(user, "calls.resend_email")) return null;
   return (

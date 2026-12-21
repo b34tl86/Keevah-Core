@@ -478,6 +478,25 @@ describe("CallDetailRoute", () => {
     expect(within(dialog).getAllByRole("status").map((s) => s.textContent)).toContain("Summary sent to front-desk@acme.example.com");
   });
 
+  it("reloads the emails about this call after a resend", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    let loads = 0;
+    server.use(
+      http.get("/api/call-logs/101/deliveries", () => {
+        loads += 1;
+        return HttpResponse.json({ items: [] });
+      }),
+      http.post("/api/call-logs/:id/email", () => HttpResponse.json({ to: "front-desk@acme.example.com" })),
+    );
+    const { user } = renderCallLogs("/call-logs/101");
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    await within(dialog).findByText("No emails about this call yet.");
+    expect(loads).toBe(1);
+    await user.click(within(dialog).getByRole("button", { name: "Resend summary email" }));
+    await waitFor(() => expect(loads).toBe(2));
+  });
+
   it("says why the summary email wasn't sent", async () => {
     mockCallLogList();
     mockCallLogDetail();

@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { ErrorState, FormError } from "@/components/common/states";
@@ -19,6 +19,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { ApiError, errorMessage } from "@/lib/errors";
 import {
   SHARE_MAX,
+  callLogKeys,
   STAFF_EMAIL_CHANGED,
   shareCall,
   shareRecipientsQuery,
@@ -130,6 +131,7 @@ function ShareCallForm({ callId, onSent }: { callId: number; onSent: (line: stri
   const nothing = !parts.details && !parts.summary && !transcript;
   const loading = recipients.isPending || staffRecipients.isPending;
 
+  const queryClient = useQueryClient();
   const send = useMutation({
     mutationFn: (body: Parameters<typeof shareCall>[1]) => shareCall(callId, body),
     meta: { handlesErrors: true },
@@ -151,6 +153,8 @@ function ShareCallForm({ callId, onSent }: { callId: number; onSent: (line: stri
       const changed = new Set(body.staff.filter((s) => now.get(s.key) !== s.email).map(staffPick));
       setPicked((current) => current.filter((pick) => !changed.has(pick)));
     },
+    // Failed sends write lines too.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: callLogKeys.deliveries(callId) }),
   });
 
   return (

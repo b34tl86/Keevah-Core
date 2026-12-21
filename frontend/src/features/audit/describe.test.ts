@@ -666,7 +666,8 @@ describe("delivery lines (#71)", () => {
   });
 
   it("says what was sent and to whom", () => {
-    expect(eventSummary(line("call_logs.email_sent", { kind: "transfer_notes", intended: { type: "department", name: "Sales" } }))).toBe("Call notes to Sales");
+    expect(eventSummary(line("call_logs.email_sent", { kind: "transfer_notes", intended: { type: "department", name: "Sales" } }))).toBe("Call notes to Sales department");
+    expect(eventSummary(line("call_logs.email_sent", { kind: "transfer_notes", intended: { type: "department", name: "billing" } }))).toBe("Call notes to Billing department");
     expect(eventSummary(line("call_logs.email_sent", { kind: "share", intended: { type: "member", name: "Sara Ali" } }))).toBe("Shared with Sara Ali");
     expect(eventSummary(line("call_logs.email_sent", { kind: "summary", intended: { type: "org" } }))).toBe("Summary to your organisation's address");
     expect(eventSummary(line("call_logs.email_sent", { kind: "resend", intended: { type: "staff", name: "Omar" } }))).toBe("Summary sent again to Omar");
@@ -676,5 +677,13 @@ describe("delivery lines (#71)", () => {
 
   it("copes with a missing recipient and adds the reason", () => {
     expect(eventSummary(line("call_logs.email_failed", { kind: "summary", result: "failed", reason: "Mailbox full" }))).toBe("Summary to Unknown recipient. Mailbox full");
+  });
+
+  it("puts the reason codes in words and leaves a server's own message alone", () => {
+    const why = (reason: string) => eventSummary(line("call_logs.email_not_sent", { kind: "meeting_notes", intended: { type: "member", name: "Omar" }, reason }));
+    expect(why("no_tls")).toBe("Meeting notes to Omar. The email server isn't encrypted");
+    expect(why("no_address")).toBe("Meeting notes to Omar. No address on file");
+    expect(why("not_allowed")).toBe("Meeting notes to Omar. This address can't receive notes");
+    expect(why("550 Mailbox unavailable")).toBe("Meeting notes to Omar. 550 Mailbox unavailable");
   });
 });

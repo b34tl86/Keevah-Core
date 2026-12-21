@@ -4,6 +4,7 @@ import { formatDateTimeWithZone, humanize } from "@/lib/format";
 import { formatUaeNational } from "@/lib/phone";
 import { reportTitle } from "@/features/reports/types";
 import { FORMAT_TEXT, PAUSE_AUDIT_TEXT } from "@/features/reports/schedules/words";
+import { departmentLabel, deliveryReason } from "@/features/call-logs/copy";
 import type { AuditEvent, AuditOutcome } from "./api";
 import type { Tone } from "@/lib/status";
 import { THEMES } from "@/theme/themes";
@@ -444,7 +445,8 @@ function intendedWords(intended: unknown, kind: string): string {
   const who = intended && typeof intended === "object" ? (intended as { type?: string; name?: string }) : null;
   if (!who || typeof who.type !== "string") return "Unknown recipient";
   if (who.type === "org") return kind === "summary" || kind === "resend" ? "your organisation's address" : "your organisation";
-  return typeof who.name === "string" && who.name ? who.name : "Unknown recipient";
+  if (typeof who.name !== "string" || !who.name) return "Unknown recipient";
+  return who.type === "department" ? departmentLabel(who.name) : who.name;
 }
 
 /** An email about a call, one line per recipient: "Call notes to Sales", "Shared with Sara Ali", then why it didn't go. */
@@ -454,7 +456,7 @@ function deliverySummary(event: AuditEvent): string | null {
   if (typeof d.kind !== "string") return null;
   const kind = DELIVERY_KINDS[d.kind] ?? humanize(d.kind);
   const line = `${kind} ${d.kind === "share" ? "with" : "to"} ${intendedWords(d.intended, d.kind)}`;
-  return typeof d.reason === "string" && d.reason ? `${line}. ${d.reason}` : line;
+  return typeof d.reason === "string" && d.reason ? `${line}. ${deliveryReason(d.reason)}` : line;
 }
 
 /** One line of context: what changed, why it failed, how much was exported. */

@@ -14,7 +14,7 @@ describe("DeliveryHistory", () => {
       { at: "2026-10-23T10:00:00", kind: "transfer_notes", result: "sent", intended: { type: "department", name: "sales" },
         by: null, to: "sales@acme.example", changed: false },
       { at: "2026-10-23T10:05:00", kind: "share", result: "failed", intended: { type: "member", id: 3, name: "Sara Ali" },
-        by: "boss@acme.example", to: "sara@acme.example", reason: "Mailbox unavailable: 550", changed: false },
+        by: "Bea Boss", to: "sara@acme.example", reason: "Mailbox unavailable: 550", changed: false },
       { at: "2026-10-23T10:10:00", kind: "summary", result: "not_sent", intended: { type: "org" },
         by: null, to: "old@acme.example", reason: "No email server", changed: true },
     ]);
@@ -28,7 +28,7 @@ describe("DeliveryHistory", () => {
     expect(within(rows[1]).getByText("Sara Ali")).toBeVisible();
     expect(within(rows[1]).getByText("Failed")).toBeVisible();
     expect(within(rows[1]).getByText("Mailbox unavailable: 550")).toBeVisible();
-    expect(within(rows[1]).getByText(/by boss@acme.example/)).toBeVisible();
+    expect(within(rows[1]).getByText(/by Bea Boss/)).toBeVisible();
     expect(within(rows[1]).getByText("sara@acme.example")).toBeVisible();
     expect(within(rows[2]).getByText("Your organisation's summary address")).toBeVisible();
     expect(within(rows[2]).getByText("Not sent")).toBeVisible();
@@ -42,6 +42,18 @@ describe("DeliveryHistory", () => {
     renderPage(<DeliveryHistory callId={7} />);
     expect(await screen.findByText("Omar")).toBeVisible();
     expect(screen.queryByText(/@/)).not.toBeInTheDocument();
+  });
+
+  it("puts reason codes in words, and leaves other reasons as they are", async () => {
+    const row = (reason: string) => ({ at: "2026-10-23T10:00:00Z", kind: "meeting_notes" as const, result: "not_sent" as const,
+      intended: { type: "staff" as const, name: "Omar" }, by: null, to: "o@acme.example", reason, changed: false });
+    serve([row("no_tls"), row("no_address"), row("not_allowed"), row("550 Mailbox unavailable")]);
+    renderPage(<DeliveryHistory callId={7} />);
+    expect(await screen.findByText("The email server isn't encrypted")).toBeVisible();
+    expect(screen.getByText("No address on file")).toBeVisible();
+    expect(screen.getByText("This address can't receive notes")).toBeVisible();
+    expect(screen.getByText("550 Mailbox unavailable")).toBeVisible();
+    expect(screen.queryByText("no_tls")).not.toBeInTheDocument();
   });
 
   it("says so when nothing was emailed", async () => {

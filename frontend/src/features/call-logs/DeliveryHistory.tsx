@@ -3,6 +3,7 @@ import { ToneBadge } from "@/components/common/badges";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatDateTimeWithZone } from "@/lib/format";
 import type { Tone } from "@/lib/status";
+import { departmentLabel, deliveryReason } from "./copy";
 import { deliveriesQuery, type Delivery, type DeliveryRecipient, type DeliveryResult } from "./api";
 
 const RESULTS: Record<DeliveryResult, { label: string; tone: Tone }> = {
@@ -11,14 +12,11 @@ const RESULTS: Record<DeliveryResult, { label: string; tone: Tone }> = {
   not_sent: { label: "Not sent", tone: "warning" },
 };
 
-/** Who the email was for, in words. A department is named the way people say it: "Sales department". */
+/** Who the email was for, in words.  */
 function recipientLabel(who: DeliveryRecipient | null): string {
   if (!who) return "Unknown recipient";
   if (who.type === "org") return "Your organisation's summary address";
-  if (who.type === "department") {
-    const name = who.name.replace(/_/g, " ");
-    return `${name.charAt(0).toUpperCase()}${name.slice(1)} department`;
-  }
+  if (who.type === "department") return departmentLabel(who.name);
   return who.name;
 }
 
@@ -62,7 +60,7 @@ function DeliveryRow({ item, zone }: { item: Delivery; zone?: string | null }) {
         {item.by && ` · by ${item.by}`}
         {item.to && <> · <span>{item.to}</span></>}
       </div>
-      {item.reason && <p className="text-muted-foreground wrap-break-word">{item.reason}</p>}
+      {item.reason && <p className="text-muted-foreground wrap-break-word">{deliveryReason(item.reason)}</p>}
       {item.changed && <p className="font-medium text-tone-warning-fg">This address has changed since</p>}
     </li>
   );

@@ -103,7 +103,7 @@ today:
 | Knowledge | URL links: See the pages and text, with View text on each page (exactly what was read from it) and "Little text" on pages that look built by JavaScript | Per organisation | Added |
 | Knowledge | Ask Keevah: try a question and see its sources and the passages its answer came from | Per organisation | Added |
 | Data | Call record retention: forever or 30 days to 7 years, hourly purge, audited | Per organisation | Added |
-| Data | Audit log retention | Platform | Missing (the audit log is kept forever) |
+| Data | Audit log retention | Per organisation | Added (records of who opened calls are kept for the chosen period, 1 year by default; everything else is kept) |
 | Data | CSV export (a `test_call` column marks test calls) | Per organisation | Working (now audited; still capped at 50,000 rows without a warning) |
 | Usage | Calls and call minutes per month, this month and the last 12 (each call rounded up to the minute, in the organisation's own months; test calls not counted) | Per organisation (Settings → Usage, under Alerts and records) | Added |
 | Usage | AI cost estimate per organisation for a month, CSV, and the rates (per minute, per call, currency; from the month saved, the month as it is in UTC+14; earlier months keep theirs) | Platform (super admin, Settings → Platform → Usage & AI cost) | Added |
@@ -907,12 +907,12 @@ How another system uses a token is in Keevah's API guide (docs/api.md).
 
 ### Audit log (issue #71)
 
-The Audit log (Settings → **Audit log**, for people with **View the audit log**) records who did what in your
+The Audit log (Manage → **Audit log**, for people with **View the audit log**) records who did what in your
 organisation's dashboard. It never holds what a call or message said: no transcripts, summaries, message text or
 email subjects, and never a caller's name or number.
 
-- **Six types.** Sign-ins, Calls, Messages and shares, Exports, Users and Settings. Pick one or more to narrow the list.
-- **Filters and export.** Filter by person, by call, by date and by result (succeeded, failed or skipped). **Export CSV**
+- **Six types.** Sign-ins, Calls, Messages and shares, Exports, Users and Settings. Pick one to narrow the list.
+- **Filters and export.** Filter by person, by call, by date and by result (Done, Failed, Not sent or Blocked). **Export CSV**
   downloads what you are looking at, and the export is itself recorded under Exports.
 - **Emails about a call.** Every email Keevah sends about a call (the summary, a resend, a share, transfer notes, a
   return-call message and meeting notes) leaves one line per person, so you can see who it reached. Open a call and

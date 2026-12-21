@@ -14,7 +14,7 @@ def _history(client, call):
 
 
 def test_the_history_shows_each_recipient_and_flags_a_changed_address(
-        db, tenant, super_admin, admin_client, outbox):
+        db, tenant, super_admin, admin_client, admin, outbox):
     save_server(db, super_admin)
     sara = make_member(db, tenant, "sara@old.example", MemberRole.staff)
     sara.full_name = "Sara Ali"
@@ -27,7 +27,8 @@ def test_the_history_shows_each_recipient_and_flags_a_changed_address(
     db.commit()
     (item,) = _history(admin_client, call)
     assert item["changed"] is True and item["to"] == "sara@old.example" and item["result"] == "sent"
-    assert item["kind"] == "share" and item["intended"]["name"] == "Sara Ali" and item["by"] == "admin@test.com"
+    assert item["kind"] == "share" and item["intended"]["name"] == "Sara Ali" and item["by"] == admin.full_name and item["by_email"] == "admin@test.com"
+    assert item["at"].endswith("Z") or item["at"].endswith("+00:00")
 
 
 def test_the_organisations_own_address_is_compared_ignoring_case(db, tenant, super_admin, admin_client, outbox):
@@ -96,3 +97,31 @@ def test_an_operator_can_read_a_calls_history(super_admin_client, db, tenant):
     deliveries.record(db, tenant.id, call.id, kind="summary", result="sent", to="a@x.example",
                       intended=deliveries.org(tenant))
     assert _history(super_admin_client, call)[0]["to"] == "a@x.example"
+
+
+def _old_line(db, tenant, call, details):
+    from backend.services import audit_service
+    audit_service.record(db, "call_logs.email_failed", tenant_id=tenant.id, outcome="failure", target_type="call_log",
+                         target_id=call.id, details=details)
+    db.commit()
+
+
+def test_a_line_from_before_the_history_still_reads_properly(db, tenant, admin_client):
+    call = make_call_log(db, tenant)
+    _old_line(db, tenant, call, {"to": "a@acme.example", "reason": "Mailbox full"})
+    _old_line(db, tenant, call, {"to": "s@acme.example", "reason": "Mailbox full", "department": "sales"})
+    _old_line(db, tenant, call, {"to": "o@acme.example", "reason": "Mailbox full", "person": "Omar"})
+    newest, middle, oldest = _history(admin_client, call)
+    assert oldest["result"] == "failed" and oldest["intended"] is None and oldest["kind"] is None
+    assert middle["result"] == "failed" and middle["intended"] == deliveries.department("sales")
+    assert newest["intended"] == deliveries.staff("Omar")
+
+
+def test_a_colleagues_email_is_only_for_those_who_can_read_the_audit_log(viewer_client, db, tenant, admin):
+    admin.full_name = "Ada Admin"
+    db.commit()
+    call = make_call_log(db, tenant)
+    deliveries.record(db, tenant.id, call.id, kind="share", result="sent", to="sara@test.com",
+                      intended=deliveries.staff("Sara"), actor=admin)
+    (item,) = _history(viewer_client, call)
+    assert item["by"] == "Ada Admin" and "by_email" not in item and "admin@test.com" not in str(item)
