@@ -241,17 +241,41 @@ def test_contacts_staff_added_are_kept_and_shown(owner_api, db, tenant):
 
 
 def test_erasing_a_caller_leaves_a_kept_contact_saved_from_a_call(owner_api, db, tenant):
-    kept = Contact(tenant_id=tenant.id, name="Johann", number=NUMBER, source="call", kept=True)
+    kept = Contact(tenant_id=tenant.id, name="Johann", number=NUMBER, source="call", kept=True, company="Globex",
+                   email="j@example.com", job_title="Buyer", notes="Likes calls early", say_as="yo-han")
     db.add(kept)
     db.commit()
     found = _sources(post(owner_api, tenant, "search", number=NUMBER).json())
     assert found["contacts"]["kept"] == 1
     body = post(owner_api, tenant, "erase", number=NUMBER, confirm=NUMBER).json()
     assert body["erased"]["contacts"] == 0 and _count(db, Contact) == 1
+    db.refresh(kept)
+    assert (kept.company, kept.email, kept.say_as) == ("Globex", "j@example.com", "yo-han")  # the kept one is whole
     kept.kept = False
     db.commit()
     body = post(owner_api, tenant, "erase", number=NUMBER, confirm=NUMBER).json()
+    # The unkept one goes with all its details (the row holds them, so no row means none left).
     assert body["erased"]["contacts"] == 1 and _count(db, Contact) == 0
+
+
+def test_a_callers_export_has_every_detail_of_their_contact_and_say_as_of_their_calls(owner_api, db, tenant, caller):
+    contact = db.get(Contact, caller["contact_id"])
+    contact.kept, contact.company, contact.email, contact.job_title = True, "Globex", "j@example.com", "Buyer"
+    contact.notes, contact.say_as = "Likes calls early", "yo-han"
+    contact.other_numbers = [MERGED, "+971501112222"]
+    contact.number_labels = {"+971501112222": "office"}
+    db.commit()
+    body = post(owner_api, tenant, "export", number=NUMBER).json()
+    contact = body["contacts"][0]
+    assert (contact["company"], contact["email"], contact["job_title"], contact["notes"], contact["say_as"],
+            contact["kept"]) == ("Globex", "j@example.com", "Buyer", "Likes calls early", "yo-han", True)
+    assert contact["other_numbers"] == [{"number": MERGED, "label": "Other"},
+                                        {"number": "+971501112222", "label": "Office"}]
+    assert body["calls"] and all("caller_say_as" in c for c in body["calls"])
+    # The name search also finds a contact by how its name is said, or by its company.
+    for term in ("yo-han", "Globex"):
+        matches = post(owner_api, tenant, "search", name=term).json()["matches"]
+        assert "050 123 4567" in {m["number"] for m in matches}, term
 
 
 def _appointment(db,tenant, number, name, key, call_uuid=None):

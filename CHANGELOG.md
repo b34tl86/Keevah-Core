@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Contacts can be kept permanently and hold a company, email, job title, notes and labelled extra numbers; Keeva says a name the way it's pronounced, and contacts can be imported and exported as CSV (#68).**
+
 ## [1.33.0] - 2026-12-21
 
 The Audit log now tracks every email about a call and who opened which call.

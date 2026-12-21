@@ -249,7 +249,7 @@ def _export_calls(caller: Caller) -> list:
             out.append({
                 "started_at": call.started_at, "ended_at": call.ended_at, "duration_seconds": call.duration_seconds,
                 "caller_number": call.caller_id, "caller_name": call.caller_name,
-                "caller_company": call.caller_company, "reference": call.reference_number,
+                "caller_say_as": call.caller_say_as, "caller_company": call.caller_company, "reference": call.reference_number,
                 "reason": call.intent_detected,
                 "outcome": call.disposition.value if isinstance(call.disposition, Disposition) else call.disposition,
                 "department": _department(caller.tenant, call),
@@ -291,7 +291,11 @@ def _find_contacts(caller: Caller) -> Found:
 
 
 def _export_contacts(caller: Caller) -> list:
-    return [{"name": c.name, "number": c.number, "other_numbers": list(c.other_numbers or []),
+    return [{"name": c.name, "number": c.number,
+             "other_numbers": [{"number": n, "label": (c.number_labels or {}).get(n, "other").capitalize()}
+                               for n in c.other_numbers or []],
+             "company": c.company, "email": c.email, "job_title": c.job_title, "notes": c.notes,
+             "say_as": c.say_as, "kept": bool(c.kept),
              "saved": SOURCES.get(c.source, c.source), "saved_at": c.created_at, "last_called_at": c.last_called_at,
              "times_called": c.times_called or 0} for c in caller.contacts]
 
@@ -648,8 +652,10 @@ def by_name(db: Session, tenant: Tenant, name: str) -> list[dict]:
         row["last_call"] = row["last_call"] or call.started_at
         if call.caller_name and call.caller_name not in row["names"]:
             row["names"].append(call.caller_name)
-    saved = db.scalars(select(Contact).where(Contact.tenant_id == tenant.id,
-                                             func.lower(Contact.name).like(pattern.lower(), escape="\\")))
+    low = pattern.lower()
+    saved = db.scalars(select(Contact).where(Contact.tenant_id == tenant.id, or_(
+        func.lower(Contact.name).like(low, escape="\\"), func.lower(Contact.say_as).like(low, escape="\\"),
+        func.lower(Contact.company).like(low, escape="\\"))))
     for contact in saved:
         row = numbers.setdefault(contact.number, {"number": readable(contact.number), "names": [], "calls": 0,
                                                   "last_call": None})
