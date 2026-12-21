@@ -11,13 +11,14 @@ from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
 
+from fastapi import Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from backend.config import settings
 from backend.database import SessionLocal
 from backend.models import CallLog, Disposition, Membership, Tenant, User
-from backend.services import audit_service, local_time
+from backend.services import audit_service, deliveries, local_time
 from backend.services.branding import DEFAULT_LINK_COLOR, EmailBrand, InlineImage, email_brand
 from backend.services.email_settings import (
     get_decrypted_smtp_password,
@@ -432,15 +433,24 @@ def send_call_summary_job(tenant_id: int, call_log_id: int, db_engine: Any = Non
         deliver_call_summary(db, tenant, call_log)
 
 
-def deliver_call_summary(db: Session, tenant: Tenant, call_log: CallLog) -> tuple[bool, str]:
-    """Emails the call's summary to the organisation's recipient now, whatever the email trigger says. A failure goes
-    in the audit log, as after a call. Returns (sent, why not)."""
+def deliver_call_summary(db: Session, tenant: Tenant, call_log: CallLog, *, kind: str = "summary",
+                         actor: User | None = None, actor_role: str | None = None,
+                         request: Request | None = None) -> tuple[bool, str]:
+    """Emails the call's summary to the organisation's recipient now, whatever the email trigger says. The audit log
+    gets one line for it, sent or failed (kind "resend", and who pressed it, when a person asked). Returns (sent, why
+    not)."""
     to = tenant.notification_email
     if not to:
         return False, NO_RECIPIENT
+    # What format_call_email puts in with no choices made: the details and summary, and the transcript if the
+    # organisation's settings say so.
+    parts = ["details", "summary"] + (["transcript"] if tenant.email_include_transcript else [])
+    who = {"actor": actor, "actor_role": actor_role, "request": request}
+    intended = deliveries.org(tenant)
     config = resolve_smtp_config(db, tenant)
     if not config:
-        _record_failure(db, tenant, call_log.id, NO_SERVER, to=to)
+        deliveries.record(db, tenant.id, call_log.id, kind=kind, result=deliveries.FAILED, to=to, intended=intended,
+                          parts=parts, reason=NO_SERVER, **who)
         return False, NO_SERVER
     if call_log.kind == "meeting" and (call_log.meeting or {}).get("notes") and not is_encrypted(config):
         return False, NO_TLS  # the room's notes only ever go over an encrypted connection
@@ -449,25 +459,33 @@ def deliver_call_summary(db: Session, tenant: Tenant, call_log: CallLog) -> tupl
     ok, msg = _send_call_email(config, to, subject, plain_text, html_content, brand)
     if ok:
         log.info("Sent call summary email for call %s to %s", call_log.id, to)
+        deliveries.record(db, tenant.id, call_log.id, kind=kind, result=deliveries.SENT, to=to, intended=intended,
+                          parts=parts, **who)
         return True, ""
-    _record_failure(db, tenant, call_log.id, msg, to=to)
+    deliveries.record(db, tenant.id, call_log.id, kind=kind, result=deliveries.FAILED, to=to, intended=intended,
+                      parts=parts, reason=msg, **who)
     return False, msg
 
 
 def send_call_to_member(db: Session, tenant: Tenant, call_log: CallLog, config: SmtpConfig, to: str, sent_by: str, *,
-                        details: bool, summary: bool, transcript: bool, link: bool = True) -> tuple[bool, str]:
+                        details: bool, summary: bool, transcript: bool, link: bool = True, intended: dict,
+                        actor: User | None = None, actor_role: str | None = None,
+                        request: Request | None = None) -> tuple[bool, str]:
     """Emails the chosen parts of a call to one person, over an encrypted connection only (the caller checks with
-    is_encrypted first). link=False leaves out "View in Keevah", for a staff-directory person with no account. A
-    failure goes in the audit log. Returns (sent, why not)."""
+    is_encrypted first). link=False leaves out "View in Keevah", for a staff-directory person with no account.
+    intended says who the address is for. The audit log gets one line, sent or failed. Returns (sent, why not)."""
     brand = email_brand(db, tenant)
     subject, plain_text, html_content = format_call_email(
         tenant, call_log, details=details, summary=summary, transcript=transcript, sent_by=sent_by, brand=brand,
         link=link)
     ok, msg = _send_call_email(config, to, subject, plain_text, html_content, brand)
+    parts = [p for p, on in (("details", details), ("summary", summary), ("transcript", transcript)) if on]
+    result = deliveries.SENT if ok else deliveries.FAILED
+    deliveries.record(db, tenant.id, call_log.id, kind="share", result=result, to=to, intended=intended, parts=parts,
+                      reason="" if ok else msg, actor=actor, actor_role=actor_role, request=request)
     if ok:
         log.info("Emailed call %s to %s", call_log.id, to)
         return True, ""
-    _record_failure(db, tenant, call_log.id, msg, to=to)
     return False, msg
 
 
@@ -744,21 +762,13 @@ def send_meeting_notes_job(tenant_id: int, call_log_id: int, db_engine: Any = No
 
 
 def _record_failure(db: Session, tenant: Tenant, call_log_id: int, reason: str, *, to: str | None,
-                    quiet: bool = False, **details: str) -> None:
+                    quiet: bool = False, intended: dict | None = None, **details: str) -> None:
     """A summary or department's notes nobody receives must not fail silently: it goes in the organisation's audit log
     (with the address, if there was one), and the System page counts them. A department's notes, and a meeting's
-    (quiet), are logged by call only: a refused recipient's error names the address."""
-    if "department" in details:
-        where = f" for the {details['department']} department" if details["department"] else ""
-        log.error("Call notes for call %s%s not sent; see the audit log", call_log_id, where)
-    elif quiet:
-        log.error("Call email for call %s not sent; see the audit log", call_log_id)
-    else:
-        log.error("Call email for call %s to %s not sent: %s", call_log_id, to, reason)
-    audit_service.record(db, "call_logs.email_failed", tenant_id=tenant.id, outcome="failure",
-                         target_type="call_log", target_id=call_log_id,
-                         details={**({"to": to} if to else {}), "reason": reason[:300], **details})
-    db.commit()
+    (quiet), are logged by call only: a refused recipient's error names the address. A thin wrapper over
+    deliveries.record: intended (left out when None) says who the address was for; department and person ride along."""
+    deliveries.record(db, tenant.id, call_log_id, kind="summary", result=deliveries.FAILED, to=to, intended=intended,
+                      reason=reason, quiet=quiet, extra=details)
 
 
 async def send_test_email(config: SmtpConfig, recipient: str, organisation: str | None = None) -> tuple[bool, str]:

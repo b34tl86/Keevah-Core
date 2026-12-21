@@ -183,7 +183,8 @@ def test_a_person_without_an_address_is_audited(db, engine, tenant, staff, outbo
     db.commit()
     send_transfer_notes_job(tenant.id, call.id, [("billing", "John Smith", False)], db_engine=engine)
     assert outbox == []
-    assert failures(db) == [{"reason": "Notes not sent: the person has no email address in the staff directory",
+    assert failures(db) == [{"kind": "summary", "parts": [], "result": "failed",
+                             "reason": "Notes not sent: the person has no email address in the staff directory",
                              "department": "billing", "person": "John Smith"}]
 
 
@@ -191,7 +192,8 @@ def test_a_removed_department_is_audited(db, engine, tenant, staff, outbox):
     call = make_call_log(db, tenant)
     send_transfer_notes_job(tenant.id, call.id, [("gone", None, True)], db_engine=engine)
     assert outbox == []
-    assert failures(db) == [{"reason": "Notes not sent: the department no longer exists", "department": "gone"}]
+    assert failures(db) == [{"kind": "summary", "parts": [], "result": "failed",
+                             "reason": "Notes not sent: the department no longer exists", "department": "gone"}]
 
 
 def test_who_calls_can_be_emailed_to_is_respected(db, engine, tenant, staff, outbox):

@@ -24,7 +24,7 @@ from backend.schemas.call_log import (
 )
 from backend.schemas.common import STRICT_INPUT, Blankable
 from backend.schemas.tenant import share_mode
-from backend.services import audit_service, call_recording, email_service, roles
+from backend.services import audit_service, call_recording, deliveries, email_service, roles
 from backend.services.call_service import (
     CallLogFilters,
     contact_names,
@@ -203,7 +203,8 @@ def resend_summary_email(
     why when it can't; a failed send is in the audit log, as after a call."""
     call = get_call_log(db, scope, call_id, CALL_NOT_FOUND)  # out of scope looks exactly like missing
     tenant = db.get(Tenant, call.tenant_id)
-    sent, why = email_service.deliver_call_summary(db, tenant, call)
+    sent, why = email_service.deliver_call_summary(db, tenant, call, kind="resend", actor=scope.user,
+                                                   actor_role=scope.actor_role, request=request)
     if not sent:
         if why == email_service.NO_TLS:
             raise HTTPException(status.HTTP_409_CONFLICT, why)  # as the share route answers it
@@ -453,20 +454,22 @@ def share_call(
         raise HTTPException(status.HTTP_409_CONFLICT, email_service.NO_TLS)
 
     sender = scope.user.full_name or scope.user.email
-    # (address, from the staff list?): a member gets the link to the call, a staff-list person doesn't.
-    recipients = [(members[uid][1].email, False) for uid in picked] + [(address, True) for _, address in staff]
+    # (address, from the staff list?, who it's for): a member gets the link to the call, a staff-list person doesn't.
+    recipients = ([(members[uid][1].email, False, deliveries.member(members[uid][1])) for uid in picked]
+                  + [(address, True, deliveries.staff(name)) for name, address in staff])
     sent: list[str] = []
     staff_sent: list[str] = []
     failed: list[dict[str, str]] = []
     done: set[str] = set()
-    for to, from_staff_list in recipients:  # one email each: nobody sees who else got it
+    for to, from_staff_list, intended in recipients:  # one email each: nobody sees who else got it
         if to.lower() in done:  # an old staff list may give two people one address
             continue
         done.add(to.lower())
         ok, why = email_service.send_call_to_member(db, tenant, call, config, to, sender, details=body.details,
                                                     summary=body.summary,
                                                     transcript=body.transcript and not from_staff_list,
-                                                    link=not from_staff_list)
+                                                    link=not from_staff_list, intended=intended, actor=scope.user,
+                                                    actor_role=scope.actor_role, request=request)
         if ok:
             sent.append(to)
             if from_staff_list:
