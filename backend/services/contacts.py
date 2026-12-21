@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from backend.models import Contact
 from backend.models.contact import SOURCE_ADMIN, SOURCE_CALL, SOURCE_DIAL_OUT
 from backend.services.errors import field_error
+from backend.services.imports import validators
 from backend.services.phone_numbers import e164 as to_e164
 from backend.services.phone_numbers import readable, uae_number
 
@@ -22,6 +23,9 @@ NO_NAME = "Enter a name."
 BAD_NAME = "Use letters, digits, spaces and . ' - & , ( ) only, up to 80 characters."
 BAD_NUMBER = "Enter a UAE mobile or landline number, like 050 123 4567."
 TOO_MANY = "Up to 1,000 contacts."
+COMPANY_MAX, TITLE_MAX, NOTES_MAX, SAY_AS_MAX, MAX_OTHER_NUMBERS = 120, 80, 1000, 60, 4
+BAD_EMAIL = "Enter an email address like name@example.com"
+BAD_SAY_AS = "Use letters only, as it should sound, for example Yohann"
 DIALLABLE = (SOURCE_ADMIN, SOURCE_DIAL_OUT)
 
 
@@ -78,6 +82,70 @@ def checked(db: Session, tenant_id: int, name: str, number: str, *, editing: Con
     return name, e164
 
 
+def say_as_problem(text: str) -> str | None:
+    """How the receptionist says a name goes into her prompt, so it is plain: letters of any script (with their marks),
+    spaces, ' and -, from a letter, up to 60 characters. Mirrors telephony's _plain_name."""
+    ok = 1 <= len(text) <= SAY_AS_MAX and text[0].isalpha() and all(
+        ch.isalpha() or unicodedata.category(ch).startswith("M") or ch in " '-" for ch in text)
+    return None if ok else BAD_SAY_AS
+
+
+def _blank_to_none(value: str | None) -> str | None:
+    value = (value or "").strip()
+    return value or None
+
+
+def checked_details(db: Session, tenant_id: int, payload, *, editing: Contact | None, number: str) -> dict:
+    """The new fields of a contact, cleaned: company, email, job_title, notes, say_as, and `other_numbers` (E.164) with
+    their `number_labels`; or a 422 under the field that's wrong. `number` is the contact's own main number (E.164).
+    Without other numbers in the payload, an existing contact keeps the ones it has."""
+    out: dict = {}
+    for field, limit in (("company", COMPANY_MAX), ("job_title", TITLE_MAX), ("notes", NOTES_MAX)):
+        value = _blank_to_none(getattr(payload, field))
+        if value is not None and len(value) > limit:
+            raise field_error(field, f"Use up to {limit} characters.", 422)
+        out[field] = value
+    email = _blank_to_none(payload.email)
+    if email is not None and (email := validators.email(email)) is None:
+        raise field_error("email", BAD_EMAIL, 422)
+    out["email"] = email
+    say_as = tidy(payload.say_as) or None
+    if say_as is not None and (problem := say_as_problem(say_as)):
+        raise field_error("say_as", problem, 422)
+    out["say_as"] = say_as
+
+    given = payload.other_numbers
+    if given is None:
+        if editing is not None:
+            out["other_numbers"], out["number_labels"] = editing.other_numbers, editing.number_labels
+        else:
+            out["other_numbers"], out["number_labels"] = None, None
+        return out
+    if len(given) > MAX_OTHER_NUMBERS:
+        raise field_error("other_numbers", f"Up to {MAX_OTHER_NUMBERS} other numbers", 422)
+    numbers: list[str] = []
+    labels: dict[str, str] = {}
+    for i, item in enumerate(given):
+        field = f"other_numbers.{i}"
+        e164 = uae_number(item.number)
+        if e164 is None and editing is not None and to_e164(item.number) in (editing.other_numbers or []):
+            e164 = to_e164(item.number)  # merged in from a call: any country, kept as it is
+        if e164 is None:
+            raise field_error(field, BAD_NUMBER, 422)
+        if e164 in numbers:
+            raise field_error(field, "This number is listed twice", 422)
+        owner = by_number(db, tenant_id, e164)
+        if e164 == number:
+            raise field_error(field, "This is the contact's main number", 422)
+        if owner is not None and owner is not editing:
+            raise field_error(field, f"This number is already saved for {owner.name}", 422)
+        numbers.append(e164)
+        if item.label != "other":
+            labels[e164] = item.label
+    out["other_numbers"], out["number_labels"] = numbers or None, labels or None
+    return out
+
+
 def count(db: Session, tenant_id: int, sources: tuple[str, ...] = DIALLABLE) -> int:
     return db.scalar(select(func.count()).select_from(Contact).where(
         Contact.tenant_id == tenant_id, Contact.source.in_(sources))) or 0
@@ -121,6 +189,13 @@ def merge(contact: Contact, other: Contact) -> None:
     numbers = [n for n in [*(contact.other_numbers or []), other.number, *(other.other_numbers or [])]
                if n != contact.number]
     contact.other_numbers = list(dict.fromkeys(numbers)) or None
+    labels = {n: label for n, label in {**(other.number_labels or {}), **(contact.number_labels or {})}.items()
+              if n in (contact.other_numbers or [])}
+    contact.number_labels = labels or None
+    for field in ("company", "email", "job_title", "notes", "say_as"):  # a detail this contact lacks comes across
+        if not getattr(contact, field) and getattr(other, field):
+            setattr(contact, field, getattr(other, field))
+    contact.kept = bool(contact.kept or other.kept)
     contact.times_called = (contact.times_called or 0) + (other.times_called or 0)
     contact.times_dialled = (contact.times_dialled or 0) + (other.times_dialled or 0)
     contact.last_called_at = max(filter(None, (contact.last_called_at, other.last_called_at)), default=None)

@@ -1,10 +1,11 @@
 """Settings → Contacts (contacts.view, contacts.edit, contacts.delete), returning callers, and each person's dial-out
 PIN (Owners, Admins and operators: Cap.DIAL_OUT_MANAGE)."""
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, model_validator
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.dependencies import get_db, org_scope
@@ -21,14 +22,53 @@ DELETE = org_scope(Cap.CONTACTS_DELETE)
 NOT_FOUND = "Contact not found"
 
 
+LABELS = Literal["mobile", "office", "home", "other"]
+DETAILS = ("company", "email", "job_title", "notes", "say_as")
+
+
+def _blank_to_none(value):
+    if isinstance(value, str):
+        return value.strip() or None
+    return value
+
+
+# Longer than any limit: contacts.checked_details gives the friendly message for a too-long detail.
+Detail = Annotated[str | None, StringConstraints(max_length=5000), BeforeValidator(_blank_to_none)]
+
+
+class OtherNumber(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    number: Annotated[str, StringConstraints(max_length=40)]
+    label: LABELS = "other"
+
+
 class ContactIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: Annotated[str, StringConstraints(max_length=200)]
     number: Annotated[str, StringConstraints(max_length=40)]
+    company: Detail = None
+    email: Detail = None
+    job_title: Detail = None
+    notes: Detail = None
+    say_as: Detail = None
+    # None: a new contact has none; an existing one keeps the numbers it has (merged ones included).
+    other_numbers: Annotated[list[OtherNumber], Field(max_length=20)] | None = None
+    kept: bool | None = None  # None: a contact added by hand is kept; an edit leaves it as it is
 
 
 class ContactOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _labelled(cls, data):
+        if not isinstance(data, contacts.Contact):
+            return data
+        values = {name: getattr(data, name) for name in cls.model_fields if name != "other_numbers"}
+        labels = data.number_labels or {}
+        values["other_numbers"] = [{"number": n, "label": labels.get(n, "other")} for n in data.other_numbers or []]
+        return values
+
     id: int
     name: str
     number: str
@@ -41,7 +81,20 @@ class ContactOut(BaseModel):
     last_called_at: datetime | None
     times_called: int
     suggested_name: str | None
-    other_numbers: list[str] | None
+    other_numbers: list[OtherNumber]
+    kept: bool
+    company: str | None
+    email: str | None
+    job_title: str | None
+    notes: str | None
+    say_as: str | None
+    suggested_say_as: str | None
+
+
+class KeepIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ids: Annotated[list[int], Field(min_length=1, max_length=500)]
+    kept: bool
 
 
 class MergeIn(BaseModel):
@@ -95,8 +148,9 @@ def add_contact(body: ContactIn, request: Request, db: Session = Depends(get_db)
     if contacts.count(db, scope.tenant_id) >= contacts.MAX_CONTACTS:
         raise HTTPException(status.HTTP_409_CONFLICT, contacts.TOO_MANY)
     name, number = contacts.checked(db, scope.tenant_id, body.name, body.number)
+    details = contacts.checked_details(db, scope.tenant_id, body, editing=None, number=number)
     contact = contacts.Contact(tenant_id=scope.tenant_id, name=name, number=number, created_by=_who(scope),
-                               source=contacts.SOURCE_ADMIN)
+                               source=contacts.SOURCE_ADMIN, kept=body.kept is not False, **details)
     db.add(contact)
     _audit(db, scope, request, "contact.created", {"name": name, "number": number})
     db.commit()
@@ -104,16 +158,40 @@ def add_contact(body: ContactIn, request: Request, db: Session = Depends(get_db)
     return contact
 
 
+@router.post("/contacts/keep")
+def keep_contacts(body: KeepIn, request: Request, db: Session = Depends(get_db), scope: OrgScope = Depends(EDIT)):
+    """Keep several contacts permanently (or stop keeping them) at once. Ids from another organisation are ignored."""
+    found = list(db.scalars(select(contacts.Contact).where(contacts.Contact.tenant_id == scope.tenant_id,
+                                                           contacts.Contact.id.in_(set(body.ids)))))
+    for contact in found:
+        contact.kept = body.kept
+    _audit(db, scope, request, "contact.kept", {"count": len(found), "kept": body.kept})
+    db.commit()
+    return {"updated": len(found)}
+
+
 @router.put("/contacts/{contact_id}", response_model=ContactOut)
 def edit_contact(contact_id: int, body: ContactIn, request: Request, db: Session = Depends(get_db),
                  scope: OrgScope = Depends(EDIT)):
     contact = _found(db, scope, contact_id)
     name, number = contacts.checked(db, scope.tenant_id, body.name, body.number, editing=contact)
+    details = contacts.checked_details(db, scope.tenant_id, body, editing=contact, number=number)
     before = {"name": contact.name, "number": contact.number}
+    changed = {f for f in DETAILS if getattr(contact, f) != details[f]}
+    if (contact.other_numbers, contact.number_labels) != (details["other_numbers"], details["number_labels"]):
+        changed.add("other_numbers")  # the numbers or their labels
+    changed = sorted(changed)
+    audit = {"before": before, "after": {"name": name, "number": number}, "changed": changed}
     contact.name, contact.number = name, number
+    for field, value in details.items():
+        setattr(contact, field, value)
+    if body.kept is not None and body.kept != contact.kept:
+        contact.kept = audit["kept"] = body.kept
     if contact.suggested_name and contact.suggested_name.lower() == name.lower():
         contact.suggested_name = None
-    _audit(db, scope, request, "contact.updated", {"before": before, "after": {"name": name, "number": number}})
+    if contact.suggested_say_as and contact.suggested_say_as.lower() == (contact.say_as or "").lower():
+        contact.suggested_say_as = None
+    _audit(db, scope, request, "contact.updated", audit)
     db.commit()
     db.refresh(contact)
     return contact

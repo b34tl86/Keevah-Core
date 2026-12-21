@@ -260,7 +260,7 @@ def test_two_contacts_are_merged(db, admin_client, tenant):
     url = f"/api/tenants/{tenant.id}/contacts/{keep.id}/merge"
     assert admin_client.post(url, json={"other_id": keep.id}, headers=H).status_code == 422
     merged = admin_client.post(url, json={"other_id": other.id}, headers=H).json()
-    assert merged["other_numbers"] == ["+971559999999"]
+    assert merged["other_numbers"] == [{"number": "+971559999999", "label": "other"}]
     assert (merged["times_called"], merged["times_dialled"], merged["name"]) == (3, 4, "Ahmed Ali")
     assert db.query(Contact).count() == 1
     db.expire_all()
