@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.33.0] - 2026-12-21
+
+The Audit log now tracks every email about a call and who opened which call.
+
 ### Added
 
 - **The Audit log shows every email sent about a call and whether it reached each person, who opened which call, a person's activity, and can be filtered by date and exported (#71).**
