@@ -341,7 +341,7 @@ const SECOND_STEP_METHODS: Record<string, string> = {
 };
 
 export const OUTCOMES: Record<AuditOutcome, { label: string; tone: Tone }> = {
-  success: { label: "Success", tone: "success" },
+  success: { label: "Done", tone: "success" },
   failure: { label: "Failed", tone: "danger" },
   denied: { label: "Blocked", tone: "warning" },
   skipped: { label: "Not sent", tone: "warning" },

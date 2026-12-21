@@ -33,6 +33,7 @@ const off = member({ user_id: 8, email: "dev@harbourline.test", full_name: "Dev 
 
 const routes: RouteObject[] = [
   { path: "/settings/members", element: <MembersPage /> },
+  { path: "/audit/people/:id", element: <p>Activity page</p> },
   { path: "/settings/users", element: <LegacyRedirect to="/settings/members" /> },
 ];
 
@@ -584,5 +585,23 @@ describe("MembersPage: Invite someone tap target", () => {
     render();
     const button = await screen.findByRole("button", { name: "Invite someone" });
     expect(button.classList.contains("min-h-11")).toBe(expected);
+  });
+});
+
+describe("MembersPage: View activity (#71)", () => {
+  it("opens a person's activity for someone who can view the audit log, even on rows they can't manage", async () => {
+    mockApi();
+    const { user, router } = render();
+    await user.click(await screen.findByRole("button", { name: "More actions for Owner Person" }));
+    await user.click(await screen.findByRole("menuitem", { name: "View activity" }));
+    expect(router.state.location.pathname).toBe("/audit/people/2");
+  });
+
+  it("is absent without audit.view", async () => {
+    mockApi();
+    const { user } = render(withCaps(makeMe("admin"), { remove: ["audit.view"] }));
+    await user.click(await screen.findByRole("button", { name: "More actions for Ana Kaya" }));
+    await screen.findByRole("menuitem", { name: "Switch off" });
+    expect(screen.queryByRole("menuitem", { name: "View activity" })).toBeNull();
   });
 });

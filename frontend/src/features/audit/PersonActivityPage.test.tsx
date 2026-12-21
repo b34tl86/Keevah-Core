@@ -35,3 +35,31 @@ describe("PersonActivityPage", () => {
     await waitFor(() => expect(seen.at(-1)?.get("person")).toBe("9"));
   });
 });
+
+describe("PersonActivityPage: filters and bad ids", () => {
+  it("keeps the person on other filters and on the export", async () => {
+    const seen = mock(null);
+    const { user } = renderPage(<PersonActivityPage />, { path: "/audit/people/9", route: "/audit/people/:userId", me: makeMe("admin") });
+    await screen.findByRole("heading", { name: "Sara Ali" });
+    await user.click(screen.getByRole("combobox", { name: "Filter by type" }));
+    await user.click(await screen.findByRole("option", { name: "Calls" }));
+    await waitFor(() => {
+      expect(seen.at(-1)?.get("category")).toBe("calls");
+      expect(seen.at(-1)?.get("person")).toBe("9");
+    });
+    const url = new URL(screen.getByRole("link", { name: "Export CSV" }).getAttribute("href")!, "http://x");
+    expect(url.pathname).toBe("/api/audit-events/export");
+    expect(url.searchParams.get("person")).toBe("9");
+    expect(url.searchParams.get("category")).toBe("calls");
+  });
+
+  it("says so for an id that isn't a person, and asks for nothing", async () => {
+    const seen = mock(null);
+    let asked = false;
+    server.use(http.get("/api/audit-events/people/:id", () => ((asked = true), HttpResponse.json({}))));
+    renderPage(<PersonActivityPage />, { path: "/audit/people/abc", route: "/audit/people/:userId", me: makeMe("admin") });
+    expect(await screen.findByText("We couldn't find that person.")).toBeInTheDocument();
+    expect(seen).toHaveLength(0);
+    expect(asked).toBe(false);
+  });
+});

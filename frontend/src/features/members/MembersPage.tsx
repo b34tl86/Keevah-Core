@@ -1,9 +1,9 @@
 // Settings → Members: the people in one organisation, with their role, what they can see, and whether they're in.
 // Members manage their own organisation; an operator picks one with ?tenant_id= (the Settings menu's picker).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { EllipsisIcon, MailIcon, PencilIcon, PlusIcon, Trash2Icon, UserCheckIcon, UsersIcon, UserXIcon } from "lucide-react";
+import { EllipsisIcon, HistoryIcon, MailIcon, PencilIcon, PlusIcon, Trash2Icon, UserCheckIcon, UsersIcon, UserXIcon } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
-import { Navigate, useSearchParams } from "react-router";
+import { Navigate, useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { useUser } from "@/auth/auth";
 import { RoleBadge, StateWord } from "@/components/common/badges";
@@ -345,7 +345,7 @@ function Members({ tenantId }: { tenantId: number }) {
                       {member.last_login_at ? formatDateTime(member.last_login_at) : "Never"}
                     </TableCell>
                     <TableCell className="pr-(--card-spacing) text-right">
-                      {(member.can_manage || member.can_resend) && (
+                      {(member.can_manage || member.can_resend || can(me, "audit.view")) && (
                         <RowActions
                           member={member}
                           onEdit={(trigger) => open(member, trigger)}
@@ -394,6 +394,8 @@ function RowActions({
   onSwitchOn: () => void;
   onRemove: (trigger: HTMLElement | null) => void;
 }) {
+  const me = useUser();
+  const navigate = useNavigate();
   const edit = useRef<HTMLButtonElement>(null);
   const more = useRef<HTMLButtonElement>(null);
   // When an item opens a dialog, that dialog owns focus; don't let the menu pull it back.
@@ -424,6 +426,12 @@ function RowActions({
             <DropdownMenuItem onSelect={onResend}>
               <MailIcon aria-hidden="true" />
               Resend invite
+            </DropdownMenuItem>
+          )}
+          {can(me, "audit.view") && (
+            <DropdownMenuItem onSelect={() => void navigate(`/audit/people/${member.user_id}`)}>
+              <HistoryIcon aria-hidden="true" />
+              View activity
             </DropdownMenuItem>
           )}
           {!member.can_manage ? null : member.is_active ? (

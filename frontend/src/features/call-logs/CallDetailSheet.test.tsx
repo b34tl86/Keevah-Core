@@ -1433,3 +1433,22 @@ describe("a call's recording", () => {
     expect(within(dialog).getByText(/Not recorded/)).toBeInTheDocument();
   });
 });
+
+describe("CallDetailRoute: Audit log link (#71)", () => {
+  it("links to the call's audit lines for people who can view the audit log", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    renderCallLogs("/call-logs/101", makeMe("admin"));
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(within(dialog).getByRole("link", { name: "See in the Audit log" })).toHaveAttribute("href", "/audit?call=101");
+  });
+
+  it("is absent without audit.view", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    renderCallLogs("/call-logs/101", withCaps(makeMe("admin"), { remove: ["audit.view"] }));
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    await within(dialog).findByText("Emails about this call");
+    expect(within(dialog).queryByRole("link", { name: "See in the Audit log" })).toBeNull();
+  });
+});
