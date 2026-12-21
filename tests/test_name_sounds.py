@@ -33,6 +33,34 @@ def test_two_sounds_for_the_same_name_are_refused(admin_client, tenant):
     assert r.json()["detail"][0]["loc"] == ["body", "items", 1, "name"]
 
 
+def test_names_are_tidied_before_they_are_compared(admin_client, tenant):
+    r = admin_client.put(_url(tenant), json=[{"name": "Johann  X", "say_as": "Yohann"},
+                                             {"name": "johann x", "say_as": "Yo"}], headers=H)
+    assert r.status_code == 422 and r.json()["detail"][0]["loc"] == ["body", "items", 1, "name"]
+    admin_client.put(_url(tenant), json=[{"name": "  Johann   X ", "say_as": "Yohann"}], headers=H)
+    assert admin_client.get(_url(tenant)).json() == [{"name": "Johann X", "say_as": "Yohann"}]
+
+
+def test_the_list_is_capped_at_a_hundred(admin_client, tenant):
+    def many(n):
+        return [{"name": f"Name{'abcdefghij'[i % 10]}{'klmnopqrst'[i // 10 % 10]}", "say_as": "Nay"} for i in range(n)]
+
+    assert admin_client.put(_url(tenant), json=many(100), headers=H).status_code == 200
+    assert admin_client.put(_url(tenant), json=many(101), headers=H).status_code == 422
+
+
+def test_replacing_one_organisations_list_leaves_another_alone(db, admin_client, tenant):
+    from tests.conftest import make_tenant
+
+    other = make_tenant(db, "Other Co", "other")
+    db.add(NameSound(tenant_id=other.id, name="Johann", say_as="Yohann"))
+    db.commit()
+    assert admin_client.put(_url(tenant), json=[{"name": "Johann", "say_as": "Yo-hann"}], headers=H).status_code == 200
+    admin_client.put(_url(tenant), json=[], headers=H)
+    db.expire_all()
+    assert [(s.name, s.say_as) for s in db.query(NameSound).filter_by(tenant_id=other.id)] == [("Johann", "Yohann")]
+
+
 def test_a_bad_name_or_respelling_is_refused(admin_client, tenant):
     assert admin_client.put(_url(tenant), json=[{"name": "<b>", "say_as": "Bee"}], headers=H).status_code == 422
     assert admin_client.put(_url(tenant), json=[{"name": "Bee", "say_as": "B4"}], headers=H).status_code == 422
@@ -80,6 +108,19 @@ def test_the_preview_refuses_digits_and_is_rate_limited(admin_client, tenant, mo
     assert say("Yohann").status_code == 429  # the 11th in a minute
 
 
+def test_each_person_gets_their_own_ten_previews_a_minute(db, admin_client, tenant, app, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from backend.models import MemberRole
+    from tests.conftest import make_member
+
+    _fake_speech(monkeypatch, [])
+    other = authenticate(TestClient(app), make_member(db, tenant, "second@test.com", MemberRole.admin))
+    say = lambda client: client.post(_url(tenant, "/contacts/say"), json={"say_as": "Yohann"}, headers=H).status_code  # noqa: E731
+    assert [say(admin_client) for _ in range(11)] == [200] * 10 + [429]
+    assert [say(other) for _ in range(11)] == [200] * 10 + [429]
+
+
 def _contact(db, tenant, **fields):
     contact = Contact(tenant_id=tenant.id, name="Johann", number="+971501234567", **fields)
     db.add(contact)
@@ -124,3 +165,10 @@ def test_dismissing_a_sound_suggestion_stops_it_coming_back(db, admin_client, te
     contact.suggested_say_as = None
     returning_callers.after_call(db, tenant, call)
     assert contact.suggested_say_as is None
+
+
+def test_dismissing_with_nothing_pending_is_a_conflict(db, admin_client, tenant):
+    contact = _contact(db, tenant)
+    r = admin_client.post(_url(tenant, f"/contacts/{contact.id}/suggestion"),
+                          json={"accept": False, "field": "say_as"}, headers=H)
+    assert r.status_code == 409

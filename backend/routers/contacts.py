@@ -9,13 +9,14 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from backend.dependencies import get_db, org_scope
-from backend.models import NameSound, Tenant
 from backend.middleware.rate_limit import limiter
+from backend.models import NameSound, Tenant
 from backend.permissions import Cap
+from backend.routers.imports import _per_person  # the one rate-limit key for a signed-in person
 from backend.services import ai_models, audit_service, caller_numbers, contacts, contacts_csv, staff_pins
 from backend.services.errors import field_error
-from backend.services.voice_service import PreviewUnavailable, say_text
 from backend.services.scope import OrgScope
+from backend.services.voice_service import PreviewUnavailable, say_text
 
 router = APIRouter(prefix="/api/tenants/{tenant_id}", tags=["contacts"])
 MANAGE = org_scope(Cap.DIAL_OUT_MANAGE)  # dial-out switch, prefix, PINs, caller settings
@@ -220,7 +221,9 @@ def replace_name_sounds(body: Annotated[list[NameSoundIn], Field(max_length=cont
                         request: Request, db: Session = Depends(get_db), scope: OrgScope = Depends(EDIT)):
     """The organisation's own list of how names are said, replaced as a whole."""
     seen: set[str] = set()
+    names = [contacts.tidy(item.name) for item in body]
     for i, item in enumerate(body):
+        item.name = names[i]
         for field, problem in (("name", contacts.name_problem(item.name)), ("say_as", contacts.say_as_problem(item.say_as))):
             if problem:
                 raise HTTPException(422, [{"loc": ["body", "items", i, field], "msg": problem, "type": "value_error"}])
@@ -237,7 +240,7 @@ def replace_name_sounds(body: Annotated[list[NameSoundIn], Field(max_length=cont
 
 
 @router.post("/contacts/say")
-@limiter.limit(SAY_LIMIT)
+@limiter.limit(SAY_LIMIT, key_func=_per_person)
 async def say_name(body: SayIn, request: Request, db: Session = Depends(get_db), scope: OrgScope = Depends(EDIT)):
     """Keeva saying `say_as` in the organisation's voice, so an admin can hear a respelling before keeping it."""
     problem = contacts.say_as_problem(body.say_as)
