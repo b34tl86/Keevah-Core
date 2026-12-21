@@ -103,7 +103,9 @@ def test_no_server_is_recorded_in_the_organisations_audit_log(db, engine, tenant
 
     (event,) = failures(db)
     assert (event.tenant_id, event.outcome, event.target_id) == (tenant.id, "failure", str(call.id))
-    assert event.details == {"to": RECIPIENT, "reason": NO_SERVER}
+    assert event.details == {"kind": "summary", "to": RECIPIENT, "intended": {"type": "org"},
+                             "parts": ["details", "summary"] + (["transcript"] if tenant.email_include_transcript else []),
+                             "result": "failed", "reason": NO_SERVER}
     items = admin_client.get("/api/audit-events?category=call_logs").json()["items"]
     assert [i["action"] for i in items] == ["call_logs.email_failed"]  # the organisation's admins can see it
 

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LinkIcon, MailIcon, SearchXIcon, UsersIcon } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
-import { useHref, useLocation, useNavigate, useOutletContext, useParams } from "react-router";
+import { Link, useHref, useLocation, useNavigate, useOutletContext, useParams } from "react-router";
 import { toast } from "sonner";
 import { cn } from "cn";
 import { useUser } from "@/auth/auth";
@@ -26,6 +26,7 @@ import { errorMessage, isStatus } from "@/lib/errors";
 import { formatClock, formatDateTimeWithZone, formatDuration, formatTime, humanize } from "@/lib/format";
 import { can } from "@/lib/capabilities";
 import type { CallLogDetail, CallRecording, MeetingRecord, SecurityFlag, TranscriptEntry } from "@/types/api";
+import { DeliveryHistory } from "./DeliveryHistory";
 import { callLogKeys, callLogQuery, markReturned, resendSummary } from "./api";
 import { callBackNumber } from "./call-back";
 import { useMarkReturned } from "./use-mark-returned";
@@ -320,6 +321,16 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
       ))}
     </dl>
   );
+  const deliveries = (
+    <div className="space-y-2">
+      <DeliveryHistory callId={call.id} zone={zone} />
+      {can(user, "audit.view") && (
+        <Link to={`/audit?call=${call.id}`} className="inline-block text-sm font-medium underline underline-offset-4">
+          See in the Audit log
+        </Link>
+      )}
+    </div>
+  );
   const appointments = <CallAppointments callId={call.id} callUuid={call.call_uuid} tenantId={call.tenant_id} />;
 
   if (phone) {
@@ -370,6 +381,7 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
           </details>
           {details}
           {appointments}
+          {deliveries}
         </div>
 
         {hasBar && (
@@ -431,6 +443,8 @@ function CallDetailView({ call }: { call: CallLogDetail }) {
         {message}
 
         <DetailSection title="Transcript">{transcript}</DetailSection>
+
+        {deliveries}
       </div>
     </>
   );
@@ -681,6 +695,7 @@ function ReturnedControl({ call }: { call: CallLogDetail }) {
  */
 function ResendSummaryButton({ callId }: { callId: number }) {
   const user = useUser();
+  const queryClient = useQueryClient();
   const [announcement, setAnnouncement] = useState("");
   const resend = useMutation({
     mutationFn: () => resendSummary(callId),
@@ -694,6 +709,8 @@ function ResendSummaryButton({ callId }: { callId: number }) {
       toast.error(message);
       setAnnouncement(message);
     },
+    // A failed send writes a line too.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: callLogKeys.deliveries(callId) }),
   });
   if (!can(user, "calls.resend_email")) return null;
   return (

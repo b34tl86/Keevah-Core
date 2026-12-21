@@ -128,7 +128,8 @@ def test_the_summary_email_is_branded_and_sends_the_logo(db, tenant, outbox):
 def test_a_member_share_is_branded(db, tenant, outbox):
     brand_tenant(db, tenant)
     ok, _ = email_service.send_call_to_member(db, tenant, make_call_log(db, tenant), CONFIG, "m@x.test", "Ann",
-                                              details=True, summary=True, transcript=False)
+                                              details=True, summary=True, transcript=False,
+                                              intended={"type": "member", "id": 1, "name": "Ann"})
     assert ok and "Acme Ltd, 1 High St" in outbox[0]["html"] and outbox[0]["images"]
 
 

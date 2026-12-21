@@ -26,3 +26,11 @@ class AuditEventPage(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+class PersonActivityOut(BaseModel):
+    user_id: int
+    email: str
+    name: str
+    last_sign_in: datetime | None
+    last_active: datetime | None

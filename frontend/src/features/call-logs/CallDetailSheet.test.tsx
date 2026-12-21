@@ -478,6 +478,25 @@ describe("CallDetailRoute", () => {
     expect(within(dialog).getAllByRole("status").map((s) => s.textContent)).toContain("Summary sent to front-desk@acme.example.com");
   });
 
+  it("reloads the emails about this call after a resend", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    let loads = 0;
+    server.use(
+      http.get("/api/call-logs/101/deliveries", () => {
+        loads += 1;
+        return HttpResponse.json({ items: [] });
+      }),
+      http.post("/api/call-logs/:id/email", () => HttpResponse.json({ to: "front-desk@acme.example.com" })),
+    );
+    const { user } = renderCallLogs("/call-logs/101");
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    await within(dialog).findByText("No emails about this call yet.");
+    expect(loads).toBe(1);
+    await user.click(within(dialog).getByRole("button", { name: "Resend summary email" }));
+    await waitFor(() => expect(loads).toBe(2));
+  });
+
   it("says why the summary email wasn't sent", async () => {
     mockCallLogList();
     mockCallLogDetail();
@@ -1073,7 +1092,7 @@ describe("CallDetailRoute on phones", () => {
     const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
 
     const headings = within(dialog).getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
-    expect(headings).toEqual(["Message left", "AI summary", "Action items"]);
+    expect(headings).toEqual(["Message left", "AI summary", "Action items", "Emails about this call"]);
     const summary = within(dialog).getByText("Transcript", { selector: "summary" });
     const details = summary.closest("details")!;
     const dl = within(dialog).getByText("Started").closest("dl")!;
@@ -1431,5 +1450,24 @@ describe("a call's recording", () => {
     await waitFor(() => expect(gets).toBe(2));
     await waitFor(() => expect(within(dialog).getByRole("heading", { name: "Recording" })).toHaveFocus());
     expect(within(dialog).getByText(/Not recorded/)).toBeInTheDocument();
+  });
+});
+
+describe("CallDetailRoute: Audit log link (#71)", () => {
+  it("links to the call's audit lines for people who can view the audit log", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    renderCallLogs("/call-logs/101", makeMe("admin"));
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    expect(within(dialog).getByRole("link", { name: "See in the Audit log" })).toHaveAttribute("href", "/audit?call=101");
+  });
+
+  it("is absent without audit.view", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    renderCallLogs("/call-logs/101", withCaps(makeMe("admin"), { remove: ["audit.view"] }));
+    const dialog = await screen.findByRole("dialog", { name: "Alice Wong" });
+    await within(dialog).findByText("Emails about this call");
+    expect(within(dialog).queryByRole("link", { name: "See in the Audit log" })).toBeNull();
   });
 });

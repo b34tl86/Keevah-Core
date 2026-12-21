@@ -9,6 +9,7 @@ export const callLogKeys = {
   all: ["call-logs"] as const,
   list: (filters: CallLogFilters, page: number, pageSize: number) => ["call-logs", "list", filters, page, pageSize] as const,
   detail: (id: number | string) => ["call-logs", "detail", String(id)] as const,
+  deliveries: (id: number | string) => ["call-logs", "detail", String(id), "deliveries"] as const,
 };
 
 export const callLogsQuery = (filters: CallLogFilters, page = 1, pageSize = CALL_LOGS_PAGE_SIZE) =>
@@ -23,6 +24,35 @@ export const callLogQuery = (id: number | string) =>
     queryKey: callLogKeys.detail(id),
     queryFn: ({ signal }) => api.get<CallLogDetail>(`/api/call-logs/${encodeURIComponent(String(id))}`, undefined, signal),
     staleTime: 5 * 60_000, // a finished call doesn't change
+  });
+
+export type DeliveryKind = "summary" | "resend" | "share" | "transfer_notes" | "return_call" | "meeting_notes";
+export type DeliveryResult = "sent" | "failed" | "not_sent";
+/** Who an email was meant for: never the caller. Missing when nobody matched. */
+export type DeliveryRecipient =
+  | { type: "org" }
+  | { type: "member"; id: number; name: string }
+  | { type: "staff"; name: string }
+  | { type: "department"; name: string };
+export interface Delivery {
+  at: string;
+  kind: DeliveryKind;
+  result: DeliveryResult;
+  intended: DeliveryRecipient | null;
+  /** The person who sent it; null when Keevah did. */
+  by: string | null;
+  /** Only for those who can read the audit log. */
+  to?: string | null;
+  reason?: string;
+  /** The address isn't the recipient's today. */
+  changed: boolean;
+}
+
+/** The emails sent, failed or skipped about a call, newest first. */
+export const deliveriesQuery = (id: number | string) =>
+  queryOptions({
+    queryKey: callLogKeys.deliveries(id),
+    queryFn: ({ signal }) => api.get<{ items: Delivery[] }>(`/api/call-logs/${encodeURIComponent(String(id))}/deliveries`, undefined, signal),
   });
 
 /** Marks a message as returned (or, with `returned` false, as waiting again): calls.mark_returned. It names the

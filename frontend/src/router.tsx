@@ -120,6 +120,7 @@ export const routes: RouteObject[] = [
         element: <RequireCap cap="audit.view" />,
         children: [
           { path: "audit", lazy: async () => ({ Component: (await import("@/features/audit/AuditLogPage")).AuditLogPage }) },
+          { path: "audit/people/:userId", lazy: async () => ({ Component: (await import("@/features/audit/PersonActivityPage")).PersonActivityPage }) },
         ],
       },
       // About Keevah (#62): getting started, what Keevah can do and what's new.

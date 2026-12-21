@@ -111,6 +111,7 @@ def run_migrations(eng: Engine) -> None:
         if "retention_days" not in cols:
             conn.execute(text("ALTER TABLE tenants ADD COLUMN retention_days INTEGER"))
             conn.commit()
+        _ensure_column(conn, "tenants", "activity_view_days", "INTEGER DEFAULT 365")
         for column, default in (("ring_seconds", 25), ("max_call_minutes", 30),
                                 ("silence_prompt_seconds", 15), ("silence_hangup_seconds", 30),
                                 ("wait_amber_seconds", 30), ("wait_red_seconds", 60)):
@@ -266,6 +267,9 @@ def run_migrations(eng: Engine) -> None:
                            ("ix_call_logs_return_call_matched", "return_call_matched"),
                            ("ix_call_logs_kind", "kind")) if has_calls else ():
             conn.execute(text(f"CREATE INDEX IF NOT EXISTS {name} ON call_logs ({cols})"))
+        has_audit = conn.execute(text("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'audit_events'")).first()
+        if has_audit:
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_audit_events_tenant_target ON audit_events (tenant_id, target_type, target_id)"))
         conn.commit()
 
 

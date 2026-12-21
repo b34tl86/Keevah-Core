@@ -4,6 +4,7 @@ import { formatDateTimeWithZone, humanize } from "@/lib/format";
 import { formatUaeNational } from "@/lib/phone";
 import { reportTitle } from "@/features/reports/types";
 import { FORMAT_TEXT, PAUSE_AUDIT_TEXT } from "@/features/reports/schedules/words";
+import { departmentLabel, deliveryReason } from "@/features/call-logs/copy";
 import type { AuditEvent, AuditOutcome } from "./api";
 import type { Tone } from "@/lib/status";
 import { THEMES } from "@/theme/themes";
@@ -72,7 +73,13 @@ const LABELS: Record<string, string> = {
   "reports.schedule_send_requested": "Asked to send a report email now",
   "tenant.report_attachment_domains_changed": "Changed the allowed email domains for report attachments",
   "call_logs.purged": "Deleted old calls (data retention)",
-  "call_logs.email_failed": "Couldn't email a call summary",
+  "audit.views_purged": "Removed old records of who opened calls",
+  "call_logs.email_sent": "Emailed a call",
+  "call_logs.email_failed": "Couldn't email a call",
+  "call_logs.email_not_sent": "Didn't email a call",
+  "call_logs.viewed": "Opened a call",
+  "call_logs.transcript_viewed": "Read a call's transcript",
+  "audit.exported": "Exported the audit log",
   "call_logs.email_resent": "Sent a call summary again",
   "call_logs.shared": "Emailed a call to members",
   "live_call.transferred_to_fallback": "Sent a live call to the fallback",
@@ -230,6 +237,7 @@ const FIELD_LABELS: Record<string, string> = {
   time_zone: "Time zone",
   opening_hours: "Opening hours",
   retention_days: "Data retention",
+  activity_view_days: "Records of who opened calls",
   noise_reduction: "Noise reduction",
   english_summaries: "English call summaries",
   ai_notice_enabled: "AI notice",
@@ -336,9 +344,10 @@ const SECOND_STEP_METHODS: Record<string, string> = {
 };
 
 export const OUTCOMES: Record<AuditOutcome, { label: string; tone: Tone }> = {
-  success: { label: "Success", tone: "success" },
+  success: { label: "Done", tone: "success" },
   failure: { label: "Failed", tone: "danger" },
   denied: { label: "Blocked", tone: "warning" },
+  skipped: { label: "Not sent", tone: "warning" },
 };
 
 export function eventLabel(action: string): string {
@@ -346,6 +355,7 @@ export function eventLabel(action: string): string {
 }
 
 function showField(field: string, value: unknown): string {
+  if (field === "activity_view_days") return typeof value === "number" ? `${value} days` : "kept";
   if (field === "retention_days") return typeof value === "number" ? `${value} days` : "kept forever";
   if ((field === "dial_out_enabled" || field === "return_calls_enabled" || field === "meetings_enabled" || field === "call_recording_enabled" || field === "call_recording_in_backups" || field === "allow_live_transfer" || field === "staff_match_caller_name") && typeof value === "boolean") {
     return value ? "on" : "off";
@@ -421,6 +431,34 @@ function scheduleSummary(event: AuditEvent): string | null {
   return null;
 }
 
+const DELIVERY_KINDS: Record<string, string> = {
+  summary: "Summary",
+  resend: "Summary sent again",
+  share: "Shared",
+  transfer_notes: "Call notes",
+  return_call: "Return-call message",
+  meeting_notes: "Meeting notes",
+};
+
+/** Who a delivery was meant for, in words. A line without an intended recipient is still readable. */
+function intendedWords(intended: unknown, kind: string): string {
+  const who = intended && typeof intended === "object" ? (intended as { type?: string; name?: string }) : null;
+  if (!who || typeof who.type !== "string") return "Unknown recipient";
+  if (who.type === "org") return kind === "summary" || kind === "resend" ? "your organisation's address" : "your organisation";
+  if (typeof who.name !== "string" || !who.name) return "Unknown recipient";
+  return who.type === "department" ? departmentLabel(who.name) : who.name;
+}
+
+/** An email about a call, one line per recipient: "Call notes to Sales", "Shared with Sara Ali", then why it didn't go. */
+function deliverySummary(event: AuditEvent): string | null {
+  if (!/^call_logs\.email_(sent|failed|not_sent)$/.test(event.action)) return null;
+  const d = event.details;
+  if (typeof d.kind !== "string") return null;
+  const kind = DELIVERY_KINDS[d.kind] ?? humanize(d.kind);
+  const line = `${kind} ${d.kind === "share" ? "with" : "to"} ${intendedWords(d.intended, d.kind)}`;
+  return typeof d.reason === "string" && d.reason ? `${line}. ${deliveryReason(d.reason)}` : line;
+}
+
 /** One line of context: what changed, why it failed, how much was exported. */
 export function eventSummary(event: AuditEvent): string {
   const d = event.details;
@@ -465,6 +503,8 @@ export function eventSummary(event: AuditEvent): string {
     return withOwner ? `${title}, with its owner` : title;
   }
   if (event.action === "auth.sessions_revoked" && typeof d.ended === "number") return `${d.ended} signed out`;
+  const delivery = deliverySummary(event);
+  if (delivery !== null) return delivery;
   if (event.action === "call_logs.email_failed" && typeof d.reason === "string") {
     return typeof d.to === "string" ? `To ${d.to}: ${d.reason}` : d.reason;
   }

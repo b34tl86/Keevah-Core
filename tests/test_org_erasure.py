@@ -740,3 +740,20 @@ def test_clear_history_removes_a_starts_with_caller_template_and_audits_the_coun
     assert db.get(ReportTemplate, prefix_id) is None and db.get(ReportTemplate, private_id) is not None
     line = db.scalars(select(AuditEvent).where(AuditEvent.action == "tenant.history_cleared")).one()
     assert line.details["erased"]["report_templates"] == 1
+
+
+def test_removing_an_organisation_blanks_its_delivery_lines(super_admin_client, db, two_orgs):
+    org, *_ = two_orgs
+    org_id = org.id
+    audit_service.record(db, "call_logs.email_sent", tenant_id=org_id, target_type="call_log", target_id="1",
+                         details={"kind": "summary", "to": "front-desk@acme.example.com", "parts": ["summary"],
+                                  "result": "sent"})
+    db.commit()
+    _switch_off(db, org)
+
+    assert _remove(super_admin_client, org_id).status_code == 204
+
+    db.expire_all()
+    line = db.scalars(select(AuditEvent).where(AuditEvent.action == "call_logs.email_sent",
+                                               AuditEvent.tenant_id == org_id)).one()
+    assert line.details == {} and line.target_id == "1"

@@ -132,3 +132,14 @@ describe("Accounts", () => {
     await waitFor(() => expect(deleted).toEqual(["/api/users/9/permanent"]));
   });
 });
+
+describe("Accounts: View activity (#71)", () => {
+  it("opens a person's activity", async () => {
+    mockAccounts();
+    const utils = renderPage(<UsersPage />, { path: "/settings/accounts", me: makeMe("super_admin") });
+    await screen.findByRole("table", { name: "Accounts" });
+    await utils.user.click(screen.getByRole("button", { name: "Actions for Ana Kaya" }));
+    await utils.user.click(await screen.findByRole("menuitem", { name: "View activity" }));
+    expect(utils.router.state.location.pathname).toBe("/audit/people/5");
+  });
+});

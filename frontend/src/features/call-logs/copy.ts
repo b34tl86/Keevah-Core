@@ -81,11 +81,27 @@ export function meetingNotesLine(meeting: MeetingRecord, zone?: string): string 
   return ending.startsWith(".") ? `${from}${ending}` : `${from} ${ending}`;
 }
 
+/** Why an email wasn't sent, in words, for the codes Keevah writes. Anything else (an email server's own message) is shown as it is. */
+export const DELIVERY_REASONS: Record<string, string> = {
+  no_address: "No address on file",
+  no_tls: "The email server isn't encrypted",
+  not_allowed: "This address can't receive notes",
+};
+
+export const deliveryReason = (reason: string): string => (Object.hasOwn(DELIVERY_REASONS, reason) ? DELIVERY_REASONS[reason]! : reason);
+
+/** A department named the way people say it: "Sales department". */
+export function departmentLabel(name: string): string {
+  const said = name.replace(/_/g, " ").trim();
+  return said ? `${said.charAt(0).toUpperCase()}${said.slice(1)} department` : "Department";
+}
+
+const notSent = (code: string) => `No email sent: ${deliveryReason(code).replace(/^./, (c) => c.toLowerCase())}`;
 const EMAIL_LINES: Record<NonNullable<MeetingRecord["email"]>, string> = {
   sent: "Notes emailed to the person who asked",
-  no_address: "No email sent: no address on file",
-  no_tls: "No email sent: the email server isn't encrypted",
-  not_allowed: "No email sent: this address can't receive notes",
+  no_address: notSent("no_address"),
+  no_tls: notSent("no_tls"),
+  not_allowed: notSent("not_allowed"),
   failed: "The notes email couldn't be sent",
 };
 

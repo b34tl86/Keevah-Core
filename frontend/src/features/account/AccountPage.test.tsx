@@ -100,6 +100,11 @@ describe("AccountPage", () => {
       "Signed-in devices",
       "Recent activity",
     ]);
+    expect(
+      screen.getByText(
+        "Keevah records what you open and change in the dashboard, so your organisation's admins can see it in the Audit log.",
+      ),
+    ).toBeInTheDocument();
     const profile = screen.getByRole("region", { name: "Profile" });
     expect(within(profile).getByLabelText("Name")).toHaveValue("Ada Admin");
     expect(within(profile).getByText("admin@example.com")).toBeInTheDocument();

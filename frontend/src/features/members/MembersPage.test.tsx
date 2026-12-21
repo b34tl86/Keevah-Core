@@ -33,6 +33,7 @@ const off = member({ user_id: 8, email: "dev@harbourline.test", full_name: "Dev 
 
 const routes: RouteObject[] = [
   { path: "/settings/members", element: <MembersPage /> },
+  { path: "/audit/people/:id", element: <p>Activity page</p> },
   { path: "/settings/users", element: <LegacyRedirect to="/settings/members" /> },
 ];
 
@@ -513,9 +514,24 @@ describe("MembersPage: on phones (#56)", () => {
     expect(await screen.findByRole("menuitem", { name: "Switch on" })).toBeInTheDocument();
   });
 
+  it("View activity is in a row's menu with audit.view, even where nothing else can be done, and absent without it", async () => {
+    mockApi([owner, ana]);
+    const first = render();
+    await first.user.click(await screen.findByRole("button", { name: "Actions for Owner Person" }));
+    await first.user.click(await screen.findByRole("menuitem", { name: "View activity" }));
+    expect(first.router.state.location.pathname).toBe("/audit/people/2");
+    first.unmount();
+
+    const second = render(withCaps(makeMe("admin"), { remove: ["audit.view"] }));
+    await second.user.click(await screen.findByRole("button", { name: "Actions for Ana Kaya" }));
+    await screen.findByRole("menuitem", { name: "Switch off" });
+    expect(screen.queryByRole("menuitem", { name: "View activity" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Actions for Owner Person" })).toBeNull();
+  });
+
   it("a row with nothing to do has no menu button", async () => {
     mockApi([member({ user_id: 1, full_name: "Me Myself", can_manage: false, can_resend: false }), ana]);
-    render();
+    render(withCaps(makeMe("owner"), { remove: ["audit.view"] }));
     await screen.findByText("Me Myself");
     expect(screen.getByText("(you)")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Actions for Me Myself" })).toBeNull();
@@ -584,5 +600,23 @@ describe("MembersPage: Invite someone tap target", () => {
     render();
     const button = await screen.findByRole("button", { name: "Invite someone" });
     expect(button.classList.contains("min-h-11")).toBe(expected);
+  });
+});
+
+describe("MembersPage: View activity (#71)", () => {
+  it("opens a person's activity for someone who can view the audit log, even on rows they can't manage", async () => {
+    mockApi();
+    const { user, router } = render();
+    await user.click(await screen.findByRole("button", { name: "More actions for Owner Person" }));
+    await user.click(await screen.findByRole("menuitem", { name: "View activity" }));
+    expect(router.state.location.pathname).toBe("/audit/people/2");
+  });
+
+  it("is absent without audit.view", async () => {
+    mockApi();
+    const { user } = render(withCaps(makeMe("admin"), { remove: ["audit.view"] }));
+    await user.click(await screen.findByRole("button", { name: "More actions for Ana Kaya" }));
+    await screen.findByRole("menuitem", { name: "Switch off" });
+    expect(screen.queryByRole("menuitem", { name: "View activity" })).toBeNull();
   });
 });

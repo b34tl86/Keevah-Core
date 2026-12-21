@@ -70,10 +70,12 @@ def test_what_needs_attention_is_counted_over_the_last_24_hours(super_admin_clie
     make_call_log(db, dubai, started_at=datetime(2026, 10, 22, 16, 0), end_reason="connect_failed")  # too old
     event = audit_service.record(db, "call_logs.email_failed", tenant_id=dubai.id, outcome="failure")
     event.created_at = datetime(2026, 10, 24, 12, 0)
+    skipped = audit_service.record(db, "call_logs.email_not_sent", tenant_id=dubai.id, outcome="skipped")
+    skipped.created_at = datetime(2026, 10, 24, 12, 5)  # not sent counts with failed
     db.commit()
     registry.upsert("4f3c2a1e-8b7d-4c6e-9f0a-1b2c3d4e5f60", dubai.id, status="in_progress")
     dubai_row = row(super_admin_client.get("/api/board").json(), "Credo Novus")
-    assert (dubai_row["ai_problems_24h"], dubai_row["failed_emails_24h"], dubai_row["live_calls"]) == (2, 1, 1)
+    assert (dubai_row["ai_problems_24h"], dubai_row["failed_emails_24h"], dubai_row["live_calls"]) == (2, 2, 1)
 
 
 def test_an_organisation_without_hours_is_always_open(super_admin_client, db, orgs):

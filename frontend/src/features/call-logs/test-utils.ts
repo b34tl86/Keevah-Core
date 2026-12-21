@@ -28,6 +28,7 @@ export function mockCallLogDetail(detail: CallLogDetail | { status: number; deta
   const ids: string[] = [];
   server.use(
     http.get("/api/appointments", () => HttpResponse.json({ items: [], total: 0, page: 1, page_size: 25 })),
+    http.get("/api/call-logs/:id/deliveries", () => HttpResponse.json({ items: [] })),
     http.get("/api/call-logs/:id", ({ params }) => {
       ids.push(String(params.id));
       if ("status" in detail) return HttpResponse.json({ detail: detail.detail ?? "Error" }, { status: detail.status });

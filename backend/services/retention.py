@@ -1,6 +1,6 @@
 """Data retention: each organisation can have call history deleted once it is older than a set number of days.
 
-No period set (the default) keeps everything. Contacts saved from calls go too, once their caller hasn't called within
+No period set (the default) keeps everything. Lines of who opened a call are removed after their own period. Contacts saved from calls go too, once their caller hasn't called within
 the period. The scheduler runs it once an hour; each deletion is written
 to the organisation's audit log.
 """
@@ -12,7 +12,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from backend.database import utcnow
-from backend.models import CallLog, Contact, Tenant, Transcript
+from backend.models import AuditEvent, CallLog, Contact, Tenant, Transcript
 from backend.models.contact import SOURCE_CALL
 from backend.services import audit_service, call_recording
 from backend.services.reports import exports
@@ -59,6 +59,8 @@ def purge_expired(db: Session, now: datetime | None = None) -> dict[int, int]:
             exports.unlink_files(paths)
             deleted[tenant.id] = count
         _purge_caller_contacts(db, tenant, now)
+    for tenant in db.scalars(select(Tenant).where(Tenant.activity_view_days.is_not(None))).all():
+        _purge_view_lines(db, tenant, now)
     return deleted
 
 
@@ -73,6 +75,23 @@ def _purge_caller_contacts(db: Session, tenant: Tenant, now: datetime) -> int:
     if count:
         audit_service.record(db, "contacts.purged", tenant_id=tenant.id,
                              details={"deleted": count, "retention_days": tenant.retention_days})
+    db.commit()
+    return count
+
+
+VIEW_ACTIONS = ("call_logs.viewed", "call_logs.transcript_viewed")
+
+
+def _purge_view_lines(db: Session, tenant: Tenant, now: datetime) -> int:
+    """Delete the audit lines of who opened a call or its transcript once they are older than the organisation's
+    period (#71). Every other audit line stays. Audit lines can't be changed or deleted through the ORM, so this is a
+    plain table delete restricted to those two actions and this organisation."""
+    days = tenant.activity_view_days
+    count = db.execute(delete(AuditEvent.__table__).where(
+        AuditEvent.tenant_id == tenant.id, AuditEvent.action.in_(VIEW_ACTIONS),
+        AuditEvent.created_at < now - timedelta(days=days))).rowcount or 0
+    if count:
+        audit_service.record(db, "audit.views_purged", tenant_id=tenant.id, details={"deleted": count, "days": days})
     db.commit()
     return count
 

@@ -24,7 +24,7 @@ from backend.schemas.call_log import (
 )
 from backend.schemas.common import STRICT_INPUT, Blankable
 from backend.schemas.tenant import share_mode
-from backend.services import audit_service, call_recording, email_service, roles
+from backend.services import audit_service, call_recording, deliveries, delivery_history, email_service, roles
 from backend.services.call_service import (
     CallLogFilters,
     contact_names,
@@ -177,10 +177,20 @@ def mark_unreturned(call_id: int, request: Request, db: Session = Depends(get_db
     return _set_returned(db, request, scope, call_id, False)
 
 
+def _log_view(db: Session, scope: OrgScope, request: Request, call: CallLog, action: str) -> None:
+    """Opening a call, or reading its words, is one audit line per person per call per VIEW_WINDOW. No details: the
+    line says who and which call, never what the call held. An operator's view belongs to the call's organisation."""
+    if not audit_service.done_lately(db, action=action, actor_id=scope.user.id, tenant_id=call.tenant_id,
+                                     call_id=call.id, window=audit_service.VIEW_WINDOW):
+        audit_service.record(db, action, tenant_id=call.tenant_id, actor=scope.user, actor_role=scope.actor_role,
+                             request=request, target_type="call_log", target_id=call.id)
+
+
 @router.get("/{call_id}", response_model=CallLogDetail)
-def call_log_detail(call_id: int, db: Session = Depends(get_db),
+def call_log_detail(call_id: int, request: Request, db: Session = Depends(get_db),
                     scope: OrgScope = Depends(org_scope(Cap.CALLS_VIEW, allow_platform=True))):
     log = get_call_log(db, scope, call_id)
+    _log_view(db, scope, request, log, "call_logs.viewed")
     detail = CallLogDetail.model_validate(log)
     detail.recording = call_recording.block(log)
     detail.caller_name = detail.caller_name or contact_names(db, [log]).get(log.id)
@@ -188,9 +198,20 @@ def call_log_detail(call_id: int, db: Session = Depends(get_db),
         # Summary, caller details and the message stay; the words of the conversation don't.
         # The caller's own words when they asked for the instructions go too: they are part of the conversation.
         detail.transcripts, detail.security_flags, detail.transcripts_hidden = [], None, True
+    elif log.transcripts:
+        _log_view(db, scope, request, log, "call_logs.transcript_viewed")
+    db.commit()
     tenant = db.get(Tenant, log.tenant_id)
     detail.receptionist_name = tenant.receptionist_name if tenant else None
     return detail
+
+
+@router.get("/{call_id}/deliveries")
+def call_deliveries(call_id: int, db: Session = Depends(get_db),
+                    scope: OrgScope = Depends(org_scope(Cap.CALLS_VIEW, allow_platform=True))):
+    """The emails sent, failed or skipped about this call, newest first."""
+    call = get_call_log(db, scope, call_id, CALL_NOT_FOUND)
+    return {"items": delivery_history.lines(db, scope, call)}
 
 
 @router.post("/{call_id}/email")
@@ -203,7 +224,8 @@ def resend_summary_email(
     why when it can't; a failed send is in the audit log, as after a call."""
     call = get_call_log(db, scope, call_id, CALL_NOT_FOUND)  # out of scope looks exactly like missing
     tenant = db.get(Tenant, call.tenant_id)
-    sent, why = email_service.deliver_call_summary(db, tenant, call)
+    sent, why = email_service.deliver_call_summary(db, tenant, call, kind="resend", actor=scope.user,
+                                                   actor_role=scope.actor_role, request=request)
     if not sent:
         if why == email_service.NO_TLS:
             raise HTTPException(status.HTTP_409_CONFLICT, why)  # as the share route answers it
@@ -453,20 +475,22 @@ def share_call(
         raise HTTPException(status.HTTP_409_CONFLICT, email_service.NO_TLS)
 
     sender = scope.user.full_name or scope.user.email
-    # (address, from the staff list?): a member gets the link to the call, a staff-list person doesn't.
-    recipients = [(members[uid][1].email, False) for uid in picked] + [(address, True) for _, address in staff]
+    # (address, from the staff list?, who it's for): a member gets the link to the call, a staff-list person doesn't.
+    recipients = ([(members[uid][1].email, False, deliveries.member(members[uid][1])) for uid in picked]
+                  + [(address, True, deliveries.staff(name)) for name, address in staff])
     sent: list[str] = []
     staff_sent: list[str] = []
     failed: list[dict[str, str]] = []
     done: set[str] = set()
-    for to, from_staff_list in recipients:  # one email each: nobody sees who else got it
+    for to, from_staff_list, intended in recipients:  # one email each: nobody sees who else got it
         if to.lower() in done:  # an old staff list may give two people one address
             continue
         done.add(to.lower())
         ok, why = email_service.send_call_to_member(db, tenant, call, config, to, sender, details=body.details,
                                                     summary=body.summary,
                                                     transcript=body.transcript and not from_staff_list,
-                                                    link=not from_staff_list)
+                                                    link=not from_staff_list, intended=intended, actor=scope.user,
+                                                    actor_role=scope.actor_role, request=request)
         if ok:
             sent.append(to)
             if from_staff_list:

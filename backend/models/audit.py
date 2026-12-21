@@ -9,7 +9,9 @@ from backend.database import Base, utcnow
 
 class AuditEvent(Base):
     __tablename__ = "audit_events"
-    __table_args__ = (Index("ix_audit_events_subject_action_time", "subject", "action", "created_at"),)
+    __table_args__ = (Index("ix_audit_events_subject_action_time", "subject", "action", "created_at"),
+                      # one call's lines, for its email history and the Audit log's call filter
+                      Index("ix_audit_events_tenant_target", "tenant_id", "target_type", "target_id"))
 
     id: Mapped[int] = mapped_column(primary_key=True)
     created_at: Mapped[datetime] = mapped_column(default=utcnow, index=True)

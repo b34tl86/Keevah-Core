@@ -9,12 +9,10 @@ import re
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from backend.database import utcnow
 from backend.dependencies import get_db, org_scope
-from backend.models import AuditEvent, CallLog
+from backend.models import CallLog
 from backend.permissions import Cap
 from backend.services import audit_service, call_recording
 from backend.services.call_service import CALL_NOT_FOUND, get_call_log
@@ -36,14 +34,6 @@ def _recorded_call(db: Session, scope: OrgScope, call_id: int, *, needs_words: b
     if not call.recording_name:
         raise HTTPException(status.HTTP_404_NOT_FOUND, NO_RECORDING)
     return call
-
-
-def _heard_lately(db: Session, scope: OrgScope, call: CallLog) -> bool:
-    """Whether this person's listening to this call is already in the audit log from the last few minutes."""
-    return db.scalar(select(AuditEvent.id).where(
-        AuditEvent.action == "recording.played", AuditEvent.actor_id == scope.user.id,
-        AuditEvent.tenant_id == call.tenant_id, AuditEvent.target_type == "call_log",
-        AuditEvent.target_id == str(call.id), AuditEvent.created_at >= utcnow() - PLAYED_WINDOW).limit(1)) is not None
 
 
 def _audio(call: CallLog) -> bytes:
@@ -89,7 +79,8 @@ def play_recording(call_id: int, request: Request, db: Session = Depends(get_db)
         headers["Content-Range"] = f"bytes {first}-{last}/{size}"
     # Every request that returns audio is audited, but seeking in the player doesn't flood the log: a listen by the
     # same person to the same call is one line per window.
-    if not _heard_lately(db, scope, call):
+    if not audit_service.done_lately(db, action="recording.played", actor_id=scope.user.id, tenant_id=call.tenant_id,
+                                     call_id=call.id, window=PLAYED_WINDOW):
         audit_service.record_in(db, scope, "recording.played", request=request,
                                 target_type="call_log", target_id=call.id)
         db.commit()

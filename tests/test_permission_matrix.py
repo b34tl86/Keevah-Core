@@ -135,6 +135,9 @@ ROWS: list[Row] = [
     Row("GET", "/api/events/calls", outsider(EVERYONE, HIDDEN)),
     # --- audit, usage, voices
     Row("GET", "/api/audit-events", outsider(ADMINS, HIDDEN)),
+    Row("GET", "/api/audit-events/export", outsider(ADMINS, HIDDEN)),  # audit.view, as the list
+    Row("GET", "/api/audit-events/people/{user_id}", outsider(ADMINS, HIDDEN)),  # a member of A: found
+    Row("GET", "/api/call-logs/{call_id}/deliveries", outsider({**EVERYONE, "staff_limited": HIDDEN}, HIDDEN)),  # as the call itself
     Row("GET", "/api/usage", outsider(ADMINS, HIDDEN)),
     Row("GET", "/api/voices", outsider(EVERYONE, ALLOW)),  # signed in: the catalogue names no organisation
     Row("GET", "/api/voices/{voice_name}/preview", outsider(ADMINS, HIDDEN)),

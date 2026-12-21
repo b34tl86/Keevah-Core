@@ -1,14 +1,17 @@
 import { useQuery } from "@tanstack/react-query";
-import { ScrollTextIcon, SearchXIcon } from "lucide-react";
-import { useState } from "react";
+import { DownloadIcon, ScrollTextIcon, SearchXIcon } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { useSearchParams } from "react-router";
 import { useUser } from "@/auth/auth";
 import { ToneBadge } from "@/components/common/badges";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Pagination } from "@/components/common/Pagination";
 import { PhoneListBar } from "@/components/common/PhoneFilters";
+import { RemovableChips } from "@/components/common/RemovableChips";
 import { EmptyState, ErrorState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useTenantNames } from "@/features/tenants/api";
 import { FilterSelect, SearchInput, SkeletonRows } from "@/features/users/table-parts";
@@ -16,7 +19,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { formatDateTime, zoneLabel } from "@/lib/format";
 import { isSuper } from "@/lib/roles";
-import { AUDIT_PAGE_SIZE, auditQuery, type AuditCategory, type AuditOutcome } from "./api";
+import { AUDIT_PAGE_SIZE, auditExportUrl, auditQuery, type AuditCategory, type AuditOutcome } from "./api";
 import { AuditRows } from "./AuditRows";
 import { eventLabel, eventSummary, OUTCOMES } from "./describe";
 
@@ -24,22 +27,59 @@ type CategoryFilter = AuditCategory | "all";
 type OutcomeFilter = AuditOutcome | "any";
 
 const CATEGORY_OPTIONS: ReadonlyArray<{ value: CategoryFilter; label: string }> = [
-  { value: "all", label: "All events" },
-  { value: "auth", label: "Sign-ins & passwords" },
-  { value: "user", label: "User changes" },
-  { value: "call_logs", label: "Exports" },
-  { value: "reports", label: "Reports" },
+  { value: "all", label: "All types" },
+  { value: "signins", label: "Sign-ins" },
+  { value: "calls", label: "Calls" },
+  { value: "messages", label: "Messages and shares" },
+  { value: "exports", label: "Exports" },
+  { value: "users", label: "Users" },
   { value: "settings", label: "Settings" },
-  { value: "tenant", label: "Organisations" },
 ];
 const OUTCOME_OPTIONS: ReadonlyArray<{ value: OutcomeFilter; label: string }> = [
-  { value: "any", label: "Any outcome" },
-  { value: "success", label: "Succeeded" },
+  { value: "any", label: "Any result" },
+  { value: "success", label: "Done" },
   { value: "failure", label: "Failed" },
+  { value: "skipped", label: "Not sent" },
   { value: "denied", label: "Blocked" },
 ];
 
 export function AuditLogPage() {
+  const me = useUser();
+  const superActor = isSuper(me.role);
+  return (
+    <AuditLog
+      title="Audit log"
+      description={
+        superActor
+          ? "Sign-ins and administrative changes across every organisation. Entries can't be edited or deleted."
+          : `Sign-ins and administrative changes in ${me.tenant_name ?? "your organisation"}. Entries can't be edited or deleted.`
+      }
+    />
+  );
+}
+
+function DateField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  const phone = useIsMobile();
+  return (
+    <label className="flex items-center gap-2 text-sm text-muted-foreground">
+      {label}
+      <Input type="date" value={value} onChange={(e) => onChange(e.target.value)} className={phone ? "min-h-11 w-auto" : "w-auto"} />
+    </label>
+  );
+}
+
+/** The audit table with its filters. A person's Activity page is the same table with `person` fixed. */
+export function AuditLog({
+  title,
+  description,
+  back,
+  person,
+}: {
+  title: string;
+  description: ReactNode;
+  back?: { to: string; label: string };
+  person?: number;
+}) {
   const me = useUser();
   const isMobile = useIsMobile();
   const superActor = isSuper(me.role);
@@ -47,18 +87,35 @@ export function AuditLogPage() {
   const [category, setCategory] = useState<CategoryFilter>("all");
   const [outcome, setOutcome] = useState<OutcomeFilter>("any");
   const [search, setSearch] = useState("");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
   const [page, setPage] = useState(1);
   const actor = useDebouncedValue(search.trim());
+  // A link from a call (?call=123) filters to that call; the chip takes it off.
+  const [params, setParams] = useSearchParams();
+  const callParam = Number(params.get("call"));
+  const call = Number.isInteger(callParam) && callParam > 0 ? callParam : undefined;
 
-  const events = useQuery(
-    auditQuery({
-      category: category === "all" ? undefined : category,
-      outcome: outcome === "any" ? undefined : outcome,
-      actor: actor || undefined,
-      page,
-    }),
-  );
-  const filtered = category !== "all" || outcome !== "any" || actor !== "";
+  const filters = {
+    category: category === "all" ? undefined : category,
+    outcome: outcome === "any" ? undefined : outcome,
+    actor: actor || undefined,
+    person,
+    call,
+    date_from: dateFrom || undefined,
+    date_to: dateTo || undefined,
+  };
+  const events = useQuery(auditQuery({ ...filters, page }));
+  const filtered = category !== "all" || outcome !== "any" || actor !== "" || call !== undefined || dateFrom !== "" || dateTo !== "";
+  const removeCall = () => {
+    setParams((p) => {
+      const next = new URLSearchParams(p);
+      next.delete("call");
+      return next;
+    });
+    setPage(1);
+  };
+  const callChip = call === undefined ? [] : [{ key: "call", label: `Call #${call}`, value: "" }];
   const onFilter =
     <T,>(set: (v: T) => void) =>
     (value: T) => {
@@ -69,17 +126,25 @@ export function AuditLogPage() {
     setCategory("all");
     setOutcome("any");
     setSearch("");
+    setDateFrom("");
+    setDateTo("");
+    if (call !== undefined) removeCall();
     setPage(1);
   };
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Audit log"
-        description={
-          superActor
-            ? "Sign-ins and administrative changes across every organisation. Entries can't be edited or deleted."
-            : `Sign-ins and administrative changes in ${me.tenant_name ?? "your organisation"}. Entries can't be edited or deleted.`
+        title={title}
+        description={description}
+        back={back}
+        actions={
+          <Button variant="outline" className={isMobile ? "min-h-11" : undefined} asChild>
+            <a href={auditExportUrl(filters)} download>
+              <DownloadIcon data-icon="inline-start" aria-hidden="true" />
+              Export CSV
+            </a>
+          </Button>
         }
       />
 
@@ -94,12 +159,24 @@ export function AuditLogPage() {
               }
               chips={[
                 ...(category === "all" ? [] : [{ key: "category", label: "Type", value: CATEGORY_OPTIONS.find((o) => o.value === category)?.label ?? category }]),
-                ...(outcome === "any" ? [] : [{ key: "outcome", label: "Outcome", value: OUTCOME_OPTIONS.find((o) => o.value === outcome)?.label ?? outcome }]),
+                ...(outcome === "any" ? [] : [{ key: "outcome", label: "Result", value: OUTCOME_OPTIONS.find((o) => o.value === outcome)?.label ?? outcome }]),
+                ...(dateFrom ? [{ key: "from", label: "From", value: dateFrom }] : []),
+                ...(dateTo ? [{ key: "to", label: "To", value: dateTo }] : []),
+                ...callChip,
               ]}
-              onRemove={(key) => (key === "category" ? onFilter(setCategory)("all") : onFilter(setOutcome)("any"))}
+              onRemove={(key) => {
+                if (key === "category") onFilter(setCategory)("all");
+                else if (key === "outcome") onFilter(setOutcome)("any");
+                else if (key === "from") onFilter(setDateFrom)("");
+                else if (key === "to") onFilter(setDateTo)("");
+                else removeCall();
+              }}
               onClearAll={() => {
                 setCategory("all");
                 setOutcome("any");
+                setDateFrom("");
+                setDateTo("");
+                if (call !== undefined) removeCall();
                 setPage(1);
               }}
               title="Filter events"
@@ -107,12 +184,14 @@ export function AuditLogPage() {
             >
               <div className="grid gap-2">
                 <FilterSelect label="Filter by type" value={category} onChange={onFilter(setCategory)} options={CATEGORY_OPTIONS} />
-                <FilterSelect label="Filter by outcome" value={outcome} onChange={onFilter(setOutcome)} options={OUTCOME_OPTIONS} />
+                <FilterSelect label="Filter by result" value={outcome} onChange={onFilter(setOutcome)} options={OUTCOME_OPTIONS} />
+                <DateField label="From" value={dateFrom} onChange={onFilter(setDateFrom)} />
+                <DateField label="To" value={dateTo} onChange={onFilter(setDateTo)} />
               </div>
             </PhoneListBar>
           </div>
         ) : (
-          <div className="flex flex-col gap-2 border-b p-(--card-spacing) sm:flex-row sm:items-center">
+          <div className="flex flex-col gap-2 border-b p-(--card-spacing) sm:flex-row sm:flex-wrap sm:items-center">
             <SearchInput
               label="Search by email"
               placeholder="Search by email"
@@ -122,10 +201,19 @@ export function AuditLogPage() {
             />
             <div className="grid grid-cols-2 gap-2 sm:flex">
               <FilterSelect label="Filter by type" value={category} onChange={onFilter(setCategory)} options={CATEGORY_OPTIONS} />
-              <FilterSelect label="Filter by outcome" value={outcome} onChange={onFilter(setOutcome)} options={OUTCOME_OPTIONS} />
+              <FilterSelect label="Filter by result" value={outcome} onChange={onFilter(setOutcome)} options={OUTCOME_OPTIONS} />
             </div>
+            {/* Their own row when the bar is full, so a narrow window never squeezes them. */}
+            <div className="flex flex-wrap gap-2 sm:basis-full">
+              <DateField label="From" value={dateFrom} onChange={onFilter(setDateFrom)} />
+              <DateField label="To" value={dateTo} onChange={onFilter(setDateTo)} />
+            </div>
+            {callChip.length > 0 && (
+              <div className="sm:basis-full">
+                <RemovableChips chips={callChip} onRemove={removeCall} onClearAll={removeCall} />
+              </div>
+            )}
           </div>
-  
         )}
 
         {events.isError ? (
@@ -142,7 +230,7 @@ export function AuditLogPage() {
             <EmptyState
               icon={SearchXIcon}
               title="No events match"
-              description="Try a different type, outcome or email."
+              description="Try a different type, result, date or email."
               action={
                 <Button variant="outline" onClick={clearFilters}>
                   Clear filters
@@ -153,7 +241,7 @@ export function AuditLogPage() {
             <EmptyState
               icon={ScrollTextIcon}
               title="Nothing recorded yet"
-              description="Sign-ins, user changes and exports will appear here as they happen."
+              description="What people do in Keevah will appear here as it happens."
             />
           )
         ) : isMobile ? (
@@ -172,7 +260,7 @@ export function AuditLogPage() {
                     Organisation
                   </TableHead>
                 )}
-                <TableHead scope="col">Outcome</TableHead>
+                <TableHead scope="col">Result</TableHead>
                 <TableHead scope="col" className="hidden pr-(--card-spacing) md:table-cell">
                   From
                 </TableHead>

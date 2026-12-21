@@ -103,7 +103,7 @@ today:
 | Knowledge | URL links: See the pages and text, with View text on each page (exactly what was read from it) and "Little text" on pages that look built by JavaScript | Per organisation | Added |
 | Knowledge | Ask Keevah: try a question and see its sources and the passages its answer came from | Per organisation | Added |
 | Data | Call record retention: forever or 30 days to 7 years, hourly purge, audited | Per organisation | Added |
-| Data | Audit log retention | Platform | Missing (the audit log is kept forever) |
+| Data | Audit log retention | Per organisation | Added (records of who opened calls are kept for the chosen period, 1 year by default; everything else is kept) |
 | Data | CSV export (a `test_call` column marks test calls) | Per organisation | Working (now audited; still capped at 50,000 rows without a warning) |
 | Usage | Calls and call minutes per month, this month and the last 12 (each call rounded up to the minute, in the organisation's own months; test calls not counted) | Per organisation (Settings → Usage, under Alerts and records) | Added |
 | Usage | AI cost estimate per organisation for a month, CSV, and the rates (per minute, per call, currency; from the month saved, the month as it is in UTC+14; earlier months keep theirs) | Platform (super admin, Settings → Platform → Usage & AI cost) | Added |
@@ -904,6 +904,34 @@ departments can't make a token.
 - Making and revoking a token are in the audit log; the token itself never is.
 
 How another system uses a token is in Keevah's API guide (docs/api.md).
+
+### Audit log (issue #71)
+
+The Audit log (Manage → **Audit log**, for people with **View the audit log**) records who did what in your
+organisation's dashboard. It never holds what a call or message said: no transcripts, summaries, message text or
+email subjects, and never a caller's name or number.
+
+- **Six types.** Sign-ins, Calls, Messages and shares, Exports, Users and Settings. Pick one to narrow the list.
+- **Filters and export.** Filter by person, by call, by date and by result (Done, Failed, Not sent or Blocked). **Export CSV**
+  downloads what you are looking at, and the export is itself recorded under Exports.
+- **Emails about a call.** Every email Keevah sends about a call (the summary, a resend, a share, transfer notes, a
+  return-call message and meeting notes) leaves one line per person, so you can see who it reached. Open a call and
+  look at **Emails about this call**: each person shows **Sent**, **Failed** or **Not sent**, and who sent it.
+  People with **View the audit log** also see the address and, for Failed and Not sent, the reason. If the person's
+  saved address has been changed since the email went, the line says **This address has changed since**, so you know
+  the email went to the old one.
+- **Who opened what.** Opening a call, and reading its transcript, is recorded with the person's name and the time. It
+  is written at most once every 5 minutes for the same person and call, so scrolling back and forth doesn't fill the log.
+- **A person's Activity.** On **Members**, **View activity** (and on the operator Accounts page) shows one person's
+  lines, when they last signed in and when they were last active.
+- **How long records of who opened calls are kept.** Settings → **Retention** → **Keep records of who opened calls
+  for**: 30 days, 90 days, 6 months, 1 year (the default) or **Keep them**. Only the "opened a call" lines are
+  removed after that; every other line is kept.
+- **Everyone is told.** My account says: "Keevah records what you open and change in the dashboard, so your
+  organisation's admins can see it in the Audit log."
+- **When a caller or an organisation is erased.** These lines never hold a caller's name or number, so erasing a
+  caller leaves nothing of them here. Removing an organisation keeps its lines (what happened, who and when) and
+  clears their details.
 
 ### Caller data requests (issue #37)
 

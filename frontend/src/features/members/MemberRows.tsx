@@ -1,7 +1,10 @@
-import { MailIcon, PencilIcon, Trash2Icon, UserCheckIcon, UserXIcon } from "lucide-react";
+import { HistoryIcon, MailIcon, PencilIcon, Trash2Icon, UserCheckIcon, UserXIcon } from "lucide-react";
+import { useNavigate } from "react-router";
+import { useUser } from "@/auth/auth";
 import { RoleBadge, StateWord } from "@/components/common/badges";
 import { RowBody } from "@/components/common/RowBody";
 import { SwipeRow, type RowAction } from "@/components/common/SwipeRow";
+import { can } from "@/lib/capabilities";
 import type { Member } from "@/types/api";
 import { accessSummary, memberStatus, STATUS_TONE } from "./api";
 
@@ -25,6 +28,8 @@ export function MemberRows({
   onSwitchOn: (member: Member, trigger: Trigger) => void;
   onRemove: (member: Member, trigger: Trigger) => void;
 }) {
+  const me = useUser();
+  const navigate = useNavigate();
   return (
     <ul className="divide-y divide-board-rule">
       {rows.map((member) => {
@@ -35,6 +40,9 @@ export function MemberRows({
         }
         if (member.invite_status && member.is_active && member.can_resend) {
           actions.push({ label: "Resend invite", icon: MailIcon, onSelect: (t) => onResend(member, t) });
+        }
+        if (can(me, "audit.view")) {
+          actions.push({ label: "View activity", icon: HistoryIcon, onSelect: () => void navigate(`/audit/people/${member.user_id}`) });
         }
         if (member.can_manage) {
           actions.push(
