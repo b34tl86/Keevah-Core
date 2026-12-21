@@ -232,11 +232,13 @@ def build_consult_instruction(organisation: str, receptionist_name: str | None, 
 
     person = _value(summary.get("person"), 50)  # a person the caller asked for by name (a department transfer has none)
     given, saved = _value(summary.get("caller_name")), _value(summary.get("saved_name"), 80)
+    said = _value(summary.get("said_as"), 60)  # how the name is said (#68)
     if given:
-        name_line = f'- Name: "{given}"'
+        name_line = f'- Name: "{given}", said "{said}": always say it that way.' if said else f'- Name: "{given}"'
     elif saved:  # what the number is saved under (#58): caller ID can be shared or faked, so it's said as that
-        name_line = (f'- Name: not given by the caller. Their number is saved as "{saved}", so say "the number is '
-                     f'saved as {saved}" rather than stating it as fact.')
+        sounds = f' (said "{said}": always say it that way)' if said else ""
+        name_line = (f'- Name: not given by the caller. Their number is saved as "{saved}"{sounds}, so say "the number '
+                     f'is saved as {saved}" rather than stating it as fact.')
     else:
         name_line = "- Name: not given"
     number = _value(summary.get("number"), 24)

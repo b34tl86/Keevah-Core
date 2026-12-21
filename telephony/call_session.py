@@ -40,6 +40,7 @@ from telephony.gemini_audio_bridge import (
     _plain_name,
     checked_return_call,
     is_transient_error,
+    plain_say_as,
 )
 from telephony.noise import NoiseSuppressor
 from telephony.recorder import FAILED as RECORDING_FAILED, Recorder
@@ -931,7 +932,8 @@ class CallSession:
 
     async def _on_collect_info(self, call: ToolCall) -> bool:
         args = call.args
-        for key, limit in (("caller_name", 200), ("caller_company", 200), ("reference_number", 100)):
+        for key, limit in (("caller_name", 200), ("caller_company", 200), ("reference_number", 100),
+                           ("name_said_as", 200)):
             value = _clean(args.get(key), limit)
             if value:
                 self.info[key] = value
@@ -1125,9 +1127,19 @@ class CallSession:
         given = self.info.get("caller_name")
         returning = self.ctx.config.get("returning_caller")
         saved = _plain_name(returning.get("name")) if isinstance(returning, dict) and not given else None
+        saved = saved if saved and len(saved.split()) <= 4 else None
         number = self._caller_id()
-        return {"caller_name": given, "saved_name": saved if saved and len(saved.split()) <= 4 else None,
-                "number": number if _DIALLED.fullmatch(number) else None}
+        details = {"caller_name": given, "saved_name": saved, "number": number if _DIALLED.fullmatch(number) else None}
+        # How the name is said (#68): as the caller said it on this call, or as their contact has it when the name is
+        # the contact's. Left out when there's none, so the colleague's instruction is as it was.
+        said = plain_say_as(self.info.get("name_said_as")) if given else None
+        theirs = isinstance(returning, dict) and (saved or given and " ".join(given.split()).lower() == " ".join(
+            str(returning.get("name") or "").split()).lower())
+        if said is None and theirs:
+            said = plain_say_as(returning.get("say_as"))
+        if said:
+            details["said_as"] = said
+        return details
 
     async def _on_confirm_return_call(self, call: ToolCall) -> bool:
         returning = call.args.get("returning") is True
@@ -2169,6 +2181,8 @@ class CallSession:
         }
         if self.transfer_attempts:  # likewise: only sent when there is something to say
             payload["transfer_attempts"] = self.transfer_attempts[:10]
+        if self.info.get("name_said_as"):  # how the caller says their name (#68); likewise only when there is one
+            payload["caller_say_as"] = self.info["name_said_as"]
         if self.unanswered:  # left out when empty, so an older backend that predates the field still accepts it
             payload["unanswered_questions"] = self.unanswered[:20]
         if self.security_flags:  # likewise

@@ -245,6 +245,8 @@ def ingest_call(db: Session, tenant_id: int, data: CallLogIngest) -> tuple[CallL
     log.needs_attention = bool(data.needs_attention or data.attention_reason)
     log.return_call_matched = data.return_call is not None  # kept even for an opted-out caller: no words, no name
     log.transcripts = [Transcript(**t.model_dump()) for t in data.transcripts]
+    said = contacts.tidy(data.caller_say_as)  # how the caller says their name (#68): plain letters, or nothing
+    log.caller_say_as = said if said and contacts.say_as_problem(said) is None else None
     tenant = db.get(Tenant, tenant_id)
     call_facts.fill_report_fields(log, tenant, noted_department=data.department_noted,
                                   summary_department=data.summary_department, wait_seconds=data.transfer_wait_seconds)

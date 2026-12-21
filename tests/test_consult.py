@@ -218,6 +218,18 @@ def test_the_colleague_hears_the_saved_name_or_the_number_when_the_caller_gave_n
     assert "you rang them" not in given  # only a return call has a time
 
 
+def test_the_colleague_hears_the_name_as_it_sounds():
+    given = build_consult_instruction("Acme", "Keeva", {**SUMMARY, "caller_name": "Johann", "said_as": "Yohann"},
+                                      ask_notes=False)
+    assert '- Name: "Johann", said "Yohann": always say it that way.' in given
+    saved = build_consult_instruction("Acme", "Keeva", {**SUMMARY, "caller_name": None, "saved_name": "Johann Weber",
+                                                        "said_as": "Yohann Vayber"}, ask_notes=False)
+    assert ('Their number is saved as "Johann Weber" (said "Yohann Vayber": always say it that way), so say "the '
+            'number is saved as Johann Weber" rather than stating it as fact.') in saved
+    assert build_consult_instruction("Acme", "Keeva", {**SUMMARY, "said_as": None}, ask_notes=False) == \
+        build_consult_instruction("Acme", "Keeva", SUMMARY, ask_notes=False)
+
+
 async def test_consult_instruction_has_no_notice_and_no_knowledge():
     text = build_consult_instruction("Acme", "Keeva", SUMMARY, ask_notes=True)
     for detail in ("John Doe", "Globex", "Disputed invoice 4401", "billing", "Acme", "Keeva", "Can you take the call?",
