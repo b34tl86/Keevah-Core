@@ -91,9 +91,16 @@ describe("The reception view", () => {
 
   it("says what is already known about the caller", async () => {
     show([call("Chatty Charlie")], {
-      "uuid-Chatty Charlie": { contact_name: "Ahmed at Emaar", calls_this_week: 3, open_messages: 1 },
+      "uuid-Chatty Charlie": { contact_name: "Ahmed at Emaar", contact_company: null, calls_this_week: 3, open_messages: 1 },
     });
     expect(await screen.findByText("Saved as Ahmed at Emaar · Called 3 times this week · 1 message not returned")).toBeInTheDocument();
+  });
+
+  it("says the saved contact's company beside their name", async () => {
+    show([call("Chatty Charlie")], {
+      "uuid-Chatty Charlie": { contact_name: "Johann Weber", contact_company: "Weber GmbH", calls_this_week: null, open_messages: null },
+    });
+    expect(await screen.findByText("Saved as Johann Weber, Weber GmbH")).toBeInTheDocument();
   });
 
   it("offers to send the call on, and to block the number, to a receptionist", async () => {

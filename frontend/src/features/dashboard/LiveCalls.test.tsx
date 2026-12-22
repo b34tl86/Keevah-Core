@@ -39,6 +39,36 @@ function renderCard(calls: LiveCall[]) {
   });
 }
 
+describe("Live calls: a saved contact's company", () => {
+  const context = (company: string | null) =>
+    http.get("/api/live-calls/context", () =>
+      HttpResponse.json({
+        [CALM.call_uuid]: { contact_name: "Calm Caller", contact_company: company, calls_this_week: null, open_messages: null },
+      }),
+    );
+
+  it("shows the contact's company under the caller once the card is mounted", async () => {
+    server.use(context("Weber GmbH"));
+    renderCard([CALM]);
+    expect(await screen.findByText("Weber GmbH")).toBeInTheDocument();
+  });
+
+  it("prefers the company the caller gave on this call", async () => {
+    server.use(context("Weber GmbH"));
+    renderCard([{ ...CALM, caller_company: "Own Co" }]);
+    expect(await screen.findByText(/Own Co/)).toBeInTheDocument();
+    expect(screen.queryByText(/Weber GmbH/)).not.toBeInTheDocument();
+  });
+
+  it("asks for nothing while no call is live", async () => {
+    let asked = 0;
+    server.use(http.get("/api/live-calls/context", () => ((asked += 1), HttpResponse.json({}))));
+    renderCard([]);
+    await screen.findByText("No calls in progress.");
+    expect(asked).toBe(0);
+  });
+});
+
 describe("Live calls: Needs attention", () => {
   it("says it in words, with the reason, only on the call that needs it", () => {
     renderCard([CALM, UPSET]);

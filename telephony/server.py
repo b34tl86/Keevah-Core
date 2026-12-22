@@ -115,7 +115,7 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
                                      caller_staff=caller_staff, dial_out=dial_out, frustration=frustration,
                                      returning_caller=config.get("returning_caller"), booking=booking,
                                      note_departments=note_departments, return_call=return_call,
-                                     meetings=meetings),
+                                     meetings=meetings, name_sounds=config.get("name_sounds")),
             build_tools(departments, knowledge=knowledge, staff=staff, caller_staff=caller_staff, dial_out=dial_out,
                         contacts=contacts, frustration=frustration, booking=booking,
                         note_departments=note_departments, return_call=bool(return_call), meetings=meetings),

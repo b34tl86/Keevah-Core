@@ -28,7 +28,14 @@ function makeContact(overrides: Partial<Contact> = {}): Contact {
     last_called_at: null,
     times_called: 0,
     suggested_name: null,
-    other_numbers: null,
+    other_numbers: [],
+    kept: false,
+    company: null,
+    email: null,
+    job_title: null,
+    notes: null,
+    say_as: null,
+    suggested_say_as: null,
     ...overrides,
   };
 }
@@ -87,6 +94,8 @@ function mockContacts({
     deleted: [] as string[],
     suggestions: [] as Array<[string, boolean]>,
     merged: [] as Array<[string, number]>,
+    kept: [] as Array<{ ids: number[]; kept: boolean }>,
+    imported: [] as string[],
     settings: [] as CallerSettings[],
   };
   const base = `/api/tenants/${tenantId}/contacts`;
@@ -112,8 +121,23 @@ function mockContacts({
       const other = list.find((c) => c.id === other_id);
       list = list
         .filter((c) => c.id !== other_id)
-        .map((c) => (String(c.id) === params.id ? { ...c, other_numbers: other ? [other.number] : null } : c));
+        .map((c) => (String(c.id) === params.id ? { ...c, other_numbers: other ? [{ number: other.number, label: "other" as const }] : [] } : c));
       return HttpResponse.json(list.find((c) => String(c.id) === params.id));
+    }),
+    http.post(`${base}/keep`, async ({ request }) => {
+      const body = (await request.json()) as { ids: number[]; kept: boolean };
+      sent.kept.push(body);
+      list = list.map((c) => (body.ids.includes(c.id) ? { ...c, kept: body.kept } : c));
+      return HttpResponse.json({ updated: body.ids.length });
+    }),
+    http.post(`${base}/import`, async ({ request }) => {
+      const form = await request.formData();
+      sent.imported.push((form.get("file") as File).name);
+      return HttpResponse.json({
+        added: 2,
+        updated: 1,
+        problems: [{ row: 3, field: "number", message: "050 12 is not a UAE number." }],
+      });
     }),
     http.post(base, async ({ request }) => {
       const body = (await request.json()) as ContactInput;
@@ -217,7 +241,19 @@ describe("ContactsPage: add, edit and delete", () => {
     await user.click(within(dialog).getByRole("button", { name: "Add contact" }));
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(sent.created).toEqual([{ name: "Emirates NBD", number: "050 999 8888" }]);
+    expect(sent.created).toEqual([
+      {
+        name: "Emirates NBD",
+        number: "050 999 8888",
+        say_as: null,
+        company: null,
+        job_title: null,
+        email: null,
+        other_numbers: [],
+        notes: null,
+        kept: true,
+      },
+    ]);
     expect(await screen.findByText("Emirates NBD added")).toBeInTheDocument();
     expect(await screen.findByRole("row", { name: /Emirates NBD/ })).toBeInTheDocument();
   });
@@ -268,7 +304,22 @@ describe("ContactsPage: add, edit and delete", () => {
     await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(sent.updated).toEqual([["1", { name: "Ahmed (Emaar)", number: "050 123 4567" }]]);
+    expect(sent.updated).toEqual([
+      [
+        "1",
+        {
+          name: "Ahmed (Emaar)",
+          number: "050 123 4567",
+          say_as: null,
+          company: null,
+          job_title: null,
+          email: null,
+          other_numbers: [],
+          notes: null,
+          kept: false,
+        },
+      ],
+    ]);
     expect(await screen.findByRole("row", { name: /Ahmed \(Emaar\)/ })).toBeInTheDocument();
   });
 
@@ -344,7 +395,7 @@ describe("ContactsPage: callers", () => {
     expect(sent.merged).toEqual([["3", 1]]);
     expect(await screen.findByText("Ahmed at Emaar merged into Sara Khan")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole("row", { name: /Ahmed at Emaar/ })).not.toBeInTheDocument());
-    expect(within(screen.getByRole("row", { name: /Sara Khan/ })).getByText("050 123 4567")).toBeInTheDocument();
+    expect(within(screen.getByRole("row", { name: /Sara Khan/ })).getByText("+1 other")).toBeInTheDocument();
   });
 
   it("saves the returning caller settings", async () => {
@@ -527,5 +578,132 @@ describe("ContactsPage: tap targets", () => {
     for (const el of [screen.getAllByRole("button", { name: "Add contact" })[0]!, screen.getByRole("searchbox", { name: "Search contacts" })]) {
       expect(el.classList.contains("min-h-11")).toBe(expected);
     }
+  });
+});
+
+describe("ContactsPage: kept contacts, details and CSV (#68)", () => {
+  const KEPT = makeContact({ id: 10, name: "Kept Kim", source: "call", kept: true, last_called_at: "2026-11-10T08:00:00", times_called: 2, last_dialled_at: null, times_dialled: 0 });
+  const FADING = makeContact({ id: 11, name: "Fading Fay", number: "+971502223333", source: "call", kept: false, last_called_at: "2026-11-11T08:00:00", times_called: 1, last_dialled_at: null, times_dialled: 0 });
+  const WEBER = makeContact({
+    id: 12,
+    name: "Walter",
+    number: "+971504445555",
+    company: "Weber GmbH",
+    job_title: "Buyer",
+    notes: "Prefers mornings",
+    other_numbers: [{ number: "+97143334444", label: "office" }],
+  });
+
+  it("marks a kept contact with a pin and its explanation", async () => {
+    mockContacts({ contacts: [KEPT, FADING] });
+    await renderContacts();
+    const kept = screen.getByRole("row", { name: /Kept Kim/ });
+    expect(within(kept).getByLabelText("Kept: the retention period never removes it")).toBeInTheDocument();
+    const fading = screen.getByRole("row", { name: /Fading Fay/ });
+    expect(within(fading).queryByLabelText("Kept: the retention period never removes it")).not.toBeInTheDocument();
+  });
+
+  it("filters to the contacts that can expire: saved from a call and not kept", async () => {
+    mockContacts({ contacts: [...CONTACTS, KEPT, FADING] });
+    const { user } = await renderContacts();
+    await user.click(screen.getByRole("combobox", { name: "Filter by whether they're kept" }));
+    await user.click(await screen.findByRole("option", { name: "Can expire" }));
+    expect(screen.getByRole("row", { name: /Fading Fay/ })).toBeInTheDocument();
+    expect(screen.queryByRole("row", { name: /Kept Kim/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("row", { name: /Ahmed at Emaar/ })).not.toBeInTheDocument();
+  });
+
+  it("finds a contact by company", async () => {
+    mockContacts({ contacts: [...CONTACTS, WEBER] });
+    const { user } = await renderContacts();
+    await user.type(screen.getByRole("searchbox", { name: "Search contacts" }), "weber");
+    expect(screen.getByRole("row", { name: /Walter/ })).toBeInTheDocument();
+    expect(screen.queryByRole("row", { name: /Ahmed at Emaar/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps the selected contacts permanently", async () => {
+    const sent = mockContacts({ contacts: [KEPT, FADING, WEBER] });
+    const { user } = await renderContacts();
+    await user.click(screen.getByRole("checkbox", { name: "Select Fading Fay" }));
+    await user.click(screen.getByRole("checkbox", { name: "Select Walter" }));
+    expect(screen.getByText("2 selected")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Keep permanently" }));
+    await waitFor(() => expect(sent.kept).toEqual([{ ids: [11, 12], kept: true }]));
+    expect(await screen.findByText("Kept 2 contacts")).toBeInTheDocument();
+    expect(screen.queryByText("2 selected")).not.toBeInTheDocument();
+  });
+
+  it("lets selected contacts expire again", async () => {
+    const sent = mockContacts({ contacts: [KEPT, FADING] });
+    const { user } = await renderContacts();
+    await user.click(screen.getByRole("checkbox", { name: "Select Kept Kim" }));
+    await user.click(screen.getByRole("button", { name: "Let expire" }));
+    await waitFor(() => expect(sent.kept).toEqual([{ ids: [10], kept: false }]));
+    expect(await screen.findByText("1 contact can expire again")).toBeInTheDocument();
+  });
+
+  it("doesn't claim a hand-added contact can expire", async () => {
+    const sent = mockContacts({ contacts: [WEBER, FADING] });
+    const { user } = await renderContacts();
+    await user.click(screen.getByRole("checkbox", { name: "Select Walter" }));
+    await user.click(screen.getByRole("button", { name: "Let expire" }));
+    await waitFor(() => expect(sent.kept).toEqual([{ ids: [12], kept: false }]));
+    expect(await screen.findByText("Updated 1 contact")).toBeInTheDocument();
+  });
+
+  it("opens the details with labelled numbers and the staff-only notes", async () => {
+    mockContacts({ contacts: [WEBER] });
+    const { user } = await renderContacts();
+    await user.click(screen.getByRole("button", { name: "Walter" }));
+    const sheet = await screen.findByRole("dialog", { name: "Walter" });
+    expect(await within(sheet).findByText("Office")).toBeInTheDocument();
+    expect(within(sheet).getByText("04 333 4444")).toBeInTheDocument();
+    expect(within(sheet).getByText("Notes (staff only, never said to callers)")).toBeInTheDocument();
+    expect(within(sheet).getByText("Prefers mornings")).toBeInTheDocument();
+    expect(within(sheet).getByText("Weber GmbH")).toBeInTheDocument();
+    expect(within(sheet).getByRole("button", { name: "Edit" })).toBeInTheDocument();
+  });
+
+  it("says when a contact can expire, and that nothing expires without a retention period", async () => {
+    mockContacts({ contacts: [FADING] });
+    server.use(http.get("/api/tenants/:id", () => HttpResponse.json(makeTenant({ id: 7, retention_days: 30 }))));
+    const first = await renderContacts();
+    await first.user.click(screen.getByRole("button", { name: "Fading Fay" }));
+    const sheet = await screen.findByRole("dialog", { name: "Fading Fay" });
+    expect(await within(sheet).findByText(/^Can expire: removed on /)).toBeInTheDocument();
+    first.unmount();
+
+    mockContacts({ contacts: [FADING] });
+    server.use(http.get("/api/tenants/:id", () => HttpResponse.json(makeTenant({ id: 7, retention_days: null }))));
+    const second = await renderContacts();
+    await second.user.click(screen.getByRole("button", { name: "Fading Fay" }));
+    const again = await screen.findByRole("dialog", { name: "Fading Fay" });
+    expect(await within(again).findByText("Never removed: this organisation keeps callers' contacts")).toBeInTheDocument();
+  });
+
+  it("imports a CSV file and lists the rows that didn't work", async () => {
+    const sent = mockContacts({ contacts: [WEBER] });
+    const { user } = await renderContacts();
+    await user.click(screen.getByRole("button", { name: "Import CSV" }));
+    const dialog = await screen.findByRole("dialog", { name: "Import contacts" });
+    await user.upload(within(dialog).getByLabelText("CSV file"), new File(["name,number\n"], "people.csv", { type: "text/csv" }));
+    await user.click(within(dialog).getByRole("button", { name: "Import" }));
+    expect(await within(dialog).findByText("Added 2, updated 1")).toBeInTheDocument();
+    expect(within(dialog).getByText("Row 3: 050 12 is not a UAE number.")).toBeInTheDocument();
+    expect(sent.imported).toHaveLength(1);
+  });
+
+  it("offers Export CSV to a viewer, and Import CSV only to an editor", async () => {
+    mockContacts({ contacts: [WEBER] });
+    await renderContacts();
+    expect(screen.getByRole("link", { name: "Export CSV" })).toHaveAttribute("href", expect.stringContaining("/contacts/export"));
+    expect(screen.getByRole("button", { name: "Import CSV" })).toBeInTheDocument();
+  });
+
+  it("hides Import CSV from someone who can only view", async () => {
+    mockContacts({ contacts: [WEBER] });
+    await renderContacts({ me: withCaps(makeMe("admin"), { remove: ["contacts.edit", "contacts.delete"] }) });
+    expect(screen.getByRole("link", { name: "Export CSV" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Import CSV" })).not.toBeInTheDocument();
   });
 });

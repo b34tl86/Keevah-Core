@@ -138,19 +138,72 @@ def _plain_name(name: str | None) -> str | None:
     return None
 
 
+def _plain_text(text: object, limit: int, extra: str) -> str | None:
+    """A short detail for the prompt, or None: from a letter or digit, then letters (any script, with their marks),
+    digits and the `extra` characters only, so it can't carry instructions or close a quotation."""
+    text = " ".join(text.split()) if isinstance(text, str) else ""
+    if 1 <= len(text) <= limit and text[0].isalnum() and all(
+            ch.isalnum() or unicodedata.category(ch).startswith("M") or ch in extra for ch in text):
+        return text
+    return None
+
+
+def plain_say_as(text: object) -> str | None:
+    """How a name is said (#68), as the backend's say_as_problem allows it: from a letter, then letters (with their
+    marks), space ' and - only, up to 60 characters."""
+    said = _plain_text(text, 60, " '-")
+    return said if said and said[0].isalpha() and not any(ch.isdigit() for ch in said) else None
+
+
+def _company(text: object) -> str | None:
+    return _plain_text(text, 60, " .'&-")
+
+
+MAX_NAME_SOUNDS = 100
+
+
+def _name_sounds_lines(name_sounds: object, skip: str | None = None) -> str:
+    """How the organisation says some names (#68). `skip`: a returning caller's name with a respelling of their own,
+    which wins over the list's: an entry whose words are all in that name ("Johann" for "Johann Weber") is left out,
+    so it is never contradicted in the prompt."""
+    theirs = set((skip or "").lower().split())
+    said = []
+    for entry in name_sounds if isinstance(name_sounds, (list, tuple)) else []:
+        if not isinstance(entry, dict):
+            continue
+        name, say_as = _plain_text(entry.get("name"), 80, " .'-&,()"), plain_say_as(entry.get("say_as"))
+        if name and say_as and not (theirs and set(name.lower().split()) <= theirs):
+            said.append(f'{name} is said "{say_as}"')
+    if not said:
+        return ""
+    return ("\n- How to say some names: when you say one of these, say it the way shown. "
+            f"{'; '.join(said[:MAX_NAME_SOUNDS])}.")
+
+
 _DEPARTMENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 &'_\-]{0,49}$")
 _WHEN = re.compile(r"^(today|yesterday|on [A-Za-z0-9 ]{1,20})$")
 
 
+def _returning_name(returning: dict) -> str | None:
+    """A returning caller's name as it may go into the prompt: a plain name of at most four words."""
+    name = _plain_name(returning.get("name"))
+    return None if name and len(name.split()) > 4 else name
+
+
+def _respelt_name(returning: object) -> str | None:
+    """The returning caller's name when the prompt says how it's said (#68), so the name sounds leave it to that."""
+    if not isinstance(returning, dict) or not plain_say_as(returning.get("say_as")):
+        return None
+    return _returning_name(returning)
+
+
 def _returning_lines(returning: dict | None) -> str:
     """A returning caller (issue #41): what the backend found from their caller ID, which is unconfirmed. Only a name
-    and whether a message is still waiting; never what was said. Each value is checked before it goes into the prompt,
-    so a name a caller gave can't carry instructions."""
+    (with how it's said and their company, from their contact, #68) and whether a message is still waiting; never what
+    was said. Each value is checked before it goes into the prompt, so a name a caller gave can't carry instructions."""
     if not isinstance(returning, dict):
         return ""
-    name = _plain_name(returning.get("name"))
-    if name and len(name.split()) > 4:
-        name = None
+    name = _returning_name(returning)
     message = returning.get("open_message") if isinstance(returning.get("open_message"), dict) else None
     when = str((message or {}).get("when") or "")
     when = when if _WHEN.match(when) else ""
@@ -167,6 +220,13 @@ def _returning_lines(returning: dict | None) -> str:
                      f'After your opening, you may check once, warmly, for example "Is that {name}?" or "Welcome '
                      f'back, is that {name}?". If they confirm, use their name; if not, carry on as with any caller '
                      "and don't mention the name again. Still ask for their name if they don't confirm it.")
+        said = plain_say_as(returning.get("say_as"))
+        if said:  # from their contact (#68)
+            lines.append(f' Their name is written {name} and said "{said}": always say it that way, and never spell '
+                         "it out.")
+        company = _company(returning.get("company"))
+        if company:
+            lines.append(f" They're with {company}.")
     if message:
         held = f"with {department}" if department else "with the team"
         left = f" {when}" if when else ""
@@ -267,8 +327,12 @@ def build_system_instruction(persona: str, tenant_name: str, departments: dict[s
                              frustration: bool = False, returning_caller: dict | None = None,
                              booking: dict | None = None, note_departments: Sequence[str] = (),
                              return_call: dict | None = None, meeting: bool = False, meetings: bool = False,
-                             call_language: str | None = None) -> str:
+                             call_language: str | None = None, name_sounds: Sequence[dict] | None = None) -> str:
     """press_zero: the line has a fallback extension, so a caller who presses 0 reaches a member of staff.
+
+    name_sounds: how the organisation says some names (#68), [{"name", "say_as"}]; each checked, at most 100. A
+    returning caller's own respelling wins over an entry for their name. Empty: the instruction is exactly what it was
+    before.
 
     meeting: Keeva in a meeting's room as the note-taker (#57, telephony/meeting_notes.py): the meeting instruction
     (_meeting_instruction) instead of the call's, from the organisation's name, her name, `departments` and `staff`
@@ -354,6 +418,7 @@ def build_system_instruction(persona: str, tenant_name: str, departments: dict[s
         if calling_back and returning:
             calling_back += "\n- Ask about the return call first; check their name only after that."
         colleague += calling_back + returning
+    colleague += _name_sounds_lines(name_sounds, None if caller_staff else _respelt_name(returning_caller))
     lookup = ""
     if knowledge:
         if sales_department:
@@ -708,6 +773,9 @@ def build_tools(departments: dict[str, str], *, knowledge: bool = False, staff: 
                 "properties": {
                     "caller_name": {"type": "string", "description": "Caller's full name"},
                     "caller_company": {"type": "string", "description": "Company the caller represents, if any"},
+                    "name_said_as": {"type": "string", "description": (
+                        "Only if the caller tells you how their name is said, or corrects how you said it: the name "
+                        "spelled the way it sounds, in plain letters (for example Yohann for Johann).")},
                     "reference_number": {"type": "string", "description": "Invoice, order, account or ticket number, as confirmed"},
                     "intent": {"type": "string", "enum": INTENTS},
                 },

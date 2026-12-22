@@ -654,6 +654,14 @@ def test_caller_details_can_be_recorded_one_at_a_time():
     assert not decl["parameters"].get("required")
 
 
+def test_keeva_can_note_how_a_caller_says_their_name():
+    decl = next(d for d in build_tools({})[0]["function_declarations"] if d["name"] == "collect_caller_info")
+    assert decl["parameters"]["properties"]["name_said_as"] == {
+        "type": "string",
+        "description": "Only if the caller tells you how their name is said, or corrects how you said it: the name "
+                       "spelled the way it sounds, in plain letters (for example Yohann for Johann)."}
+
+
 def test_language_rule_gives_way_to_the_organisations_own_instructions():
     # A persona such as "Greet callers in Arabic" must not be overridden by the default English rule.
     assert "unless the instructions above say otherwise" in build_system_instruction("x", "Acme", {}).lower()

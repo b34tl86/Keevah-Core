@@ -27,6 +27,7 @@ from backend.schemas.tenant import share_mode
 from backend.services import audit_service, call_recording, deliveries, delivery_history, email_service, roles
 from backend.services.call_service import (
     CallLogFilters,
+    contact_companies,
     contact_names,
     get_call_log,
     list_call_logs,
@@ -86,9 +87,11 @@ def list_logs(
 ):
     items, total = list_call_logs(db, scope, filters, page, page_size)
     named = contact_names(db, items)  # the contact's name where the call has none
+    companies = contact_companies(db, items)
     out = [CallLogOut.model_validate(i) for i in items]
     for row, item in zip(out, items):
         row.caller_name = row.caller_name or named.get(item.id)
+        row.contact_company = companies.get(item.id)
     return CallLogPage(items=out, total=total, page=page, page_size=page_size)
 
 
@@ -194,6 +197,7 @@ def call_log_detail(call_id: int, request: Request, db: Session = Depends(get_db
     detail = CallLogDetail.model_validate(log)
     detail.recording = call_recording.block(log)
     detail.caller_name = detail.caller_name or contact_names(db, [log]).get(log.id)
+    detail.contact_company = contact_companies(db, [log]).get(log.id)
     if not scope.can(Cap.CALLS_TRANSCRIPTS):
         # Summary, caller details and the message stay; the words of the conversation don't.
         # The caller's own words when they asked for the instructions go too: they are part of the conversation.

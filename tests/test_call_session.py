@@ -401,6 +401,47 @@ async def test_unknown_intent_recorded_as_other():
     assert (await asyncio.wait_for(task, 3))["intent_detected"] == "other"
 
 
+async def test_how_the_caller_says_their_name_goes_into_the_record():
+    bridge = FakeBridge()
+    session, reader, _ = build(bridge)
+    task = asyncio.create_task(session.run())
+    bridge.tool("collect_caller_info", caller_name="Johann", name_said_as="  Yohann ")
+    await asyncio.sleep(0.05)
+    hang_up(reader)
+    payload = await asyncio.wait_for(task, 3)
+    assert payload["caller_say_as"] == "Yohann"
+    assert_valid_ingest(payload)
+
+
+async def test_a_call_without_a_respelling_sends_none():
+    session, reader, _ = build()
+    task = asyncio.create_task(session.run())
+    hang_up(reader)
+    assert "caller_say_as" not in await asyncio.wait_for(task, 3)  # an older backend still accepts the record
+
+
+async def test_the_briefing_to_a_colleague_says_the_name_as_it_sounds():
+    session, _, _ = build()
+    session.info["caller_name"] = "Johann"
+    assert "said_as" not in session._caller_details()
+    session.info["name_said_as"] = "Yohann"
+    assert session._caller_details()["said_as"] == "Yohann"
+    # The caller gave no name: the saved one, said as the contact says it.
+    session, _, _ = build()
+    session.ctx.config["returning_caller"] = {"name": "Johann Weber", "say_as": "Yohann Vayber"}
+    details = session._caller_details()
+    assert (details["saved_name"], details["said_as"]) == ("Johann Weber", "Yohann Vayber")
+    # The caller gave the same name as the contact's: still said as saved.
+    session.info["caller_name"] = "johann weber"
+    assert session._caller_details()["said_as"] == "Yohann Vayber"
+    # Another name: the contact's respelling isn't theirs.
+    session.info["caller_name"] = "Anna Weber"
+    assert "said_as" not in session._caller_details()
+    # Never a respelling that isn't plain letters.
+    session.info.update(caller_name="Johann", name_said_as="Yo4nn")
+    assert "said_as" not in session._caller_details()
+
+
 async def test_saving_a_message_does_not_tell_the_ai_to_hang_up():
     """Regression: the old tool result said 'say goodbye, then call end_call', so callers couldn't correct anything."""
     bridge = FakeBridge()

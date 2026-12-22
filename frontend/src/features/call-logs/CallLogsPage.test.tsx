@@ -70,6 +70,17 @@ describe("CallLogsPage", () => {
     expect(within(table).queryByRole("columnheader", { name: "Organisation" })).not.toBeInTheDocument();
   });
 
+  it("shows the saved contact's company when the call has none of its own", async () => {
+    mockCallLogList([
+      makeCallLog({ caller_company: null, contact_company: "Weber GmbH" }),
+      makeCallLog({ id: 103, caller_company: "Own Co", contact_company: "Weber GmbH" }),
+    ]);
+    renderCallLogs();
+    const table = await screen.findByRole("table", { name: "2 calls" });
+    expect(within(table).getByText("Weber GmbH · +971 50 123 4567")).toBeInTheDocument();
+    expect(within(table).getByText("Own Co · +971 50 123 4567")).toBeInTheDocument();
+  });
+
   it("shows a call's last transfer outcome in its outcome cell", async () => {
     mockCallLogList([
       makeCallLog({

@@ -13,13 +13,13 @@ from fastapi import (
     Response,
     status,
 )
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from backend.config import settings
 from backend.dependencies import get_db
 from backend.middleware.rate_limit import limiter
-from backend.models import CallLog, Disposition, Tenant
+from backend.models import CallLog, Disposition, NameSound, Tenant
 from backend.schemas.call_log import CallLogIngest, CallLogOut
 from backend.schemas.internal import (
     DialOutRequest,
@@ -121,6 +121,13 @@ def _returning_caller(db: Session, tenant: Tenant, caller: str | None) -> dict |
         return None
 
 
+def _name_sounds(db: Session, tenant: Tenant) -> list[dict]:
+    """How the organisation says some names (#68), in the order the Contacts page lists them."""
+    return [{"name": s.name, "say_as": s.say_as} for s in db.scalars(
+        select(NameSound).where(NameSound.tenant_id == tenant.id).order_by(func.lower(NameSound.name))
+        .limit(contacts.MAX_NAME_SOUNDS))]
+
+
 def _return_call(db: Session, tenant: Tenant, caller: str | None) -> dict | None:
     """The colleague who missed-called this caller (#58). A failure here never costs the call its settings."""
     if not caller:
@@ -174,6 +181,7 @@ def telephony_config(tenant_id: int, request: Request, caller: str | None = Quer
         dial_out_enabled=bool(tenant.dial_out_enabled), outside_line_prefix=tenant.outside_line_prefix or "",
         contacts=[{"name": c.name, "number": c.number} for c in contacts.listed(db, tenant.id, contacts.DIALLABLE)]
         if tenant.dial_out_enabled else [],
+        name_sounds=_name_sounds(db, tenant),
         meetings_enabled=bool(tenant.meetings_enabled), meetings_max_people=tenant.meetings_max_people or 6,
         meetings_notes_minutes=60 if tenant.meetings_notes_minutes is None else tenant.meetings_notes_minutes,
         meeting_notice_key=ai_notice.meeting_notice_key(tenant.ai_voice or ai_notice.DEFAULT_VOICE, models.live_model)

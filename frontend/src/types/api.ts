@@ -128,6 +128,8 @@ export interface LiveCall {
   caller_id?: string | null;
   caller_name?: string | null;
   caller_company?: string | null;
+  /** The company saved on the caller's contact (from the reception context); caller_company wins. */
+  contact_company?: string | null;
   intent?: string | null;
   department?: string | null;
   status?: LiveStatus | null;
@@ -221,16 +223,53 @@ export interface Contact {
   times_called: number;
   /** A different name a later caller gave: the admin accepts or dismisses it. */
   suggested_name: string | null;
-  /** Numbers of contacts merged into this one (E.164). */
-  other_numbers: string[] | null;
+  /** Numbers of contacts merged into this one, or added by hand (E.164), each labelled. */
+  other_numbers: ContactNumber[];
+  /** Kept permanently: the data retention period never removes it (#68). */
+  kept: boolean;
+  company: string | null;
+  email: string | null;
+  job_title: string | null;
+  /** For staff only: never said to callers. */
+  notes: string | null;
+  /** How Keeva says the name, when it isn't said as written. */
+  say_as: string | null;
+  suggested_say_as: string | null;
+}
+
+export type NumberLabel = "mobile" | "office" | "home" | "other";
+
+export interface ContactNumber {
+  number: string;
+  label: NumberLabel;
+}
+
+/** POST /api/tenants/{id}/contacts/import. Rows that didn't work come back as problems; the others are saved. */
+export interface ContactImportResult {
+  added: number;
+  updated: number;
+  problems: Array<{ row: number; field: string; message: string }>;
 }
 
 export type ContactSource = "admin" | "dial_out" | "call";
+
+/** One entry of GET and PUT /api/tenants/{id}/name-sounds. */
+export interface NameSound {
+  name: string;
+  say_as: string;
+}
 
 /** POST and PUT /api/tenants/{id}/contacts. */
 export interface ContactInput {
   name: string;
   number: string;
+  company?: string | null;
+  email?: string | null;
+  job_title?: string | null;
+  notes?: string | null;
+  say_as?: string | null;
+  other_numbers?: ContactNumber[] | null;
+  kept?: boolean | null;
 }
 
 /** GET and PUT /api/tenants/{id}/caller-settings: returning callers (issue #41). */
@@ -290,6 +329,8 @@ export interface CallLog {
   languages: string[] | null;
   /** The number the caller left to be called back on (or a note about it); null when they left none. */
   callback_number: string | null;
+  /** The company saved on the caller's contact; the call's own caller_company wins where both exist. */
+  contact_company?: string | null;
   /** The caller tried to get the receptionist's instructions or settings out of it (issue #7). */
   flagged?: boolean;
   /** Likely spam (issue #35), and why; null or absent when the call doesn't look like spam. */
@@ -1245,6 +1286,7 @@ export interface LiveCallDestination {
  * not read the call log or the number is withheld. */
 export interface LiveCallContext {
   contact_name: string | null;
+  contact_company: string | null;
   calls_this_week: number | null;
   open_messages: number | null;
 }

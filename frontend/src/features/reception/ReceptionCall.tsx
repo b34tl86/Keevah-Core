@@ -46,7 +46,7 @@ export function ReceptionCall({ call, context, onOpen }: { call: LiveCall; conte
   const level = waitLevel(call, waited);
   const number = formatPhone(call.caller_id);
   const name = call.caller_name || number || "Unknown caller";
-  const sub = [call.caller_company, call.caller_name ? number : null].filter(Boolean).join(" · ");
+  const sub = [call.caller_company || call.contact_company, call.caller_name ? number : null].filter(Boolean).join(" · ");
   const status = liveStatus(call.status);
   const known = contextLine(context);
   const clock = formatClock(waited ?? elapsedSince(call.started_at, now));

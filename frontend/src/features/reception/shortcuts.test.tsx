@@ -62,18 +62,18 @@ describe("pressOnTopCall", () => {
 describe("contextLine", () => {
   it("says nothing for a stranger", () => {
     expect(contextLine(undefined)).toBeNull();
-    expect(contextLine({ contact_name: null, calls_this_week: 0, open_messages: 0 })).toBeNull();
-    expect(contextLine({ contact_name: null, calls_this_week: null, open_messages: null })).toBeNull();
+    expect(contextLine({ contact_name: null, contact_company: null, calls_this_week: 0, open_messages: 0 })).toBeNull();
+    expect(contextLine({ contact_name: null, contact_company: null, calls_this_week: null, open_messages: null })).toBeNull();
   });
 
   it("uses the singular for one", () => {
-    expect(contextLine({ contact_name: null, calls_this_week: 1, open_messages: 1 })).toBe(
+    expect(contextLine({ contact_name: null, contact_company: null, calls_this_week: 1, open_messages: 1 })).toBe(
       "Called once this week · 1 message not returned",
     );
   });
 
   it("lists what is known", () => {
-    expect(contextLine({ contact_name: "Sam", calls_this_week: 4, open_messages: 2 })).toBe(
+    expect(contextLine({ contact_name: "Sam", contact_company: null, calls_this_week: 4, open_messages: 2 })).toBe(
       "Saved as Sam · Called 4 times this week · 2 messages not returned",
     );
   });

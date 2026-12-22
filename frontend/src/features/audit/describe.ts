@@ -201,6 +201,10 @@ const LABELS: Record<string, string> = {
   "contact.merged": "Merged two contacts",
   "contacts.purged": "Deleted callers' contacts (data retention)",
   "contacts.caller_settings_changed": "Changed returning caller settings",
+  "contact.kept": "Kept or released contacts",
+  "contacts.exported": "Exported contacts",
+  "contacts.imported": "Imported contacts",
+  "contacts.name_sounds_changed": "Changed how names are said",
   // Caller data requests (#37). Never the caller's number or name: a reference that's the same for the same caller.
   "caller_data.searched": "Searched for a caller's data",
   "caller_data.exported": "Exported a caller's data",

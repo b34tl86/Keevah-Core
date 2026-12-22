@@ -40,6 +40,15 @@ class ReturningCaller(BaseModel):
     """What the receptionist may know about a caller from their caller ID alone: never what they said."""
     name: str | None = None
     open_message: OpenMessage | None = None
+    # From their contact (#68): how the name is said, and their company. Never notes or an email address.
+    say_as: str | None = None
+    company: str | None = None
+
+
+class NameSoundOut(BaseModel):
+    """How the organisation says a name (#68), for Keeva's prompt."""
+    name: str
+    say_as: str
 
 
 class ReturnCallMatch(BaseModel):
@@ -73,6 +82,8 @@ class TelephonyConfig(BaseModel):
     dial_out_enabled: bool = False
     outside_line_prefix: str = ""
     contacts: list[ContactEntry] = []
+    # How the organisation says some names (#68), for every call.
+    name_sounds: Annotated[list[NameSoundOut], Field(max_length=100)] = []
     # Meetings (#57): the switch and the most people in one meeting.
     meetings_enabled: bool = False
     meetings_max_people: int = 6

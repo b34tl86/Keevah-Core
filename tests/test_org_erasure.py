@@ -39,6 +39,7 @@ from backend.models import (
     LoginChallenge,
     MemberRole,
     Membership,
+    NameSound,
     RecoveryCode,
     ReportSchedule,
     ReportScheduleRecipient,
@@ -155,6 +156,7 @@ def populate(db, tenant, tag: str) -> dict:
         KnowledgeQuestion(tenant_id=tenant.id, normalised_text="do you open on sunday",
                           display_text="Do you open on Sunday?"),
         Contact(tenant_id=tenant.id, name="Ahmed at Emaar", number="+971501234567", created_by="John Smith"),
+        NameSound(tenant_id=tenant.id, name="Siobhan", say_as="shiv-awn", created_by="John Smith"),  # #68
         StaffPin(tenant_id=tenant.id, name="John Smith", pin_hash="hash"),
         CallBlockEntry(tenant_id=tenant.id, list="block", kind="number", value="447700900123", label="+44 7700 900123"),
         CallerOptOut(tenant_id=tenant.id, number_hash=uuid.uuid4().hex),  # #37

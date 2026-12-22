@@ -115,6 +115,8 @@ class CallLogIngest(BaseModel):
     caller_id: CallerId
     caller_name: ShortText | None = None
     caller_company: ShortText | None = None
+    # How the caller said their name (#68); kept only when it's plain letters (ingest_call), never rejected for it.
+    caller_say_as: ShortText | None = None
     reference_number: Annotated[str, StringConstraints(max_length=100)] | None = None
     intent_detected: Annotated[str, StringConstraints(max_length=50)] | None = None
     disposition: Annotated[Disposition, Field(strict=False)]
@@ -216,6 +218,7 @@ class CallLogOut(BaseModel):
     kind: str = "call"  # "call" or "meeting" (#57)
     meeting: MeetingRecord | None = None
     callback_number: str | None = None  # the number the caller left, so a row can offer "Call back"
+    contact_company: str | None = None  # the company saved on the caller's contact; caller_company wins when set
     created_at: datetime
 
 

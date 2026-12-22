@@ -375,7 +375,7 @@ function CallLogRow({
 }) {
   // One truncated line, so the number is never broken inside itself.
   const spoken = spokenBadge(log.languages);
-  const sub = [log.caller_company, formatPhone(log.caller_id)].filter(Boolean).join(" · ");
+  const sub = [log.caller_company || log.contact_company, formatPhone(log.caller_id)].filter(Boolean).join(" · ");
   const transfer = lastTransferOutcome(log);
   return (
     <TableRow

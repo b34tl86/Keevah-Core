@@ -194,6 +194,7 @@ def run_migrations(eng: Engine) -> None:
         _ensure_column(conn, "tenants", "staff_strip_prefixes", "JSON NOT NULL DEFAULT '[]'")
         _ensure_column(conn, "tenants", "staff_match_caller_name", "BOOLEAN NOT NULL DEFAULT 0")
         _ensure_column(conn, "call_logs", "caller_id_name", "VARCHAR(80)")
+        _ensure_column(conn, "call_logs", "caller_say_as", "VARCHAR(60)")
         _ensure_column(conn, "call_logs", "staff_match", "VARCHAR(20)")
         _ensure_column(conn, "call_logs", "staff_match_names", "JSON")
         _ensure_column(conn, "call_logs", "staff_match_rule", "VARCHAR(20)")
@@ -245,6 +246,18 @@ def run_migrations(eng: Engine) -> None:
         _ensure_column(conn, "contacts", "suggested_name", "VARCHAR(80)")
         _ensure_column(conn, "contacts", "dismissed_name", "VARCHAR(80)")
         _ensure_column(conn, "contacts", "other_numbers", "JSON")
+        # Contacts kept permanently, and more details (#68). Contacts someone added or dialled before then are kept;
+        # ones saved from a call are not, until a person keeps them.
+        had_kept = "kept" in {row[1] for row in conn.execute(text("PRAGMA table_info(contacts)")).fetchall()}
+        _ensure_column(conn, "contacts", "kept", "BOOLEAN NOT NULL DEFAULT 0")
+        if contact_cols and not had_kept:
+            conn.execute(text("UPDATE contacts SET kept = 1 WHERE source != 'call'"))
+            conn.commit()
+        for column, ddl in (("company", "VARCHAR(120)"), ("email", "VARCHAR(254)"), ("job_title", "VARCHAR(120)"),
+                            ("notes", "VARCHAR(1000)"), ("say_as", "VARCHAR(60)"),
+                            ("suggested_say_as", "VARCHAR(60)"), ("dismissed_say_as", "VARCHAR(60)"),
+                            ("number_labels", "JSON")):
+            _ensure_column(conn, "contacts", column, ddl)
         # Reports: domains a scheduled report may be attached to (none: links only).
         _ensure_column(conn, "tenants", "report_attachment_domains", "JSON NOT NULL DEFAULT '[]'")
         # Reports: a custom report template's definition (Project 5); none for a ready-made report.

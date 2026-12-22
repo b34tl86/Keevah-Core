@@ -198,6 +198,21 @@ def contact_names(db: Session, logs: list[CallLog]) -> dict[int, str]:
     return out
 
 
+def contact_companies(db: Session, logs: list[CallLog]) -> dict[int, str]:
+    """{call id: the company saved on the caller's contact}, for any call (the call's own company still wins where
+    it is shown). A caller who asked not to be recorded (#37) gets none."""
+    by_tenant: dict[int, list[CallLog]] = {}
+    for log in logs:
+        if log.caller_e164:
+            by_tenant.setdefault(log.tenant_id, []).append(log)
+    out: dict[int, str] = {}
+    for tenant_id, calls in by_tenant.items():
+        numbers = {c.caller_e164 for c in calls}
+        companies = contacts.companies_for(db, tenant_id, numbers - caller_data.opted_out_numbers(db, tenant_id, numbers))
+        out.update({c.id: companies[c.caller_e164] for c in calls if c.caller_e164 in companies})
+    return out
+
+
 def _remember_caller(db: Session, tenant_id: int, log: CallLog) -> None:
     """Count the call on the caller's contact, or save them as one (issue #41). Its own savepoint: a problem here is
     logged and never loses the call."""
@@ -245,6 +260,8 @@ def ingest_call(db: Session, tenant_id: int, data: CallLogIngest) -> tuple[CallL
     log.needs_attention = bool(data.needs_attention or data.attention_reason)
     log.return_call_matched = data.return_call is not None  # kept even for an opted-out caller: no words, no name
     log.transcripts = [Transcript(**t.model_dump()) for t in data.transcripts]
+    said = contacts.tidy(data.caller_say_as)  # how the caller says their name (#68): plain letters, or nothing
+    log.caller_say_as = said if said and contacts.say_as_problem(said) is None else None
     tenant = db.get(Tenant, tenant_id)
     call_facts.fill_report_fields(log, tenant, noted_department=data.department_noted,
                                   summary_department=data.summary_department, wait_seconds=data.transfer_wait_seconds)

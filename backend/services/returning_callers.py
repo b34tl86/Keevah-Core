@@ -75,7 +75,8 @@ def _when(started_at: datetime, tenant: Tenant, now: datetime) -> str:
 
 def context(db: Session, tenant: Tenant, caller_id: str | None, now: datetime | None = None) -> dict | None:
     """What Keeva may know about this caller at the start of a call, or None for a caller who isn't recognised (or when
-    the organisation has it turned off): {"name": str | None, "open_message": {"when", "department"} | None}."""
+    the organisation has it turned off): {"name": str | None, "open_message": {"when", "department"} | None,
+    "say_as": str | None, "company": str | None}. The last two come from their contact (#68); never its notes or email."""
     if not tenant.recognise_callers:
         return None
     number = number_of(tenant, caller_id)
@@ -89,7 +90,8 @@ def context(db: Session, tenant: Tenant, caller_id: str | None, now: datetime | 
     name = contact.name if contact is not None else next((c.caller_name for c in calls if c.caller_name), None)
     waiting = next((c for c in calls if c.disposition == Disposition.voicemail and c.returned_at is None), None)
     message = {"when": _when(waiting.started_at, tenant, now), "department": _department(waiting)} if waiting else None
-    return {"name": name, "open_message": message}
+    return {"name": name, "open_message": message, "say_as": contact.say_as if contact is not None else None,
+            "company": contact.company if contact is not None else None}
 
 
 def after_call(db: Session, tenant: Tenant, call: CallLog) -> None:
@@ -115,6 +117,9 @@ def after_call(db: Session, tenant: Tenant, call: CallLog) -> None:
         db.add(contact)
     elif given and given.lower() not in {contact.name.lower(), (contact.dismissed_name or "").lower()}:
         contact.suggested_name = given  # never overwritten: an admin accepts or dismisses it
+    said = (call.caller_say_as or "").strip()
+    if said and said.lower() not in {(contact.say_as or "").lower(), (contact.dismissed_say_as or "").lower()}:
+        contact.suggested_say_as = said
     contact.times_called = (contact.times_called or 0) + 1
     if contact.last_called_at is None or call.started_at > contact.last_called_at:
         contact.last_called_at = call.started_at

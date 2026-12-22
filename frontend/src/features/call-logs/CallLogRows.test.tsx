@@ -131,3 +131,20 @@ describe("Meetings in the call list", () => {
     expect(requests.at(-1)!.get("meetings")).toBe("true");
   });
 });
+
+describe("A saved contact's company on a phone", () => {
+  it("shows the contact's company under the name when the call has none of its own", async () => {
+    mockCallLogList([makeCallLog({ id: 301, caller_name: "Johann Weber", caller_company: null, contact_company: "Weber GmbH" })]);
+    renderCallLogs();
+    const link = await screen.findByRole("link", { name: /Johann Weber/ });
+    expect(within(link).getByText("Weber GmbH")).toBeInTheDocument();
+  });
+
+  it("prefers the company the caller gave on the call", async () => {
+    mockCallLogList([makeCallLog({ id: 302, caller_name: "Johann Weber", caller_company: "Own Co", contact_company: "Weber GmbH" })]);
+    renderCallLogs();
+    const link = await screen.findByRole("link", { name: /Johann Weber/ });
+    expect(within(link).getByText("Own Co")).toBeInTheDocument();
+    expect(within(link).queryByText("Weber GmbH")).not.toBeInTheDocument();
+  });
+});

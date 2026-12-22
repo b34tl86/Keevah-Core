@@ -31,6 +31,7 @@ from backend.models import (
     Disposition,
     MemberRole,
     Membership,
+    NameSound,
     Speaker,
     SystemSetting,
     Tenant,
@@ -111,6 +112,7 @@ def two_orgs(tmp_path):
                     Membership(user_id=bob.id, tenant_id=bravo.id, role=MemberRole.owner)])
         for t, marker in ((alpha, "alpha-contact"), (bravo, "bravo-contact-marker")):
             db.add(Contact(tenant_id=t.id, name=marker, number="+971501234567", created_by="x"))
+            db.add(NameSound(tenant_id=t.id, name=marker, say_as=f"{marker}-say", created_by="x"))
             db.add(BrandLogo(tenant_id=t.id, variant="light", content_type="image/png", data=f"{marker}-logo".encode()))
             db.add(BrandFont(tenant_id=t.id, slot="400", data=f"{marker}-font".encode(), sha256="ab" * 32,
                              weight_min=400, weight_max=400, filename=f"{marker}.woff2"))
@@ -193,6 +195,7 @@ def test_an_organisation_backup_holds_its_data_and_nothing_of_anyone_else(two_or
         ("alice@alpha.example", ""), ("both@example.com", "")]  # its people, never an operator; no passwords
     assert rows(db, f"SELECT count(*) FROM memberships WHERE tenant_id != {ids['alpha']}") == [(0,)]
     assert rows(db, "SELECT name FROM contacts") == [("alpha-contact",)]
+    assert rows(db, "SELECT say_as FROM name_sounds") == [("alpha-contact-say",)]  # #68
     assert rows(db, "SELECT variant, data FROM brand_logos") == [("light", b"alpha-contact-logo")]  # #22
     assert rows(db, "SELECT slot, data FROM brand_fonts") == [("400", b"alpha-contact-font")]  # #22: uploaded fonts
     assert rows(db, "SELECT count(*) FROM transcripts") == [(1,)]

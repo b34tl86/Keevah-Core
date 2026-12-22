@@ -716,6 +716,18 @@ Settings → **Contacts** (needs **View contacts**, `contacts.view`: Owners and 
 - **Merge:** two contacts for the same person become one. The one you opened keeps its name and number; the other's numbers, calls and dial-outs move to it, and the other is deleted. Calls from any of its numbers are recognised as the contact.
 - **The audit log** records `contact.created`, `contact.updated`, `contact.merged` and `contact.deleted` with the name and number, and `contacts.caller_settings_changed` with what changed.
 
+#### Keeping contacts and their details (issue #68)
+
+- **Keep a contact** so it is never removed: data retention never deletes a kept contact, and a caller data request leaves it alone. Contacts added by hand or dialled are kept on upgrade. Select several contacts in the list to **Keep** them or **Let expire** together. Needs **Add and edit contacts**.
+- **Details:** each contact can hold a company, email, job title and notes. **Notes are for staff only** and are never said to callers. Click a contact to open its details panel.
+- **Other numbers:** up to 4 more numbers, labelled Mobile, Office, Home or Other. A call from any of them is recognised as this contact.
+- **How to say it:** a respelling of the name (for example "shiv-awn" for Siobhan) that Keeva uses on calls. It is never shown as the name. **Play** has Keeva say it in your organisation's voice so you can check it (10 a minute per person).
+- **How to say names** card: for names that aren't contacts, up to 100. Add the name and how to say it.
+- **Suggestions from calls:** when a caller corrects how their name is said, Keeva suggests the new respelling on the contact: **Use it** or **Keep as it is**. A call never changes a contact by itself.
+- **Company on calls:** a returning caller's company shows next to the saved name in Reception, the live-call card, call details and Call logs, and Keeva knows it during the call.
+- **Export CSV / Import CSV** (the buttons above the list). Columns, in order: `name`, `number`, `company`, `email`, `job_title`, `notes`, `say_as`, `kept` (yes/no), `mobile`, `office`, `home`, `other`. Several numbers in one of the last four columns are joined by "; ". Import takes at most 1,000 rows and 1 MB. A row matching any saved number of a contact updates it, otherwise it adds one; an empty cell leaves that field unchanged. Bad rows are listed by row number while the good rows are still saved. In an export, every number cell (`+971…`) and any text cell beginning with `=`, `+`, `-` or `@` starts with a `'`, so a spreadsheet keeps it as text (and doesn't turn a number into `9.7E+11` or run a formula); an import takes that `'` off again. An export can hold more rows than one import accepts (1,000), so import a large list in parts.
+- **Who can do what:** **View contacts** to see and export; **Add and edit contacts** to add, edit, keep, import, Play and set how names are said; **Merge and delete contacts** to delete and merge.
+
 ### Returning callers (issue #41)
 
 The **Returning callers** card at the top of Settings → Contacts (needs `dial_out.manage`: Owners and Admins).
@@ -725,7 +737,7 @@ The **Returning callers** card at the top of Settings → Contacts (needs `dial_
 - **What Keeva does with it:** caller ID can be faked, so she treats it as unconfirmed. She may check once ("Is that Sara?" or "Welcome back, is that Sara?"), mentions the open message only if the caller asks about it or it's clearly why they're calling ("it's still with Sales"), never says what the message said, and never shares call details or anything private because of the caller ID.
 - **Save callers as contacts** (on by default): after a call where the caller gave their name, the name and number are saved as a contact marked From a call. A number that's already a contact keeps its name: the new name shows under it as a suggestion (**Use it** or **Keep**), and a name you kept isn't suggested again. Staff extensions and blocked numbers are never saved; test calls aren't either.
 - **Country code for local numbers** (971, the UAE, by default): numbers are matched in international form, so 050 123 4567, 0501234567 and +971 50 123 4567 are the same caller.
-- **Data retention:** with a retention period set, contacts from calls whose caller hasn't called within the period are deleted with the old calls (audited as `contacts.purged`). Dial-out and admin contacts stay.
+- **Data retention:** with a retention period set, contacts from calls whose caller hasn't called within the period are deleted with the old calls (audited as `contacts.purged`). Dial-out and admin contacts stay, and so does any contact that is kept.
 
 ### Return calls (issue #58)
 
@@ -952,13 +964,15 @@ adviser.*
   number. Up to 200 of each are listed; downloads and erases always cover all of them. "On a call now" shows while the
   caller is on a call.
 - **Download (JSON)**: their calls with times, outcome, department, name and company given, summary, action items,
-  message, callback number and the transcript; their appointments (type, times, status, name, number, email, notes,
-  calendar); their contacts; and calls not saved yet. Times are UTC.
+  message, callback number and the transcript; the way their name is said and their company on each call; their
+  appointments (type, times, status, name, number, email, notes, calendar); their contacts (with company, email, job
+  title, notes, how to say the name, whether it's kept, and the other numbers with their labels); and calls not saved
+  yet. Times are UTC. A name search also finds a contact by how its name is said or by its company.
 - **Erase this caller's data**: type the number again to confirm. Deletes their calls with the transcripts, summaries
   and messages, Keevah's record of their appointments, contacts saved **From a call**, webhook deliveries about them
   (queued or logged, `appointment.*` included), and their unsaved call records. **The appointments' events stay in the
   organisation's Google or Outlook calendar**: Keevah doesn't touch them here, and the page says to delete them there.
-  Earlier `appointment.*` audit lines for those bookings keep what happened, with the caller's name blanked. **Kept**, and shown as such: contacts an admin added or staff dialled, and the block and allow lists
+  Earlier `appointment.*` audit lines for those bookings keep what happened, with the caller's name blanked. **Kept**, and shown as such: contacts an admin added, staff dialled or someone chose to keep (a contact saved from a call that isn't kept goes, with its company, email, notes and the rest), and the block and allow lists
   (the organisation's own decisions; remove them by hand on Contacts or Blocked numbers). Earlier audit lines that named
   the number (contacts, block lists, dialling out) keep what happened, who and when, with the number and the name
   beside it replaced by "(erased)". Refused while the caller is on a call.

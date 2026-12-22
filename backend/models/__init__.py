@@ -59,3 +59,7 @@ __all__ += ["BrandLogo"]
 from backend.models.brand_font import BrandFont  # noqa: E402 - uploaded fonts (#22, themes)
 
 __all__ += ["BrandFont"]
+
+from backend.models.name_sound import NameSound  # noqa: E402 - how a name is said (#68)
+
+__all__ += ["NameSound"]
