@@ -58,14 +58,15 @@ export function BlockCallerButton({ call, compact = false, className }: { call: 
     <>
       <Button
         variant="outline"
-        size="sm"
-        className={cn(compact && "relative z-10 h-7 px-2 text-xs", className)}
+        size={compact ? "icon" : "sm"}
+        className={cn(compact && "relative z-10 size-6 rounded-full", className)}
         disabled={block.isPending}
         aria-label={compact ? `Block ${number}` : undefined}
+        title={compact ? `Block ${number}` : undefined}
         onClick={() => void onClick()}
       >
-        <BanIcon data-icon="inline-start" aria-hidden="true" />
-        {compact ? "Block" : "Block this number"}
+        <BanIcon data-icon={compact ? undefined : "inline-start"} className={compact ? "size-3.5" : undefined} aria-hidden="true" />
+        {compact ? <span className="sr-only">Block</span> : "Block this number"}
       </Button>
       <span role="status" className="sr-only">
         {announcement}

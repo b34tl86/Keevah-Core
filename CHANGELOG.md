@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.34.1] - 2026-12-22
+
+Call logs fit without sideways scrolling, using compact outcome icons and hover details.
+
+### Changed
+
+- **Call logs table uses compact outcome icons and hover tooltips (#81).** Full-word outcome badges (Completed, Transferred, Message taken, Abandoned, Blocked, Test, Meeting, Asked for instructions, Likely spam, Needs attention, spoken language, and transfer notes) are now compact icons with hover details, and the Block button on spam rows is icon-only.
+- **Duration shows exact time spent on hover (#81).** The duration progress bar stays visible and reveals the full time spent when hovered or focused.
+
 ## [1.34.0] - 2026-12-22
 
 Contacts can be kept for good, hold more details, and Keeva says names the way they sound.
