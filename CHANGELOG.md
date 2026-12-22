@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.34.0] - 2026-12-22
+
+Contacts can be kept for good, hold more details, and Keeva says names the way they sound.
+
 ### Added
 
 - **Contacts can be kept permanently and hold a company, email, job title, notes and labelled extra numbers; Keeva says a name the way it's pronounced, and contacts can be imported and exported as CSV (#68).**
