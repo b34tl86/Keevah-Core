@@ -4,6 +4,7 @@ import { useWatch, type Control, type UseFormReturn } from "react-hook-form";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { FieldRow } from "@/components/common/FieldRow";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -17,9 +18,107 @@ import { switchedOffCount } from "./switched-off";
 import { DEFAULT_VOICE, VOICE_OPTIONS, voicesQuery, useVoicePreview } from "./voices";
 import { InfoTip } from "@/components/common/InfoTip";
 
-export function ReceptionistSection({ form }: { form: UseFormReturn<SettingsValues> }) {
+export function ReceptionistSection({ form, bento = false }: { form: UseFormReturn<SettingsValues>; bento?: boolean }) {
   const { register } = form;
   const { errors } = form.formState;
+
+  const instructionsField = (
+    <Field data-invalid={!!errors.ai_persona_prompt}>
+      {!bento && <FieldLabel htmlFor="ai-persona">Persona &amp; instructions</FieldLabel>}
+      {!bento && (
+        <FieldDescription id="ai-persona-description">
+          Company name, greeting, tone, opening hours and FAQs. Caller-info collection and transfer rules are added
+          automatically. Start a line with // to switch it off: the receptionist skips it, and it stays here for
+          later.
+        </FieldDescription>
+      )}
+      <InstructionsInput
+        control={form.control}
+        id="ai-persona"
+        aria-label={bento ? "Persona & instructions" : undefined}
+        rows={5}
+        // Five lines when empty, growing with what's written up to about the old 12 lines, then it scrolls.
+        className="field-sizing-content min-h-[calc(5lh+1rem)] max-h-[18rem] resize-y leading-relaxed"
+        aria-invalid={!!errors.ai_persona_prompt}
+        aria-describedby={describedBy(
+          !bento && "ai-persona-description",
+          "ai-persona-count",
+          errors.ai_persona_prompt && "ai-persona-error",
+        )}
+        {...register("ai_persona_prompt")}
+      />
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
+        <FieldError id="ai-persona-error">{errors.ai_persona_prompt?.message}</FieldError>
+        <PromptCounter control={form.control} />
+      </div>
+    </Field>
+  );
+
+  const nameField = (
+    <Field data-invalid={!!errors.receptionist_name}>
+      <div className="flex items-center gap-1">
+        <FieldLabel htmlFor="ai-receptionist-name">Receptionist name</FieldLabel>
+        <InfoTip label="Receptionist name" id="ai-receptionist-name-more">
+          The receptionist introduces itself with this name ("Acme, this is Sarah speaking"). It still tells
+          callers it's an AI assistant if they ask.
+        </InfoTip>
+      </div>
+      <Input
+        id="ai-receptionist-name"
+        autoComplete="off"
+        placeholder="Optional, e.g. Sarah"
+        aria-invalid={!!errors.receptionist_name}
+        aria-describedby={describedBy(
+          "ai-receptionist-name-description",
+          "ai-receptionist-name-more",
+          errors.receptionist_name && "ai-receptionist-name-error",
+        )}
+        {...register("receptionist_name")}
+      />
+      <FieldDescription id="ai-receptionist-name-description">Leave empty for no name.</FieldDescription>
+      <FieldError id="ai-receptionist-name-error">{errors.receptionist_name?.message}</FieldError>
+    </Field>
+  );
+
+  if (bento) {
+    return (
+      <>
+        <SettingsSection
+          id="receptionist"
+          title="Instructions"
+          description="Company name, greeting, tone, opening hours and FAQs. Caller-info collection and transfer rules are added automatically. Start a line with // to switch it off: the receptionist skips it, and it stays here for later."
+          className="xl:col-span-2"
+        >
+          {instructionsField}
+        </SettingsSection>
+
+        <Card id="voice-identity" role="region" aria-label="Identity & Voice" className="h-full scroll-mt-20">
+          <CardHeader>
+            <CardTitle>Identity &amp; Voice</CardTitle>
+            <CardDescription>Who the receptionist says it is and how it sounds on the phone.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <FieldRow>
+              {nameField}
+              <VoicePicker form={form} />
+            </FieldRow>
+            <NoiseReductionField form={form} />
+          </CardContent>
+        </Card>
+
+        <Card id="summaries-escalation" role="region" aria-label="Summaries & Escalation" className="h-full scroll-mt-20">
+          <CardHeader>
+            <CardTitle>Summaries &amp; Escalation</CardTitle>
+            <CardDescription>Call summary language and how frustrated callers are handled.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <EnglishSummariesField form={form} />
+            <FrustratedCallersField form={form} />
+          </CardContent>
+        </Card>
+      </>
+    );
+  }
 
   return (
     <SettingsSection
@@ -28,57 +127,10 @@ export function ReceptionistSection({ form }: { form: UseFormReturn<SettingsValu
       description="Who the receptionist is, what it knows, and how it sounds."
     >
       <FieldGroup>
-        <Field data-invalid={!!errors.ai_persona_prompt}>
-          <FieldLabel htmlFor="ai-persona">Persona &amp; instructions</FieldLabel>
-          <FieldDescription id="ai-persona-description">
-            Company name, greeting, tone, opening hours and FAQs. Caller-info collection and transfer rules are added
-            automatically. Start a line with // to switch it off: the receptionist skips it, and it stays here for
-            later.
-          </FieldDescription>
-          <InstructionsInput
-            control={form.control}
-            id="ai-persona"
-            rows={5}
-            // Five lines when empty, growing with what's written up to about the old 12 lines, then it scrolls.
-            className="field-sizing-content min-h-[calc(5lh+1rem)] max-h-[18rem] resize-y leading-relaxed"
-            aria-invalid={!!errors.ai_persona_prompt}
-            aria-describedby={describedBy(
-              "ai-persona-description",
-              "ai-persona-count",
-              errors.ai_persona_prompt && "ai-persona-error",
-            )}
-            {...register("ai_persona_prompt")}
-          />
-          <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
-            <FieldError id="ai-persona-error">{errors.ai_persona_prompt?.message}</FieldError>
-            <PromptCounter control={form.control} />
-          </div>
-        </Field>
+        {instructionsField}
 
         <FieldRow>
-          <Field data-invalid={!!errors.receptionist_name}>
-            <div className="flex items-center gap-1">
-              <FieldLabel htmlFor="ai-receptionist-name">Receptionist name</FieldLabel>
-              <InfoTip label="Receptionist name" id="ai-receptionist-name-more">
-                The receptionist introduces itself with this name ("Acme, this is Sarah speaking"). It still tells
-                callers it's an AI assistant if they ask.
-              </InfoTip>
-            </div>
-            <Input
-              id="ai-receptionist-name"
-              autoComplete="off"
-              placeholder="Optional, e.g. Sarah"
-              aria-invalid={!!errors.receptionist_name}
-              aria-describedby={describedBy(
-                "ai-receptionist-name-description",
-                "ai-receptionist-name-more",
-                errors.receptionist_name && "ai-receptionist-name-error",
-              )}
-              {...register("receptionist_name")}
-            />
-            <FieldDescription id="ai-receptionist-name-description">Leave empty for no name.</FieldDescription>
-            <FieldError id="ai-receptionist-name-error">{errors.receptionist_name?.message}</FieldError>
-          </Field>
+          {nameField}
 
           <VoicePicker form={form} />
         </FieldRow>

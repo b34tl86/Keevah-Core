@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.34.2] - 2026-12-22
+
+Settings → Receptionist uses a left section rail and a 2×2 Bento grid.
+
+### Changed
+
+- **Receptionist settings redesigned with a sticky left section rail and 2×2 Bento grid.** The **Instructions** editor spans full width at the top, **Identity & Voice** and **Summaries & Escalation** sit side-by-side below it, and **Meetings** and **Call recording** align cleanly beneath them, with a live status & quick-jump rail on desktop.
+
 ## [1.34.1] - 2026-12-22
 
 Call logs fit without sideways scrolling, using compact outcome icons and hover details.
