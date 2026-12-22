@@ -1,13 +1,30 @@
 import { useQuery } from "@tanstack/react-query";
-import { DownloadIcon, PhoneOffIcon, SearchIcon, SearchXIcon, SlidersHorizontalIcon } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  BanIcon,
+  CheckCircle2Icon,
+  DownloadIcon,
+  FlaskConicalIcon,
+  InfoIcon,
+  LanguagesIcon,
+  OctagonAlertIcon,
+  PhoneForwardedIcon,
+  PhoneMissedIcon,
+  PhoneOffIcon,
+  SearchIcon,
+  SearchXIcon,
+  ShieldAlertIcon,
+  SlidersHorizontalIcon,
+  TriangleAlertIcon,
+  UsersIcon,
+  VoicemailIcon,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { Link, Outlet, useParams } from "react-router";
 import { cn } from "cn";
 import { useUser } from "@/auth/auth";
 import { DurationBar } from "@/components/common/DurationBar";
 import { boardQuery, type BoardRow } from "@/features/board/api";
 import { OrgPlate } from "@/features/board/parts";
-import { DispositionBadge, FlaggedBadge, MeetingBadge, NeedsAttentionBadge, SpamBadge, SpokenBadge, TestBadge } from "@/components/common/badges";
 import { BlockCallerButton } from "@/features/call-blocking/BlockCallerButton";
 import { PageHeader } from "@/components/common/PageHeader";
 import { Pagination } from "@/components/common/Pagination";
@@ -20,10 +37,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useTenantNames } from "@/features/tenants/api";
 import { useCallLogZone } from "./useCallLogZone";
 import { callReasonLabel } from "@/lib/callReasons";
-import { formatDateTime, pluralize, zoneLabel } from "@/lib/format";
+import { formatDateTime, formatDuration, pluralize, zoneLabel } from "@/lib/format";
 import { formatPhone } from "@/lib/phone";
 import { can, departmentsOf } from "@/lib/capabilities";
-import type { CallLog } from "@/types/api";
+import { DISPOSITIONS, SPAM_REASONS, TONE_CLASSES, type Tone } from "@/lib/status";
+import type { CallLog, Disposition } from "@/types/api";
 import { CALL_LOGS_PAGE_SIZE, callLogsQuery, exportUrl } from "./api";
 import { departmentsLine } from "./copy";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -355,6 +373,55 @@ function CallLogTable({
   );
 }
 
+const DISPOSITION_ICONS: Record<Disposition, ComponentType<{ className?: string; "aria-hidden"?: boolean }>> = {
+  completed: CheckCircle2Icon,
+  transferred: PhoneForwardedIcon,
+  voicemail: VoicemailIcon,
+  abandoned: PhoneMissedIcon,
+  blocked: BanIcon,
+};
+
+function HoverTip({ tip, align = "center", children }: { tip: string; align?: "center" | "end"; children: React.ReactNode }) {
+  return (
+    <span
+      data-tip={tip}
+      className={cn(
+        "relative z-10 inline-flex after:pointer-events-none after:absolute after:bottom-full after:z-50 after:mb-1.5 after:w-max after:max-w-64 after:rounded-md after:bg-foreground after:px-2.5 after:py-1 after:text-xs after:font-normal after:whitespace-normal after:text-background after:opacity-0 after:shadow-md after:transition-opacity after:content-[attr(data-tip)] hover:after:opacity-100 focus-within:after:opacity-100",
+        align === "end" ? "after:right-0" : "after:left-1/2 after:-translate-x-1/2",
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
+function OutcomeIcon({
+  icon: Icon,
+  tone,
+  label,
+  hint,
+}: {
+  icon: ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
+  tone: Tone;
+  label: string;
+  hint?: string;
+}) {
+  return (
+    <HoverTip tip={hint ?? label}>
+      <span
+        tabIndex={0}
+        className={cn(
+          "inline-flex size-6 shrink-0 items-center justify-center rounded-full focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
+          TONE_CLASSES[tone],
+        )}
+      >
+        <Icon className="size-3.5" aria-hidden={true} />
+        <span className="sr-only">{label}</span>
+      </span>
+    </HoverTip>
+  );
+}
+
 function CallLogRow({
   log,
   showOrg,
@@ -377,16 +444,18 @@ function CallLogRow({
   const spoken = spokenBadge(log.languages);
   const sub = [log.caller_company || log.contact_company, formatPhone(log.caller_id)].filter(Boolean).join(" · ");
   const transfer = lastTransferOutcome(log);
+  const disp = DISPOSITIONS[log.disposition] ?? { label: log.disposition, tone: "neutral" as const, description: "" };
+  const DispIcon = DISPOSITION_ICONS[log.disposition] ?? CheckCircle2Icon;
   return (
     <TableRow
       aria-current={active ? "true" : undefined}
       data-state={active ? "selected" : undefined}
       className="relative focus-within:bg-muted/50"
     >
-      <TableCell className={cn(COL.first, "text-muted-foreground tabular-nums")}>
+      <TableCell className={cn(COL.first, "whitespace-nowrap text-muted-foreground tabular-nums")}>
         {formatDateTime(log.started_at, zone)}
       </TableCell>
-      <TableCell className="max-w-64">
+      <TableCell className="max-w-52">
         {/* Stretched link: the whole row opens the call; the ring is drawn on the row-sized ::after. */}
         <Link
           to={`/call-logs/${log.id}${linkSearch}`}
@@ -398,33 +467,62 @@ function CallLogRow({
         {sub && <span className="block truncate text-xs text-muted-foreground">{sub}</span>}
       </TableCell>
       {showOrg && (
-        <TableCell className={cn(COL.org, "max-w-48")}>
+        <TableCell className={cn(COL.org, "max-w-36")}>
           <OrgPlate row={org} fallbackName={orgName} />
         </TableCell>
       )}
-      <TableCell className={cn(COL.lgOnly, "font-mono text-xs")}>{log.reference_number || "—"}</TableCell>
-      <TableCell className={cn(COL.lgOnly, "max-w-48 truncate")}>{callReasonLabel(log.intent_detected)}</TableCell>
+      <TableCell className={cn(COL.lgOnly, "max-w-28 truncate font-mono text-xs")}>{log.reference_number || "—"}</TableCell>
+      <TableCell className={cn(COL.lgOnly, "max-w-36 truncate")}>{callReasonLabel(log.intent_detected)}</TableCell>
       <TableCell>
-        <span className="inline-flex items-center gap-1.5">
-          <DispositionBadge value={log.disposition} />
-          {log.is_test && <TestBadge />}
-          {log.kind === "meeting" && <MeetingBadge />}
-          {log.flagged && <FlaggedBadge />}
-          {log.spam_reason && <SpamBadge />}
+        <span className="inline-flex flex-wrap items-center gap-1">
+          <OutcomeIcon
+            icon={DispIcon}
+            tone={disp.tone}
+            label={disp.label}
+            hint={disp.description ? `${disp.label} — ${disp.description}` : disp.label}
+          />
+          {log.is_test && (
+            <OutcomeIcon icon={FlaskConicalIcon} tone="neutral" label="Test" hint="Test — Test call placed from Setup" />
+          )}
+          {log.kind === "meeting" && (
+            <OutcomeIcon icon={UsersIcon} tone="neutral" label="Meeting" hint="Meeting — Call became a conference meeting" />
+          )}
+          {log.flagged && (
+            <OutcomeIcon
+              icon={ShieldAlertIcon}
+              tone="warning"
+              label="Asked for instructions"
+              hint="Asked for instructions — Caller probed for the receptionist's rules"
+            />
+          )}
+          {log.spam_reason && (
+            <OutcomeIcon
+              icon={OctagonAlertIcon}
+              tone="warning"
+              label="Likely spam"
+              hint={`Likely spam — ${SPAM_REASONS[log.spam_reason] ?? "Flagged by spam detection"}`}
+            />
+          )}
           {/* Likely spam: block it from the row, above the row's stretched link. */}
           {log.spam_reason && <BlockCallerButton call={log} compact />}
-          {log.needs_attention && <NeedsAttentionBadge />}
-          {spoken && <SpokenBadge text={spoken} />}
+          {log.needs_attention && (
+            <OutcomeIcon
+              icon={TriangleAlertIcon}
+              tone="danger"
+              label="Needs attention"
+              hint="Needs attention — Caller was frustrated or stuck"
+            />
+          )}
+          {spoken && <OutcomeIcon icon={LanguagesIcon} tone="neutral" label={spoken} hint={spoken} />}
+          {transfer && (
+            <>
+              {" "}
+              <OutcomeIcon icon={InfoIcon} tone="neutral" label={transfer} hint={transfer} />
+            </>
+          )}
         </span>
-        {/* How the last try at putting the caller through went; the call's sheet has every try. */}
-        {transfer && (
-          <>
-            {" "}
-            <span className="mt-1 block max-w-44 text-xs whitespace-normal text-muted-foreground">{transfer}</span>
-          </>
-        )}
       </TableCell>
-      <TableCell className="tabular-nums">
+      <TableCell className="whitespace-nowrap tabular-nums">
         {log.transferred_to_extension ? (
           <>
             {log.transferred_to_extension}
@@ -434,9 +532,27 @@ function CallLogRow({
           <span className="text-muted-foreground">—</span>
         )}
       </TableCell>
-      <TableCell className={cn(COL.last, "text-right text-muted-foreground")}>
-        <DurationBar seconds={log.duration_seconds} />
+      <TableCell className={cn(COL.last, "whitespace-nowrap text-right text-muted-foreground")}>
+        <DurationWithTooltip seconds={log.duration_seconds} />
       </TableCell>
     </TableRow>
+  );
+}
+
+function DurationWithTooltip({ seconds }: { seconds: number | null | undefined }) {
+  const value = Math.max(0, seconds ?? 0);
+  const formatted = formatDuration(value);
+  const detail =
+    value === 0
+      ? "Time spent: 0s (no talk time recorded)"
+      : value >= 60
+        ? `Time spent: ${formatted} (${value}s total)`
+        : `Time spent: ${formatted}`;
+  return (
+    <HoverTip tip={detail} align="end">
+      <span tabIndex={0} className="inline-flex rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+        <DurationBar seconds={seconds} />
+      </span>
+    </HoverTip>
   );
 }
