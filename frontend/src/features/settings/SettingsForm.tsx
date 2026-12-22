@@ -1,9 +1,10 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useEffect, useMemo, useRef, useState, type Ref } from "react";
-import { useForm, type FieldErrors, type Resolver, type ResolverResult } from "react-hook-form";
+import { useForm, useWatch, type Control, type FieldErrors, type Resolver, type ResolverResult } from "react-hook-form";
 import { Link } from "react-router";
 import { toast } from "sonner";
+import { cn } from "cn";
 import { ME_KEY, useUser } from "@/auth/auth";
 import { can } from "@/lib/capabilities";
 import { PageHeader } from "@/components/common/PageHeader";
@@ -27,6 +28,8 @@ import { NotificationsSection } from "./NotificationsSection";
 import { PbxSection } from "./PbxSection";
 import { MeetingsSection } from "./MeetingsSection";
 import { CallRecordingSection } from "./CallRecordingSection";
+import { charCount, formatCount } from "./settings-form";
+import { DEFAULT_VOICE } from "./voices";
 import { ReturnCallsSection } from "./ReturnCallsSection";
 import { FallbackSection, NoticeSection, ReceptionistSection } from "./ReceptionistSection";
 import { RetentionSection } from "./RetentionSection";
@@ -253,7 +256,7 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
       case "pbx":
         return <PbxSection form={form} tenant={tenant} isSuper={isSuper} pbxTest={pbxTest} saving={save.isPending} />;
       case "receptionist":
-        return <ReceptionistSection form={form} />;
+        return <ReceptionistSection form={form} bento />;
       case "notice":
         return <NoticeSection form={form} tenant={tenant} />;
       case "call-handling":
@@ -291,6 +294,8 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
     }
   };
 
+  const isReceptionistPage = page.id === "receptionist";
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -306,7 +311,10 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
           tabIndex={-1}
           aria-label={page.label}
           // Fields scrolled into view on focus clear the sticky header and the save bar (WCAG 2.4.11).
-          className={`${PAGE_COLUMN} space-y-6 focus-visible:outline-none [&_button]:scroll-my-24 [&_input]:scroll-my-24 [&_textarea]:scroll-my-24`}
+          className={cn(
+            isReceptionistPage ? "max-w-6xl" : PAGE_COLUMN,
+            "space-y-6 focus-visible:outline-none [&_button]:scroll-my-24 [&_input]:scroll-my-24 [&_textarea]:scroll-my-24",
+          )}
         >
           <div ref={formErrorRef} className="scroll-mt-20 empty:hidden">
             <FormError title="Your changes weren't saved" message={formError} />
@@ -314,9 +322,18 @@ export function SettingsForm({ tenant, page }: { tenant: Tenant; page: FormPage 
           </div>
           <PageLabel.Provider value={page.label}>
             <SoleSection value={sections.length === 1}>
-              {sections.map((id) => (
-                <Fragment key={id}>{renderSection(id)}</Fragment>
-              ))}
+              {isReceptionistPage ? (
+                <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[14rem_minmax(0,1fr)]">
+                  <ReceptionistRail control={form.control} sections={sections} />
+                  <div className="grid grid-cols-1 items-stretch gap-6 xl:grid-cols-2">
+                    {sections.map((id) => (
+                      <Fragment key={id}>{renderSection(id)}</Fragment>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                sections.map((id) => <Fragment key={id}>{renderSection(id)}</Fragment>)
+              )}
             </SoleSection>
           </PageLabel.Provider>
           {isDirty && <SaveBar ref={saveBarRef} saving={save.isPending} onDiscard={discard} />}
@@ -385,4 +402,68 @@ function ElsewhereError({ pages, note }: { pages: FormPage[]; note?: string | nu
 
 function PageLink({ page }: { page: FormPage }) {
   return <Link to={useSettingsHref(page.path)}>{page.label}</Link>;
+}
+
+/** Sticky section index and live status summary for the Receptionist Bento layout. */
+function ReceptionistRail({ control, sections }: { control: Control<SettingsValues>; sections: SectionId[] }) {
+  const prompt = useWatch({ control, name: "ai_persona_prompt" }) ?? "";
+  const voice = (useWatch({ control, name: "ai_voice" }) ?? DEFAULT_VOICE).trim();
+  const english = useWatch({ control, name: "english_summaries" }) ?? true;
+  const escalation = useWatch({ control, name: "frustration_detection" }) ?? true;
+  const meetings = useWatch({ control, name: "meetings_enabled" }) ?? false;
+  const recording = useWatch({ control, name: "call_recording_enabled" }) ?? false;
+
+  const hasReceptionist = sections.includes("receptionist");
+  const hasMeetings = sections.includes("meetings");
+  const hasRecording = sections.includes("call-recording");
+
+  const links = [
+    ...(hasReceptionist
+      ? [
+          { href: "#receptionist", label: "Instructions", meta: `${formatCount(charCount(prompt))} ch` },
+          { href: "#voice-identity", label: "Identity & Voice", meta: voice },
+          { href: "#summaries-escalation", label: "Escalation", meta: escalation ? "On" : "Off" },
+        ]
+      : []),
+    ...(hasMeetings ? [{ href: "#meetings", label: "Meetings", meta: meetings ? "On" : "Off" }] : []),
+    ...(hasRecording ? [{ href: "#call-recording", label: "Call recording", meta: recording ? "On" : "Off" }] : []),
+  ];
+
+  return (
+    <aside aria-label="On this page" className="hidden rounded-xl border bg-card p-3 lg:sticky lg:top-20 lg:block">
+      <p className="px-2 pb-2 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">On this page</p>
+      <nav aria-label="Section index" className="space-y-0.5">
+        {links.map((item) => (
+          <a
+            key={item.href}
+            href={item.href}
+            className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <span className="truncate font-medium">{item.label}</span>
+            <span className="shrink-0 text-xs tabular-nums opacity-80">{item.meta}</span>
+          </a>
+        ))}
+      </nav>
+      <dl className="mt-3 space-y-1.5 border-t px-2 pt-3 text-xs">
+        {hasReceptionist && (
+          <>
+            <div className="flex items-center justify-between gap-2">
+              <dt className="text-muted-foreground">Voice</dt>
+              <dd className="font-medium text-foreground">{voice}</dd>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <dt className="text-muted-foreground">Summaries</dt>
+              <dd className="font-medium text-foreground">{english ? "English" : "Spoken"}</dd>
+            </div>
+          </>
+        )}
+        {hasRecording && (
+          <div className="flex items-center justify-between gap-2">
+            <dt className="text-muted-foreground">Recording</dt>
+            <dd className="font-medium text-foreground">{recording ? "Enabled" : "Disabled"}</dd>
+          </div>
+        )}
+      </dl>
+    </aside>
+  );
 }
