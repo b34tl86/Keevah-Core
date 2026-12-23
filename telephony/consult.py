@@ -387,6 +387,8 @@ class ConsultSession:
         self._spoke_first_at = 0.0  # when Keeva was prompted to greet a quiet line (0: she wasn't)
         self._greeting = False  # her greeting into the quiet line is being generated: its audio goes straight out
         self._greeting_audio = False  # ...and some of it has arrived
+        self._greeting_left = int(timing.consult_greeting_max * ASTERISK_RATE) * 2  # bytes of it that may go out
+        self._discarding = False  # a reply that must never go out: its audio is dropped until it ends
         self._inbound_started = False
         self._out_levels: deque[tuple[float, int]] = deque()
         self._echo_ratio = 10 ** (-timing.echo_margin_db / 20)
@@ -627,8 +629,10 @@ class ConsultSession:
 
     def _speak_first(self) -> None:
         """Greet the quiet line: only the greeting goes straight out. It isn't asking (_spoke stays false), and
-        whatever Gemini generated before it, with no person heard, is dropped."""
+        whatever Gemini generated before it, with no person heard, is dropped: a reply still arriving (the greeting
+        forced at consult_first_speech) is discarded to its end, so only the greeting's own reply goes out."""
         self._spoke_first_at = time.monotonic()
+        self._discarding = bool(self._held) and not self._reply_done
         self._held.clear()
         self._reply_done = False
         self._greeting, self._greeting_audio = True, False
@@ -694,11 +698,13 @@ class ConsultSession:
                 self._held.clear()
                 self._reply_done = False
                 # Her greeting, if that's what was cut short: what follows is held as usual.
-                self._greeting = self._greeting_audio = False
+                self._greeting = self._greeting_audio = self._discarding = False
                 continue
             if item is REPLY_DONE:
                 self._reply_done = True
-                if self._greeting_audio:  # her greeting is complete: her next reply waits for a person, as usual
+                if self._discarding:  # the reply that mustn't go out has ended: the next one is the greeting
+                    self._discarding = False
+                elif self._greeting_audio:  # her greeting is complete: her next reply waits for a person, as usual
                     self._greeting = self._greeting_audio = False
                 self._listen()
                 continue
@@ -707,10 +713,30 @@ class ConsultSession:
             if self._recording:
                 continue
             self._reply_done = False
+            audio = resampler.convert(item)
+            if self._discarding:
+                continue
             if self._greeting:
                 self._greeting_audio = True
-            (self._outbuf if self._spoke or self._greeting else self._held).extend(resampler.convert(item))
+                audio = self._capped_greeting(audio)
+                self._outbuf.extend(audio)
+            else:
+                (self._outbuf if self._spoke else self._held).extend(audio)
             self._last_model_audio = time.monotonic()
+
+    def _capped_greeting(self, audio: bytes) -> bytes:
+        """The greeting's audio, at most consult_greeting_max of it in all: a greeting that runs on may be going on to
+        the caller's details, so the rest of that reply is discarded."""
+        if len(audio) < self._greeting_left:
+            self._greeting_left -= len(audio)
+            return audio
+        audio = audio[:self._greeting_left - self._greeting_left % 2]
+        self._greeting_left = 0
+        self._greeting = self._greeting_audio = False
+        self._discarding = True
+        log.info("Call %s: Keeva's greeting ran past %.0f s; the rest is dropped", self.consult.call_uuid,
+                 self.timing.consult_greeting_max)
+        return audio
 
     async def _pace_outbound(self) -> None:
         """Keeva's audio, paced to the AudioSocket frame cadence - and silence in between, even with nothing queued.
