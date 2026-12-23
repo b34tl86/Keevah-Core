@@ -53,6 +53,21 @@ class BackendClient:
             return None
         return resp.json()
 
+    async def confirm_shared_caller(self, tenant_id: int, caller_id: str | None, given_name: str) -> dict:
+        """Verify a caller's spoken name on a shared/landline number (#80)."""
+        try:
+            resp = await self._http.post(
+                "/internal/caller-context",
+                json={"tenant_id": tenant_id, "caller_id": caller_id, "given_name": given_name[:80]},
+                headers=self._headers,
+                timeout=2.0,
+            )
+            if resp.status_code == 200:
+                return resp.json()
+        except httpx.HTTPError:
+            log.warning("Shared caller context lookup failed for tenant %s", tenant_id)
+        return {"matched": False}
+
     async def post_live(self, update: dict) -> None:
         """Dashboard live-state update. Best effort: never let it disturb the call."""
         try:

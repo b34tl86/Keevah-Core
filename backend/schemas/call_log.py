@@ -113,6 +113,8 @@ class CallLogIngest(BaseModel):
 
     call_uuid: str | None = None
     caller_id: CallerId
+    caller_line_type: Literal["mobile", "landline", "international", "withheld"] | None = None
+    caller_recognition: Literal["recognised", "asked", "matched", "none"] | None = None
     caller_name: ShortText | None = None
     caller_company: ShortText | None = None
     # How the caller said their name (#68); kept only when it's plain letters (ingest_call), never rejected for it.
@@ -197,6 +199,8 @@ class CallLogOut(BaseModel):
     tenant_id: int
     call_uuid: str | None
     caller_id: str
+    caller_line_type: str | None = None
+    caller_recognition: str | None = None
     caller_name: str | None
     caller_company: str | None
     reference_number: str | None
@@ -228,6 +232,8 @@ class MessageOut(BaseModel):
     id: int
     tenant_id: int
     caller_id: str
+    caller_line_type: str | None = None
+    caller_recognition: str | None = None
     caller_name: str | None
     caller_company: str | None
     callback_number: str | None
@@ -242,6 +248,8 @@ class HungUpOut(BaseModel):
     id: int
     tenant_id: int
     caller_id: str
+    caller_line_type: str | None = None
+    caller_recognition: str | None = None
     caller_name: str | None
     caller_company: str | None
     started_at: datetime

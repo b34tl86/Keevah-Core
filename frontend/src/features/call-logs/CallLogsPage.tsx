@@ -4,11 +4,13 @@ import {
   CheckCircle2Icon,
   DownloadIcon,
   FlaskConicalIcon,
+  GlobeIcon,
   InfoIcon,
   LanguagesIcon,
   MoonIcon,
   OctagonAlertIcon,
   PhoneForwardedIcon,
+  PhoneIcon,
   PhoneMissedIcon,
   PhoneOffIcon,
   SearchIcon,
@@ -518,6 +520,12 @@ function CallLogRow({
           {spoken && <OutcomeIcon icon={LanguagesIcon} tone="neutral" label={spoken} hint={spoken} />}
           {afterHours && (
             <OutcomeIcon icon={MoonIcon} tone="info" label="After hours" hint="Transferred after office hours" />
+          )}
+          {log.caller_line_type === "landline" && (
+            <OutcomeIcon icon={PhoneIcon} tone="neutral" label="Landline" hint="Landline caller" />
+          )}
+          {log.caller_line_type === "international" && (
+            <OutcomeIcon icon={GlobeIcon} tone="neutral" label="International" hint="International caller" />
           )}
           {transfer && (
             <>

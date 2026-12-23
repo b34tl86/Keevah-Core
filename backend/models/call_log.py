@@ -40,6 +40,8 @@ class CallLog(Base):
     tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
     call_uuid: Mapped[str | None] = mapped_column(String(36), unique=True)
     caller_id: Mapped[str] = mapped_column(String(64), index=True)
+    caller_line_type: Mapped[str | None] = mapped_column(String(16), default=None)
+    caller_recognition: Mapped[str | None] = mapped_column(String(24), default=None)
     caller_name: Mapped[str | None] = mapped_column(String(200))
     caller_say_as: Mapped[str | None] = mapped_column(String(60))  # how the caller said their name (#68)
     caller_company: Mapped[str | None] = mapped_column(String(200))

@@ -22,6 +22,7 @@ from backend.middleware.rate_limit import limiter
 from backend.models import CallLog, Disposition, NameSound, Tenant
 from backend.schemas.call_log import CallLogIngest, CallLogOut
 from backend.schemas.internal import (
+    CallerContextRequest,
     DialOutRequest,
     DialOutResult,
     LiveCallUpdate,
@@ -300,6 +301,14 @@ def _meeting_ended_alone(db: Session, tenant_id: int, call) -> None:
     except Exception:
         log.exception("Couldn't audit the end of meeting %s", call.call_uuid)
         db.rollback()
+
+
+@router.post("/caller-context")
+@limiter.exempt
+def caller_context(body: CallerContextRequest, db: Session = Depends(get_db)):
+    """Confirm a caller's spoken name on a shared/landline number without exposing unconfirmed names (#80)."""
+    tenant = _active_tenant(db, body.tenant_id)
+    return returning_callers.confirm_shared_caller(db, tenant, body.caller_id, body.given_name)
 
 
 @router.post("/calls/ingest", response_model=CallLogOut, status_code=status.HTTP_201_CREATED)

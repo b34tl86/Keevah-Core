@@ -45,3 +45,6 @@ class Contact(Base):
     dismissed_say_as: Mapped[str | None] = mapped_column(String(60), default=None)
     # A label for each number, keyed by E.164.
     number_labels: Mapped[dict[str, str] | None] = mapped_column(JSON(none_as_null=True), default=None)
+    # Shared lines such as landlines (#80): never identify callers by name upfront; keep a list of callers instead.
+    shared_number: Mapped[bool] = mapped_column(default=False, server_default="0")
+    shared_names: Mapped[list[dict] | None] = mapped_column(JSON(none_as_null=True), default=None)

@@ -18,6 +18,7 @@ from backend.services import (
     caller_data,
     contacts,
     local_time,
+    phone_numbers,
     returning_callers,
     test_calls,
 )
@@ -253,6 +254,9 @@ def ingest_call(db: Session, tenant_id: int, data: CallLogIngest) -> tuple[CallL
     log = CallLog(tenant_id=tenant_id, **data.model_dump(exclude={
         "meeting", "transcripts", "unanswered_questions", "security_flags", "department_noted", "summary_department",
         "transfer_wait_seconds", "recording", "recording_note"}))
+    if not log.caller_line_type:
+        tenant_row = db.get(Tenant, tenant_id)
+        log.caller_line_type = phone_numbers.line_type(log.caller_id, tenant_row.country_code if tenant_row else None)
     if data.security_flags:
         log.flagged = True
         log.security_flags = [flag.model_dump() for flag in data.security_flags]

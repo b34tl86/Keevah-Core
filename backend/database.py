@@ -221,6 +221,11 @@ def run_migrations(eng: Engine) -> None:
         # Returning callers (issue #41): the organisation's switches, and where each contact came from. Contacts saved
         # before then that staff have dialled are marked Dial-out; the rest were added by an admin.
         _ensure_column(conn, "tenants", "recognise_callers", "BOOLEAN NOT NULL DEFAULT 1")
+        _ensure_column(conn, "tenants", "recognise_landline_callers", "BOOLEAN NOT NULL DEFAULT 0")
+        _ensure_column(conn, "contacts", "shared_number", "BOOLEAN NOT NULL DEFAULT 0")
+        _ensure_column(conn, "contacts", "shared_names", "JSON")
+        _ensure_column(conn, "call_logs", "caller_line_type", "VARCHAR(16)")
+        _ensure_column(conn, "call_logs", "caller_recognition", "VARCHAR(24)")
         _ensure_column(conn, "tenants", "recognise_days", "INTEGER NOT NULL DEFAULT 30")
         _ensure_column(conn, "tenants", "save_caller_contacts", "BOOLEAN NOT NULL DEFAULT 1")
         _ensure_column(conn, "tenants", "country_code", "VARCHAR(3) NOT NULL DEFAULT '971'")

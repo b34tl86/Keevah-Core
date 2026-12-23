@@ -25,6 +25,7 @@ const lookBackLabel = (days: number) => (days === 365 ? "1 year" : `${days} days
 
 const schema = z.object({
   recognise_callers: z.boolean(),
+  recognise_landline_callers: z.boolean(),
   recognise_days: z.string(),
   save_caller_contacts: z.boolean(),
   country_code: z
@@ -36,6 +37,7 @@ type Values = z.infer<typeof schema>;
 
 const toValues = (s: CallerSettings): Values => ({
   recognise_callers: s.recognise_callers,
+  recognise_landline_callers: s.recognise_landline_callers ?? false,
   recognise_days: String(s.recognise_days),
   save_caller_contacts: s.save_caller_contacts,
   country_code: s.country_code,
@@ -75,6 +77,7 @@ function CallerSettingsForm({ tenantId, saved }: { tenantId: number; saved: Call
   const [formError, setFormError] = useState<string | null>(null);
   const form = useForm<Values>({ resolver: zodResolver(schema), mode: "onTouched", defaultValues: toValues(saved) });
   const recognise = useWatch({ control: form.control, name: "recognise_callers" });
+  const recogniseLandline = useWatch({ control: form.control, name: "recognise_landline_callers" });
   const saveContacts = useWatch({ control: form.control, name: "save_caller_contacts" });
   const codeError = form.formState.errors.country_code?.message;
 
@@ -82,6 +85,9 @@ function CallerSettingsForm({ tenantId, saved }: { tenantId: number; saved: Call
     mutationFn: (values: Values) =>
       contactApi.saveCallerSettings(tenantId, {
         recognise_callers: values.recognise_callers,
+        ...(values.recognise_landline_callers || saved.recognise_landline_callers !== undefined
+          ? { recognise_landline_callers: values.recognise_landline_callers }
+          : {}),
         recognise_days: Number(values.recognise_days),
         save_caller_contacts: values.save_caller_contacts,
         country_code: values.country_code.trim().replace(/^\+/, ""),
@@ -119,6 +125,26 @@ function CallerSettingsForm({ tenantId, saved }: { tenantId: number; saved: Call
           </InfoTip>
         </div>
       </Field>
+      {recognise && (
+        <Field orientation="horizontal" className="items-start gap-3">
+          <Checkbox
+            id={`${id}-recognise-landline`}
+            className="mt-0.5"
+            checked={recogniseLandline}
+            aria-describedby={`${id}-recognise-landline-description`}
+            onCheckedChange={(checked) => form.setValue("recognise_landline_callers", checked === true, { shouldDirty: true })}
+          />
+          <div className="flex items-center gap-1">
+            <FieldLabel htmlFor={`${id}-recognise-landline`} className="cursor-pointer">
+              Recognise callers on landlines by name
+            </FieldLabel>
+            <InfoTip label="Recognise callers on landlines by name" id={`${id}-recognise-landline-description`}>
+              Off by default. Landlines are often shared switchboards, so Keeva asks who is calling unless this is on or
+              the contact isn&apos;t marked as shared.
+            </InfoTip>
+          </div>
+        </Field>
+      )}
       {recognise && (
         <Field className="sm:[&>*:not([data-slot=field-description])]:max-w-xs">
           <div className="flex items-center gap-1">

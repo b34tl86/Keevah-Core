@@ -902,6 +902,7 @@ class CallSession:
             "dial_out": self._on_dial_out,
             "flag_needs_attention": self._on_needs_attention,
             "confirm_return_call": self._on_confirm_return_call,
+            "confirm_shared_caller": self._on_confirm_shared_caller,
             "transfer_to_colleague_who_called": self._on_transfer,
             "start_meeting": self._on_start_meeting,
             **dict.fromkeys(BOOKING_ACTIONS, self._on_booking),
@@ -1153,6 +1154,13 @@ class CallSession:
         if said:
             details["said_as"] = said
         return details
+
+    async def _on_confirm_shared_caller(self, call: ToolCall) -> bool:
+        given = _clean(call.args.get("name"), 80) or ""
+        res = await self.backend.confirm_shared_caller(self.ctx.tenant_id, self.ctx.caller_id, given)
+        self._shared_caller_matched = bool(res.get("matched"))
+        await self.bridge.send_tool_result(call, res)
+        return False
 
     async def _on_confirm_return_call(self, call: ToolCall) -> bool:
         returning = call.args.get("returning") is True
@@ -2246,6 +2254,14 @@ class CallSession:
             payload["transfer_wait_seconds"] = min(self.transfer_wait_seconds, 86400)
         if self.return_call:  # likewise: a caller a colleague missed-called (#58)
             payload["return_call"] = dict(self.return_call)
+        returning = self.ctx.config.get("returning_caller")
+        if isinstance(returning, dict):
+            if returning.get("line_type"):
+                payload["caller_line_type"] = returning["line_type"]
+            if returning.get("shared"):
+                payload["caller_recognition"] = "matched" if getattr(self, "_shared_caller_matched", False) else "asked"
+            elif returning.get("name"):
+                payload["caller_recognition"] = "recognised"
         try:  # likewise: the call's recording, or why there is none (#32); never in the record's way
             # The base64 of a recording is MBs of work: done off the event loop the other calls share.
             payload.update(await asyncio.to_thread(self._recording_fields) if self._recording_ogg

@@ -125,7 +125,8 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
                                      meetings=meetings, name_sounds=config.get("name_sounds")),
             build_tools(departments, knowledge=knowledge, staff=staff, caller_staff=caller_staff, dial_out=dial_out,
                         contacts=contacts, frustration=frustration, booking=booking,
-                        note_departments=note_departments, return_call=bool(return_call), meetings=meetings),
+                        note_departments=note_departments, return_call=bool(return_call), meetings=meetings,
+                        shared_caller=bool((config.get("returning_caller") or {}).get("shared"))),
             voice=config.get("ai_voice") or "Aoede",
             # A colleague's greeting is the opening turn itself, so it never depends on the AI following a rule.
             greeting=opening_turn(caller_staff, says_notice=says_notice),
