@@ -660,6 +660,36 @@ async def test_her_audio_from_before_the_greeting_is_dropped():
     assert 20 <= len(spoken(writer)) <= 22  # the greeting and her question (10 frames each), never the 1 s reply
 
 
+async def test_a_reply_still_arriving_when_the_greeting_is_forced_never_goes_out():
+    """A reply of hers to nobody keeps arriving, so the greeting waits, until consult_first_speech forces it. The rest
+    of that reply, arriving after the greeting was prompted, is discarded to its end: only the greeting goes out."""
+    writer, session = FakeWriter(), LiveSession([])
+    script = [[KEEVA_LONG, CALLER_DETAILS, When(lambda: prompted(session)), KEEVA_LONG, KEEVA_LONG, CALLER_DETAILS,
+               complete(), *greets(session)[1:]],
+              [When(lambda: len(spoken(writer)) >= 10), heard("Hello?"), Pause(), KEEVA,
+               said("John Doe is calling. Can you take the call?"), complete()]]
+    started = time.monotonic()
+    consult, result, writer, session = await leg(script, writer=writer, session=session, timing=QUIET)
+    assert result == ConsultResult(DECLINED) and len(prompted(session)) == 1  # a person, who never answered
+    assert 20 <= len(spoken(writer)) <= 22  # the greeting and her question (10 frames each), none of the 3 s reply
+    assert time.monotonic() - started >= QUIET.consult_first_speech  # the greeting was forced, not sent at 0.1 s
+
+
+async def test_a_greeting_that_runs_on_is_cut_off(caplog):
+    """consult_greeting_max of the greeting goes out at most: past it she may be going on to the caller's details.
+    The rest of that reply is dropped, and her next reply (to a person) is held and sent as usual."""
+    caplog.set_level(logging.INFO, logger="telephony.consult")
+    writer, session = FakeWriter(), LiveSession([])
+    timing = replace(QUIET, consult_greeting_max=0.5)  # 25 frames of 20 ms
+    script = [[When(lambda: prompted(session)), KEEVA_QUESTION, KEEVA_LONG, CALLER_DETAILS, complete()],
+              [When(lambda: len(spoken(writer)) >= 25), heard("Hello?"), Pause(), KEEVA,
+               said("John Doe is calling. Can you take the call?"), complete()]]
+    consult, result, writer, session = await leg(script, writer=writer, session=session, timing=timing)
+    assert result == ConsultResult(DECLINED)
+    assert 25 + 10 <= len(spoken(writer)) <= 25 + 12  # 0.5 s of the 3 s greeting, then her question
+    assert any("greeting ran past" in r.getMessage() for r in caplog.records)
+
+
 async def test_a_voicemail_greeting_after_keeva_greets_is_no_answer(caplog):
     """A mailbox whose greeting starts late: she has greeted the quiet line, but the mailbox's greeting is checked
     against the full recording list (no person has been asked), so the leg ends as no answer and nothing about the
