@@ -65,6 +65,27 @@ class ReturningCaller(BaseModel):
     # From their contact (#68): how the name is said, and their company. Never notes or an email address.
     say_as: str | None = None
     company: str | None = None
+    line_type: str | None = None
+    shared: bool = False
+
+    @model_serializer(mode="plain")
+    def _serialize(self) -> dict:
+        if self.shared:
+            return {"line_type": self.line_type, "shared": True}
+        return {
+            "name": self.name,
+            "open_message": self.open_message,
+            "say_as": self.say_as,
+            "company": self.company,
+        }
+
+
+class CallerContextRequest(BaseModel):
+    model_config = STRICT_INPUT
+
+    tenant_id: int
+    caller_id: str | None = None
+    given_name: Annotated[str, StringConstraints(max_length=80)]
 
 
 class NameSoundOut(BaseModel):

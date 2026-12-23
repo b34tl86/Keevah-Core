@@ -5,8 +5,11 @@ Keevah places is paid for by the organisation, and "please connect me to this nu
 a phone bill. The telephony service uses the same rule before it asks for a PIN.
 """
 import re
+from typing import Literal
 
 from telephony.staff_calls import caller_digits
+
+LineType = Literal["mobile", "landline", "international", "withheld"]
 
 _SEPARATORS = re.compile(r"[\s\-().]")
 # After the country code and without the trunk 0: a mobile is 5 + 8 digits; a landline is an area code (2, 3, 4,
@@ -77,3 +80,19 @@ def tail(number: str) -> str:
     """The last nine digits, found in every form a caller ID is stored in (0…, +971…, 971…), so a "contains" search
     on them finds the same caller's calls."""
     return "".join(ch for ch in number if ch.isdigit())[-9:]
+
+
+def line_type(text: str | None, country_code: str | None = DEFAULT_COUNTRY_CODE) -> LineType:
+    """Classify a caller ID as mobile, landline, international, or withheld (#80)."""
+    num = e164(text, country_code)
+    if num is None:
+        return "withheld"
+    if num.startswith("+971"):
+        rest = num.removeprefix("+971")
+        if rest.startswith("5") and len(rest) == 9:
+            return "mobile"
+        return "landline"
+    code = country_code if country_code and COUNTRY_CODE.fullmatch(country_code) else DEFAULT_COUNTRY_CODE
+    if code != DEFAULT_COUNTRY_CODE and num.startswith(f"+{code}"):
+        return "mobile"
+    return "international"

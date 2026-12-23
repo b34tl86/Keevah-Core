@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from backend.database import utcnow
 from backend.models import CallLog, Contact, Disposition, Tenant
+from backend.services import phone_numbers
 from backend.models.contact import SOURCE_CALL
 from backend.services import contacts, local_time
 from backend.services.phone_numbers import e164, tail
@@ -73,10 +74,30 @@ def _when(started_at: datetime, tenant: Tenant, now: datetime) -> str:
     return f"on {day.day} {day.strftime('%B')}"
 
 
+def is_shared_number(tenant: Tenant, caller_id: str | None, contact: Contact | None = None) -> tuple[phone_numbers.LineType, bool]:
+    """Classify the line and return whether callers from it must not be identified by name upfront (#80)."""
+    ltype = phone_numbers.line_type(caller_id, tenant.country_code)
+    if contact is not None:
+        return ltype, bool(contact.shared_number)
+    if ltype == "international":
+        return ltype, True
+    if ltype == "landline":
+        return ltype, not bool(getattr(tenant, "recognise_landline_callers", False))
+    return ltype, False
+
+
+def _record_shared_name(contact: Contact, given: str, when: datetime) -> None:
+    entries = list(contact.shared_names or [])
+    stamp = when.isoformat()
+    low = given.lower()
+    entries = [e for e in entries if str(e.get("name") or "").lower() != low]
+    entries.insert(0, {"name": given, "last_called_at": stamp})
+    contact.shared_names = entries[:50]
+
+
 def context(db: Session, tenant: Tenant, caller_id: str | None, now: datetime | None = None) -> dict | None:
     """What Keeva may know about this caller at the start of a call, or None for a caller who isn't recognised (or when
-    the organisation has it turned off): {"name": str | None, "open_message": {"when", "department"} | None,
-    "say_as": str | None, "company": str | None}. The last two come from their contact (#68); never its notes or email."""
+    the organisation has it turned off). For landlines / shared numbers (#80), never returns name or open_message."""
     if not tenant.recognise_callers:
         return None
     number = number_of(tenant, caller_id)
@@ -84,6 +105,9 @@ def context(db: Session, tenant: Tenant, caller_id: str | None, now: datetime | 
         return None
     now = now or utcnow()
     contact = contacts.by_number(db, tenant.id, number)
+    ltype, shared = is_shared_number(tenant, caller_id, contact)
+    if shared:
+        return {"line_type": ltype, "shared": True}
     calls = recent_calls(db, tenant, number, now - timedelta(days=tenant.recognise_days or 30))
     if contact is None and not calls:
         return None
@@ -94,10 +118,50 @@ def context(db: Session, tenant: Tenant, caller_id: str | None, now: datetime | 
             "company": contact.company if contact is not None else None}
 
 
+def confirm_shared_caller(db: Session, tenant: Tenant, caller_id: str | None, given_name: str,
+                          now: datetime | None = None) -> dict:
+    """Match a caller's spoken name against a shared/landline contact without exposing unconfirmed names (#80)."""
+    given = contacts.tidy(given_name)
+    number = number_of(tenant, caller_id)
+    if not given or number is None or not tenant.recognise_callers:
+        return {"matched": False}
+    now = now or utcnow()
+    contact = contacts.by_number(db, tenant.id, number)
+    calls = recent_calls(db, tenant, number, now - timedelta(days=tenant.recognise_days or 30))
+    low = given.lower()
+    matched_name = None
+    if contact is not None:
+        if contact.name.lower() == low:
+            matched_name = contact.name
+        else:
+            for entry in contact.shared_names or []:
+                if str(entry.get("name") or "").lower() == low:
+                    matched_name = str(entry["name"])
+                    break
+    if matched_name is None:
+        for c in calls:
+            if c.caller_name and c.caller_name.strip().lower() == low:
+                matched_name = c.caller_name.strip()
+                break
+    if matched_name is None:
+        return {"matched": False}
+    waiting = next((c for c in calls if c.disposition == Disposition.voicemail and c.returned_at is None), None)
+    message = {"when": _when(waiting.started_at, tenant, now), "department": _department(waiting)} if waiting else None
+    return {
+        "matched": True,
+        "name": matched_name,
+        "say_as": contact.say_as if contact is not None else None,
+        "company": contact.company if contact is not None else None,
+        "open_message": message,
+    }
+
+
 def after_call(db: Session, tenant: Tenant, call: CallLog) -> None:
     """A finished call: counted on the caller's contact, or, when they gave their name, saved as a new one."""
     if call.is_test or call.staff_match in STAFF_MATCHES:
         return  # a test call, or a member of staff on their extension
+    if not call.caller_line_type:
+        call.caller_line_type = phone_numbers.line_type(call.caller_id, tenant.country_code)
     number = number_of(tenant, call.caller_id)
     if number is None or is_blocked(db, tenant.id, number):
         return
@@ -105,6 +169,7 @@ def after_call(db: Session, tenant: Tenant, call: CallLog) -> None:
     if given and contacts.name_problem(given):
         given = ""
     contact = contacts.by_number(db, tenant.id, number)
+    ltype = phone_numbers.line_type(call.caller_id, tenant.country_code)
     if contact is None:
         if not (tenant.save_caller_contacts and given):
             return
@@ -112,9 +177,15 @@ def after_call(db: Session, tenant: Tenant, call: CallLog) -> None:
             log.warning("Tenant %s: %s caller contacts already; not saving another", tenant.id,
                         contacts.MAX_CALLER_CONTACTS)
             return
+        is_shared = ltype in ("landline", "international")
         contact = Contact(tenant_id=tenant.id, name=contacts.unique_name(db, tenant.id, given, number), number=number,
-                          source=SOURCE_CALL, created_by=None, times_called=0)
+                          source=SOURCE_CALL, created_by=None, times_called=0, shared_number=is_shared)
+        if is_shared:
+            _record_shared_name(contact, given, call.started_at)
         db.add(contact)
+    elif contact.shared_number:
+        if given:
+            _record_shared_name(contact, given, call.started_at)
     elif given and given.lower() not in {contact.name.lower(), (contact.dismissed_name or "").lower()}:
         contact.suggested_name = given  # never overwritten: an admin accepts or dismisses it
     said = (call.caller_say_as or "").strip()

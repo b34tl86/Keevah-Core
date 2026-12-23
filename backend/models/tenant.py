@@ -105,6 +105,7 @@ class Tenant(Base):
     # contacts and the last recognise_days of calls; callers who give their name are saved as contacts. Local numbers
     # are read with country_code ("971": the UAE) so local and international forms match.
     recognise_callers: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    recognise_landline_callers: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     recognise_days: Mapped[int] = mapped_column(Integer, default=30, server_default="30")
     save_caller_contacts: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     country_code: Mapped[str] = mapped_column(String(3), default="971", server_default="971")

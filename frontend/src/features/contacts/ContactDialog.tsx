@@ -65,6 +65,7 @@ const contactSchema = z.object({
   other_numbers: z.array(z.object({ number: z.string().trim().min(1, NUMBER_RULE), label: z.enum(["mobile", "office", "home", "other"]) })),
   notes: z.string(),
   kept: z.boolean(),
+  shared_number: z.boolean(),
 });
 type ContactValues = z.infer<typeof contactSchema>;
 
@@ -108,6 +109,7 @@ function ContactForm({ tenantId, contact, onDone }: { tenantId: number; contact:
       other_numbers: (contact?.other_numbers ?? []).map((n) => ({ number: formatUaeNational(n.number), label: n.label })),
       notes: contact?.notes ?? "",
       kept: contact?.kept ?? true,
+      shared_number: contact?.shared_number ?? false,
     },
   });
   const others = useFieldArray({ control: form.control, name: "other_numbers" });
@@ -128,6 +130,7 @@ function ContactForm({ tenantId, contact, onDone }: { tenantId: number; contact:
         other_numbers: values.other_numbers,
         notes: blank(values.notes),
         kept: values.kept,
+        ...(values.shared_number !== (contact?.shared_number ?? false) ? { shared_number: values.shared_number } : {}),
       };
       return contact ? contactApi.update(tenantId, contact.id, body) : contactApi.create(tenantId, body);
     },
@@ -310,6 +313,29 @@ function ContactForm({ tenantId, contact, onDone }: { tenantId: number; contact:
                 ? "The retention period never removes this contact, kept or not."
                 : "The retention period never removes a kept contact."}
             </FieldDescription>
+          </div>
+        </Field>
+
+        <Field orientation="horizontal" className="items-start gap-3">
+          <Controller
+            control={form.control}
+            name="shared_number"
+            render={({ field }) => (
+              <Checkbox id={`${id}-shared`} className="mt-0.5" checked={field.value} onCheckedChange={(v) => field.onChange(v === true)} />
+            )}
+          />
+          <div className="grid gap-0.5">
+            <FieldLabel htmlFor={`${id}-shared`} className="cursor-pointer">
+              Shared number
+            </FieldLabel>
+            <FieldDescription>
+              When on, Keeva asks who is calling instead of greeting by name (on automatically for landlines).
+            </FieldDescription>
+            {contact?.shared_names && contact.shared_names.length > 0 && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                Callers seen on this line: {contact.shared_names.map((e) => e.name).join(", ")}
+              </p>
+            )}
           </div>
         </Field>
       </FieldGroup>

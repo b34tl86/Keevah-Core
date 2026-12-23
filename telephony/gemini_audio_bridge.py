@@ -203,6 +203,10 @@ def _returning_lines(returning: dict | None) -> str:
     was said. Each value is checked before it goes into the prompt, so a name a caller gave can't carry instructions."""
     if not isinstance(returning, dict):
         return ""
+    if returning.get("shared"):
+        return ("\n- This call is from a shared line (such as a landline or switchboard). Never greet or identify "
+                "the caller by name from their caller ID; ask who is calling, and once they give their name, call "
+                "confirm_shared_caller with their name.")
     name = _returning_name(returning)
     message = returning.get("open_message") if isinstance(returning.get("open_message"), dict) else None
     when = str((message or {}).get("when") or "")
@@ -757,7 +761,7 @@ def build_tools(departments: dict[str, str], *, knowledge: bool = False, staff: 
                 caller_staff: list[dict] | None = None, dial_out: bool = False,
                 contacts: list[dict] | None = None, frustration: bool = False,
                 booking: dict | None = None, note_departments: Sequence[str] = (),
-                return_call: bool = False, meetings: bool = False) -> list[dict]:
+                return_call: bool = False, meetings: bool = False, shared_caller: bool = False) -> list[dict]:
     """note_departments: the organisation's departments at any hour, offered as `department` on collect_caller_info and
     leave_voicemail_note; `departments` are only those the call can be transferred to right now.
 
@@ -857,6 +861,19 @@ def build_tools(departments: dict[str, str], *, knowledge: bool = False, staff: 
         })
     if booking and booking.get("types"):
         declarations.extend(_booking_tools(booking))
+    if shared_caller:
+        declarations.append({
+            "name": "confirm_shared_caller",
+            "description": ("Check whether a caller on a shared line (landline or switchboard) matches a saved "
+                            "contact after they have told you their name."),
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "name": {"type": "STRING", "description": "The name the caller just gave you."},
+                },
+                "required": ["name"],
+            },
+        })
     return [{"function_declarations": declarations}]
 
 

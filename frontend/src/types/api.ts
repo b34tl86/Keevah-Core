@@ -163,6 +163,8 @@ export type StaffMatchRule = "extension" | "prefix" | "last_digits" | "name";
 /** POST /api/tenants/{id}/staff-recognition/test */
 export interface RecognitionTest {
   caller_id: string;
+  caller_line_type?: "mobile" | "landline" | "international" | "withheld" | null;
+  caller_recognition?: "recognised" | "asked" | "matched" | "none" | null;
   caller_name?: string | null;
   staff_directory?: StaffMember[];
   staff_extension_length?: number | null;
@@ -237,6 +239,10 @@ export interface Contact {
   /** How Keeva says the name, when it isn't said as written. */
   say_as: string | null;
   suggested_say_as: string | null;
+  /** True for shared numbers such as landlines (#80): callers aren't identified by name upfront. */
+  shared_number?: boolean;
+  /** People who have called from this shared number. */
+  shared_names?: Array<{ name: string; last_called_at?: string }> | null;
 }
 
 export type NumberLabel = "mobile" | "office" | "home" | "other";
@@ -272,11 +278,13 @@ export interface ContactInput {
   say_as?: string | null;
   other_numbers?: ContactNumber[] | null;
   kept?: boolean | null;
+  shared_number?: boolean | null;
 }
 
 /** GET and PUT /api/tenants/{id}/caller-settings: returning callers (issue #41). */
 export interface CallerSettings {
   recognise_callers: boolean;
+  recognise_landline_callers?: boolean;
   recognise_days: number;
   save_caller_contacts: boolean;
   /** Digits of the country code local numbers are read with: "971" for the UAE. */
@@ -311,6 +319,8 @@ export interface CallLog {
   tenant_id: number;
   call_uuid: string | null;
   caller_id: string;
+  caller_line_type?: "mobile" | "landline" | "international" | "withheld" | null;
+  caller_recognition?: "recognised" | "asked" | "matched" | "none" | null;
   caller_name: string | null;
   caller_company: string | null;
   reference_number: string | null;
@@ -1280,6 +1290,8 @@ export interface HungUpCall {
   id: number;
   tenant_id: number;
   caller_id: string;
+  caller_line_type?: "mobile" | "landline" | "international" | "withheld" | null;
+  caller_recognition?: "recognised" | "asked" | "matched" | "none" | null;
   caller_name: string | null;
   caller_company: string | null;
   started_at: string;

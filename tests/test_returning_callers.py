@@ -455,9 +455,10 @@ def test_caller_contacts_dont_count_towards_the_dial_out_limit(db, admin_client,
 
 def test_caller_settings_are_saved_checked_and_audited(db, admin_client, tenant):
     url = f"/api/tenants/{tenant.id}/caller-settings"
-    assert admin_client.get(url).json() == {"recognise_callers": True, "recognise_days": 30,
-                                            "save_caller_contacts": True, "country_code": "971"}
-    body = {"recognise_callers": False, "recognise_days": 90, "save_caller_contacts": True, "country_code": "44"}
+    assert admin_client.get(url).json() == {"recognise_callers": True, "recognise_landline_callers": False,
+                                            "recognise_days": 30, "save_caller_contacts": True, "country_code": "971"}
+    body = {"recognise_callers": False, "recognise_landline_callers": False, "recognise_days": 90,
+            "save_caller_contacts": True, "country_code": "44"}
     assert admin_client.put(url, json=body, headers=H).json() == body
     assert _audit(db, "contacts.caller_settings_changed")[0][1]["changes"] == {
         "recognise_callers": [True, False], "recognise_days": [30, 90], "country_code": ["971", "44"]}

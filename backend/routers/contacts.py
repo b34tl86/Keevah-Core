@@ -14,7 +14,7 @@ from backend.middleware.rate_limit import limiter
 from backend.models import NameSound, Tenant
 from backend.permissions import Cap
 from backend.routers.imports import _per_person  # the one rate-limit key for a signed-in person
-from backend.services import ai_models, audit_service, caller_numbers, contacts, contacts_csv, staff_pins
+from backend.services import ai_models, audit_service, caller_numbers, contacts, contacts_csv, phone_numbers, staff_pins
 from backend.services.errors import field_error
 from backend.services.scope import OrgScope
 from backend.services.voice_service import PreviewUnavailable, say_text
@@ -59,6 +59,7 @@ class ContactIn(BaseModel):
     # None: a new contact has none; an existing one keeps the numbers it has (merged ones included).
     other_numbers: Annotated[list[OtherNumber], Field(max_length=20)] | None = None
     kept: bool | None = None  # None: a contact added by hand is kept; an edit leaves it as it is
+    shared_number: bool | None = None
 
 
 class ContactOut(BaseModel):
@@ -93,6 +94,8 @@ class ContactOut(BaseModel):
     job_title: str | None
     notes: str | None
     say_as: str | None
+    shared_number: bool = False
+    shared_names: list[dict] | None = None
     suggested_say_as: str | None
 
 
@@ -151,6 +154,7 @@ class CallerSettings(BaseModel):
     """Returning callers (issue #41): an organisation's switches."""
     model_config = ConfigDict(extra="forbid", from_attributes=True)
     recognise_callers: bool
+    recognise_landline_callers: bool = False
     recognise_days: Annotated[int, Field(ge=1, le=365)]
     save_caller_contacts: bool
     country_code: Annotated[str, StringConstraints(pattern=r"^[1-9][0-9]{0,2}$")]
@@ -262,8 +266,14 @@ def add_contact(body: ContactIn, request: Request, db: Session = Depends(get_db)
         raise HTTPException(status.HTTP_409_CONFLICT, contacts.TOO_MANY)
     name, number = contacts.checked(db, scope.tenant_id, body.name, body.number)
     details = contacts.checked_details(db, scope.tenant_id, body, editing=None, number=number)
+    shared = (
+        body.shared_number
+        if body.shared_number is not None
+        else phone_numbers.line_type(number, scope.tenant.country_code) in ("landline", "international")
+    )
     contact = contacts.Contact(tenant_id=scope.tenant_id, name=name, number=number, created_by=_who(scope),
-                               source=contacts.SOURCE_ADMIN, kept=body.kept is not False, **details)
+                               source=contacts.SOURCE_ADMIN, kept=body.kept is not False, shared_number=shared,
+                               **details)
     db.add(contact)
     _audit(db, scope, request, "contact.created", {"name": name, "number": number})
     db.commit()
@@ -300,6 +310,8 @@ def edit_contact(contact_id: int, body: ContactIn, request: Request, db: Session
         setattr(contact, field, value)
     if body.kept is not None and body.kept != contact.kept:
         contact.kept = audit["kept"] = body.kept
+    if body.shared_number is not None and body.shared_number != contact.shared_number:
+        contact.shared_number = audit["shared_number"] = body.shared_number
     if contact.suggested_name and contact.suggested_name.lower() == name.lower():
         contact.suggested_name = None
     if contact.suggested_say_as and contact.suggested_say_as.lower() == (contact.say_as or "").lower():
