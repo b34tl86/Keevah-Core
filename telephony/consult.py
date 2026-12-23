@@ -599,6 +599,10 @@ class ConsultSession:
             return
         if not self._person and re.search(r"\w", _ANNOTATION.sub(" ", heard)):
             self._person = self.consult.person_heard = True
+            if self._greeting and not self._greeting_audio:
+                # They spoke before her greeting began: her reply is to them now, held and checked as any first
+                # turn's is (it may carry the caller's details and the question).
+                self._greeting = False
         if self._person and not self._spoke and self._reply_done and self._held and self._line_settled():
             self._spoke = True
             self._words_before_asking = len(self._colleague_words())
@@ -632,6 +636,8 @@ class ConsultSession:
         whatever Gemini generated before it, with no person heard, is dropped: a reply still arriving (the greeting
         forced at consult_first_speech) is discarded to its end, so only the greeting's own reply goes out."""
         self._spoke_first_at = time.monotonic()
+        # Only a reply with audio already in can be told apart: one Gemini has started but sent no chunk of yet is
+        # taken for the greeting when it comes. consult_greeting_max limits what that can say.
         self._discarding = bool(self._held) and not self._reply_done
         self._held.clear()
         self._reply_done = False
@@ -697,8 +703,12 @@ class ConsultSession:
                 self._outbuf.clear()
                 self._held.clear()
                 self._reply_done = False
-                # Her greeting, if that's what was cut short: what follows is held as usual.
-                self._greeting = self._greeting_audio = self._discarding = False
+                if self._discarding and not self._greeting_audio:
+                    # The reply being discarded, cut short (Gemini usually interrupts it to answer the greeting
+                    # prompt): the greeting is still to come, and goes out.
+                    self._discarding = False
+                else:  # her greeting, if that's what was cut short: what follows is held as usual
+                    self._greeting = self._greeting_audio = self._discarding = False
                 continue
             if item is REPLY_DONE:
                 self._reply_done = True
