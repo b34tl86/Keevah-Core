@@ -201,3 +201,14 @@ def test_api_saves_and_validates_after_hours_options(admin_client, tenant):
         },
     )
     assert bad.status_code == 422
+
+
+def test_call_log_keeps_an_after_hours_transfer_attempt():
+    """Telephony marks a transfer made while the office was closed; the call log must accept and keep it (#82)."""
+    from backend.schemas.call_log import TransferAttempt
+
+    closed = TransferAttempt.model_validate(
+        {"department": "security", "style": "cold", "outcome": "put_through", "after_hours": True})
+    assert closed.model_dump()["after_hours"] is True
+    open_ = TransferAttempt.model_validate({"department": "sales", "style": "warm", "outcome": "accepted"})
+    assert "after_hours" not in open_.model_dump()
