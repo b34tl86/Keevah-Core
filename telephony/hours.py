@@ -53,14 +53,70 @@ def office_status(hours: OpeningHours | None, time_zone: str | None, now: dateti
     return OfficeStatus(False, local, None)  # hours are set but no day has any
 
 
-def office_note(hours: OpeningHours | None, time_zone: str | None, now: datetime | None = None) -> str:
-    """What the AI is told at the start of each call: it has no clock, and must not transfer when closed."""
+def department_is_available(
+    department: str,
+    department_options: dict | None,
+    office_hours: OpeningHours | None,
+    time_zone: str | None,
+    now: datetime | None = None,
+) -> bool:
+    """True when `department` can take calls right now (its own 24/7 or custom hours, else the office's)."""
+    option = (department_options or {}).get(department) or {}
+    mode = option.get("hours_mode") or "office"
+    if mode == "always":
+        return True
+    if mode == "custom":
+        dept_hours = option.get("opening_hours")
+        if not dept_hours:
+            return False
+        return office_status(dept_hours, time_zone, now).open
+    return office_status(office_hours, time_zone, now).open
+
+
+def available_departments(
+    department_extensions: dict[str, str] | None,
+    department_options: dict | None,
+    office_hours: OpeningHours | None,
+    time_zone: str | None,
+    now: datetime | None = None,
+) -> dict[str, str]:
+    """Subset of `department_extensions` whose hours allow transfers right now."""
+    return {
+        name: ext
+        for name, ext in (department_extensions or {}).items()
+        if department_is_available(name, department_options, office_hours, time_zone, now)
+    }
+
+
+def office_note(
+    hours: OpeningHours | None,
+    time_zone: str | None,
+    now: datetime | None = None,
+    *,
+    after_hours_departments: dict[str, str] | None = None,
+    department_options: dict | None = None,
+) -> str:
+    """What the AI is told at the start of each call: it has no clock, and must not transfer to closed teams."""
     status = office_status(hours, time_zone, now)
     local = status.local_now
     note = (f"The current local date and time is {local:%A} {local.day} {local:%B %Y}, {local:%H:%M} "
             f"({local.tzinfo}).")
     if not status.open:
         reopens = f" It reopens {status.reopens}." if status.reopens else ""
-        note += (f" The office is closed right now.{reopens} Nobody can take a transferred call: offer to take a "
-                 "message, and tell the caller when the office reopens.")
+        if after_hours_departments:
+            lines = []
+            for name in sorted(after_hours_departments):
+                reasons = ((department_options or {}).get(name) or {}).get("after_hours_reasons")
+                label = name.replace("_", " ")
+                lines.append(f"{label} (for {reasons})" if reasons else label)
+            avail = "; ".join(lines)
+            note += (
+                f" The office is closed right now.{reopens} Only these after-hours departments can take a transferred "
+                f"call right now: {avail}. Offer to put callers through only for matching reasons or emergencies / "
+                "urgent matters (never to closed departments). For everything else, offer to take a message and tell "
+                "the caller when the office reopens."
+            )
+        else:
+            note += (f" The office is closed right now.{reopens} Nobody can take a transferred call: offer to take a "
+                     "message, and tell the caller when the office reopens.")
     return note

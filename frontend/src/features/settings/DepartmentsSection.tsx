@@ -1,5 +1,6 @@
 import {
   Building2Icon,
+  ClockIcon,
   LifeBuoyIcon,
   PlusIcon,
   SnowflakeIcon,
@@ -15,6 +16,7 @@ import { SortHeader } from "@/components/common/SortHeader";
 import { Button } from "@/components/ui/button";
 import { FieldError } from "@/components/ui/field";
 import { ImportMenu } from "@/features/imports/ImportDialog";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { useUser } from "@/auth/auth";
 import { can } from "@/lib/capabilities";
@@ -532,6 +534,48 @@ function DepartmentItem({
           />
 
         </div>
+      </div>
+
+      {/* After-hours availability (#82): 24/7 toggle + optional reasons & backup number. */}
+      <div className="pt-1 @min-[50rem]/depts:col-span-full @min-[50rem]/depts:pt-1.5">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
+          <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-foreground">
+            <Checkbox
+              id={`${id}-always`}
+              checked={row?.hours_mode === "always"}
+              onCheckedChange={(checked) => {
+                setValue(`${path}.hours_mode`, checked === true ? "always" : "office", { shouldDirty: true });
+              }}
+            />
+            <ClockIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
+            <span>Available 24/7 (after office hours)</span>
+          </label>
+          {row?.hours_mode === "always" && (
+            <span className="inline-flex items-center rounded-full bg-tone-success-bg px-2 py-0.5 text-[11px] font-medium text-tone-success-fg">
+              Available now
+            </span>
+          )}
+        </div>
+        {row?.hours_mode === "always" && (
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            <Input
+              id={`${id}-reasons`}
+              aria-label={`After-hours reasons for ${label}`}
+              placeholder="After-hours reasons (e.g. gate, delivery, emergency)"
+              autoComplete="off"
+              className="h-8 text-xs"
+              {...register(`${path}.after_hours_reasons`)}
+            />
+            <Input
+              id={`${id}-backup`}
+              aria-label={`Backup number for ${label}`}
+              placeholder="Backup number (optional, e.g. +971501234567)"
+              autoComplete="off"
+              className="h-8 font-mono text-xs"
+              {...register(`${path}.backup_number`)}
+            />
+          </div>
+        )}
       </div>
       {/* Last in the row, so Tab reaches it after the department's settings. Stacked, it sits at the top right,
           over the empty end of the name and extension line; on one line it takes the last column. */}

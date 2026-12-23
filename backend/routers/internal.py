@@ -170,8 +170,15 @@ def telephony_config(tenant_id: int, request: Request, caller: str | None = Quer
         ai_fallback_extension=tenant.ai_fallback_extension,
         department_extensions=tenant.department_extensions or {},
         department_options={
-            name: {"transfer": option.get("transfer", "warm"), "ring": option.get("ring", "department"),
-                   **transfer_notes.telephony_department(tenant, name)}
+            name: {
+                "transfer": option.get("transfer", "warm"),
+                "ring": option.get("ring", "department"),
+                **({"hours_mode": option["hours_mode"]} if option.get("hours_mode", "office") != "office" else {}),
+                **({"opening_hours": option["opening_hours"]} if option.get("opening_hours") is not None else {}),
+                **({"after_hours_reasons": option["after_hours_reasons"]} if option.get("after_hours_reasons") else {}),
+                **({"backup_number": option["backup_number"]} if option.get("backup_number") else {}),
+                **transfer_notes.telephony_department(tenant, name),
+            }
             for name, option in ((n, (tenant.department_options or {}).get(n) or {})
                                  for n in tenant.department_extensions or {})},
         staff_directory=_staff_list(tenant),
@@ -191,6 +198,7 @@ def telephony_config(tenant_id: int, request: Request, caller: str | None = Quer
         frustration_detection=tenant.frustration_detection is not False,
         frustration_action="transfer" if tenant.frustration_action == "transfer" else "offer",
         press_zero_enabled=bool(tenant.press_zero_enabled),
+        after_hours_press_zero_department=tenant.after_hours_press_zero_department,
         ring_seconds=tenant.ring_seconds, max_call_minutes=tenant.max_call_minutes,
         silence_prompt_seconds=tenant.silence_prompt_seconds, silence_hangup_seconds=tenant.silence_hangup_seconds,
         live_model=models.live_model, summary_model=models.summary_model,

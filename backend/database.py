@@ -216,6 +216,7 @@ def run_migrations(eng: Engine) -> None:
         _ensure_column(conn, "tenants", "frustration_action", "VARCHAR(16) NOT NULL DEFAULT 'offer'")
         _ensure_column(conn, "call_logs", "needs_attention", "BOOLEAN NOT NULL DEFAULT 0")
         _ensure_column(conn, "tenants", "press_zero_enabled", "BOOLEAN NOT NULL DEFAULT 0")
+        _ensure_column(conn, "tenants", "after_hours_press_zero_department", "VARCHAR(50)")
         _ensure_column(conn, "call_logs", "attention_reason", "TEXT")
         # Returning callers (issue #41): the organisation's switches, and where each contact came from. Contacts saved
         # before then that staff have dialled are marked Dial-out; the rest were added by an admin.

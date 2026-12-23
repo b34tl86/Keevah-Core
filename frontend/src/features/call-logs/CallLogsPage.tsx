@@ -6,6 +6,7 @@ import {
   FlaskConicalIcon,
   InfoIcon,
   LanguagesIcon,
+  MoonIcon,
   OctagonAlertIcon,
   PhoneForwardedIcon,
   PhoneMissedIcon,
@@ -446,6 +447,7 @@ function CallLogRow({
   const transfer = lastTransferOutcome(log);
   const disp = DISPOSITIONS[log.disposition] ?? { label: log.disposition, tone: "neutral" as const, description: "" };
   const DispIcon = DISPOSITION_ICONS[log.disposition] ?? CheckCircle2Icon;
+  const afterHours = log.transfer_attempts?.some((a) => a.after_hours) ?? false;
   return (
     <TableRow
       aria-current={active ? "true" : undefined}
@@ -514,6 +516,9 @@ function CallLogRow({
             />
           )}
           {spoken && <OutcomeIcon icon={LanguagesIcon} tone="neutral" label={spoken} hint={spoken} />}
+          {afterHours && (
+            <OutcomeIcon icon={MoonIcon} tone="info" label="After hours" hint="Transferred after office hours" />
+          )}
           {transfer && (
             <>
               {" "}

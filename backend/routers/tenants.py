@@ -381,6 +381,13 @@ def update_tenant(
         waiting = changes.get("waiting_audio", tenant.waiting_audio)
         if (pruned := waiting_audio.without_departments(waiting, changes["department_extensions"])) != waiting:
             changes["waiting_audio"] = pruned
+        if (after_dept := changes.get("after_hours_press_zero_department", tenant.after_hours_press_zero_department)):
+            if after_dept not in changes["department_extensions"]:
+                changes["after_hours_press_zero_department"] = None
+    elif (after_dept := changes.get("after_hours_press_zero_department")):
+        depts = changes.get("department_extensions", tenant.department_extensions) or {}
+        if after_dept not in depts:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"There's no department called {after_dept}.")
     if changes.get("staff_directory") is not None:
         changes["staff_directory"] = [dict(person) for person in changes["staff_directory"]]
         if problem := staff_directory_problem(

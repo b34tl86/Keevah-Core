@@ -29,7 +29,7 @@ from telephony.gemini_audio_bridge import (
     opening_turn,
 )
 from telephony.language import LanguageTracker
-from telephony.hours import office_note, office_status
+from telephony.hours import available_departments, office_note, office_status
 from telephony.rooms import AsteriskRooms
 from telephony.service import TelephonyService
 from telephony.staff_calls import exact, match_call
@@ -72,10 +72,14 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
     def bridge_factory(config: dict) -> GeminiLiveBridge:
         connector = connector_for(config)
         hours, time_zone = config.get("opening_hours"), config.get("time_zone")
-        # After hours nobody can take a transfer, so the AI isn't offered one (nor told to suggest pressing 0)
-        # and takes a message instead. Pressing 0 itself still rings the fallback extension.
+        # After hours only departments set to 24/7 or currently open custom hours can take transfers (#82).
         is_open = office_status(hours, time_zone).open
-        departments = (config.get("department_extensions") or {}) if is_open else {}
+        departments = available_departments(
+            config.get("department_extensions") or {},
+            config.get("department_options") or {},
+            hours,
+            time_zone,
+        )
         # At any hour the AI names the department the call is about, for reports, even when it can't transfer.
         note_departments = sorted(config.get("department_extensions") or {})
         staff = (config.get("staff_directory") or []) if is_open else []
@@ -92,7 +96,7 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
         knowledge = bool(config.get("has_knowledge"))
         booking = config.get("booking") or None  # appointment booking (issue #39), when the organisation set it up
         sales_department = pick_sales_department(departments)
-        persona = f"{config['ai_persona_prompt'].strip()}\n\n{office_note(hours, time_zone)}"
+        persona = f"{config['ai_persona_prompt'].strip()}\n\n{office_note(hours, time_zone, after_hours_departments=None if is_open else departments, department_options=config.get('department_options'))}"
         # The AI notice: its recording opened the call, or (missing) the AI says it first, word for word, asked to by
         # its first turn, with the caller held back until that turn is complete so it can't be talked over.
         notice_played = bool(config.get("notice_played"))
@@ -103,13 +107,16 @@ def build_service(cfg: Settings = settings) -> TelephonyService:
         # A colleague missed-called this caller (#58): Keeva asks, and offers to put them through, at any hour. Never a
         # colleague calling from their extension.
         return_call = None if caller_staff else checked_return_call(config.get("return_call"))
+        press_zero_dept = config.get("after_hours_press_zero_department")
+        press_zero_after_hours = not is_open and bool(press_zero_dept and press_zero_dept in departments)
         return GeminiLiveBridge(
             connector, config.get("live_model") or cfg.gemini_live_model,  # chosen on the System page
             build_system_instruction(persona, config["tenant_name"], departments,
                                      caller_number=config.get("caller_number"),
                                      receptionist_name=config.get("receptionist_name"),
-                                     press_zero=is_open and bool(config.get("press_zero_enabled"))
-                                     and bool(config.get("ai_fallback_extension")),
+                                     press_zero=(is_open or press_zero_after_hours)
+                                     and bool(config.get("press_zero_enabled"))
+                                     and bool(config.get("ai_fallback_extension") or press_zero_after_hours),
                                      knowledge=knowledge, sales_department=sales_department,
                                      notice_played=notice_played, notice_text=notice_text, staff=staff,
                                      caller_staff=caller_staff, dial_out=dial_out, frustration=frustration,

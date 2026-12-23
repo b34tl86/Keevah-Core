@@ -31,7 +31,7 @@ from telephony.audiosocket import KIND_AUDIO, KIND_DTMF, KIND_ERROR, KIND_HANGUP
 from telephony.consult import ACCEPTED, DECLINED, NO_ANSWER, ConsultContext, ConsultResult, await_outcome
 from telephony import frustration
 from telephony.guard import extraction_attempt
-from telephony.hours import office_status
+from telephony.hours import available_departments, department_is_available, office_status
 from telephony.meetings import MAX_ATTEMPTS, Meeting, MeetingRegistry, Target, _max_people
 from telephony.gemini_audio_bridge import (
     INTENTS,
@@ -698,11 +698,11 @@ class CallSession:
                     log.debug("Call %s: DTMF digit ignored", self.ctx.call_uuid)
 
     def _caller_wants_a_person(self) -> bool:
-        """The caller pressed 0. True = stop the AI here, and run() puts them through to the fallback extension."""
+        """The caller pressed 0. True = stop the AI here, and run() puts them through to the fallback or after-hours department."""
         if not self.ctx.config.get("press_zero_enabled"):
             log.debug("Call %s: 0 pressed, but pressing 0 is switched off", self.ctx.call_uuid)
             return False  # off: a stray key does nothing, and the AI is not told
-        if not self.ctx.config.get("ai_fallback_extension"):
+        if not self._press_zero_extension():
             self._spawn(self._tell_ai(
                 "[System notice: the caller pressed 0 to reach a person, but nobody can be reached that way on "
                 "this line. Apologise briefly and offer to take a message.]"))
@@ -1065,6 +1065,18 @@ class CallSession:
             await self.bridge.send_tool_result(call, {
                 "transferring": False,
                 "reason": f"Unknown department. Available: {', '.join(sorted(departments)) or 'none'}.",
+            })
+            return False
+        # Check department hours in code before ringing (#82): a closed department is never rung.
+        if not department_is_available(
+            department,
+            self.ctx.config.get("department_options"),
+            self.ctx.config.get("opening_hours"),
+            self.ctx.config.get("time_zone"),
+        ):
+            await self.bridge.send_tool_result(call, {
+                "transferring": False,
+                "reason": f"{_said(department)} is closed right now. Offer to take a message instead.",
             })
             return False
         # A department set to ring the fallback extension is still named to the caller and recorded as the department
@@ -1872,6 +1884,8 @@ class CallSession:
             attempt["dialled"] = dialled
             if contact:
                 attempt["contact"] = contact
+        if not office_status(self.ctx.config.get("opening_hours"), self.ctx.config.get("time_zone")).open:
+            attempt["after_hours"] = True
         self.transfer_attempts.append(attempt)
 
     # ------------------------------------------------------------ a frustrated or stuck caller (issue #42)
@@ -1908,11 +1922,19 @@ class CallSession:
                                     "flag_needs_attention now with a short reason, and do what it tells you.]")
 
     def _can_put_through(self) -> bool:
-        """Someone could take the call now: the office is open, the line can transfer, and there is somewhere to ring."""
+        """Someone could take the call now: the office is open (or an after-hours department is available), the line can
+        transfer, and there is somewhere to ring."""
         config = self.ctx.config
-        somewhere = config.get("department_extensions") or (config.get("ai_fallback_extension") or "").strip()
-        return bool(somewhere and self.ctx.trunk and self.consults is not None
-                    and office_status(config.get("opening_hours"), config.get("time_zone")).open)
+        if not (self.ctx.trunk and self.consults is not None):
+            return False
+        if office_status(config.get("opening_hours"), config.get("time_zone")).open:
+            return bool(config.get("department_extensions") or (config.get("ai_fallback_extension") or "").strip())
+        return bool(available_departments(
+            config.get("department_extensions"),
+            config.get("department_options"),
+            config.get("opening_hours"),
+            config.get("time_zone"),
+        ))
 
     async def _on_needs_attention(self, call: ToolCall) -> bool:
         """Keeva noticed a frustrated or stuck caller. The call is flagged; then, as the organisation chose, she offers
@@ -1940,12 +1962,23 @@ class CallSession:
             await self.bridge.send_tool_result(call, {"transferring": False, "instructions": URGENT_MESSAGE})
             return False
         config = self.ctx.config
-        departments: dict[str, str] = config.get("department_extensions") or {}
+        is_open = office_status(config.get("opening_hours"), config.get("time_zone")).open
+        departments: dict[str, str] = available_departments(
+            config.get("department_extensions"),
+            config.get("department_options"),
+            config.get("opening_hours"),
+            config.get("time_zone"),
+        )
         department = _clean(call.args.get("department"), 50)
+        if not is_open and department not in departments:
+            department = next((d for d in sorted(departments) if not self._tried(department=d)), None)
         if department in departments and not self._tried(department=department):
             reason = f"Needs attention: {self.attention_reason}"[:200]
             return await self._on_transfer(ToolCall(call.id, call.name, {"department": department,
                                                                          "urgency": "urgent", "reason": reason}))
+        if not is_open:
+            await self.bridge.send_tool_result(call, {"transferring": False, "instructions": URGENT_MESSAGE})
+            return False
         fallback = (config.get("ai_fallback_extension") or "").strip()
         rang = any(a["style"] == "takeover" and a.get("reason") == "fallback" for a in self.transfer_attempts)
         if fallback and not rang:
@@ -2078,8 +2111,20 @@ class CallSession:
         name = self.info.get("caller_name") or self._caller_id()
         return "".join(c for c in name if c.isalnum() or c in " .'-+")[:40] or "Caller"
 
+    def _press_zero_extension(self) -> str | None:
+        config = self.ctx.config
+        is_open = office_status(config.get("opening_hours"), config.get("time_zone")).open
+        if not is_open:
+            dept = config.get("after_hours_press_zero_department")
+            depts = config.get("department_extensions") or {}
+            if dept and dept in depts and department_is_available(
+                dept, config.get("department_options"), config.get("opening_hours"), config.get("time_zone")
+            ):
+                return depts[dept]
+        return (config.get("ai_fallback_extension") or "").strip() or None
+
     async def _fallback_transfer(self) -> None:
-        extension = self.ctx.config.get("ai_fallback_extension")
+        extension = self._press_zero_extension() if self._end_reason == "caller_pressed_0" else self.ctx.config.get("ai_fallback_extension")
         if not extension:
             return
         try:

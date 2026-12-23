@@ -44,6 +44,9 @@ const dept = (name: string, extension: string, options: Partial<DepartmentRow> =
   extension,
   transfer: "warm",
   ring: "department",
+  hours_mode: "office",
+  after_hours_reasons: "",
+  backup_number: "",
   ...options,
 });
 

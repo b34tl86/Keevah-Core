@@ -184,29 +184,46 @@ export function FallbackSection({ form }: { form: UseFormReturn<SettingsValues> 
 function PressZeroField({ form }: { form: UseFormReturn<SettingsValues> }) {
   const on = useWatch({ control: form.control, name: "press_zero_enabled" }) ?? false;
   const fallback = (useWatch({ control: form.control, name: "ai_fallback_extension" }) ?? "").trim();
+  const departments = (useWatch({ control: form.control, name: "departments" }) ?? []).filter((d) => d.name.trim());
   return (
-    <Field orientation="horizontal" className="mt-5 items-start gap-3">
-      <Checkbox
-        id="press-zero"
-        className="mt-0.5"
-        checked={on}
-        aria-describedby={describedBy("press-zero-description", !fallback && "press-zero-needs")}
-        onCheckedChange={(checked) => form.setValue("press_zero_enabled", checked === true, { shouldDirty: true })}
-      />
-      <div className="grid gap-1">
-        <div className="flex items-center gap-1">
-          <FieldLabel htmlFor="press-zero" className="cursor-pointer">
-            Let callers press 0 to reach a person
-          </FieldLabel>
-          <InfoTip label="Let callers press 0 to reach a person" id="press-zero-description">
-            When this is on, a caller who presses 0 is put through to the fallback extension
-            {fallback ? ` ${fallback}` : ""}, and the receptionist can tell a stuck caller about it while the office
-            is open. When it's off, pressing 0 does nothing.
-          </InfoTip>
+    <div className="mt-5 space-y-4">
+      <Field orientation="horizontal" className="items-start gap-3">
+        <Checkbox
+          id="press-zero"
+          className="mt-0.5"
+          checked={on}
+          aria-describedby={describedBy("press-zero-description", !fallback && "press-zero-needs")}
+          onCheckedChange={(checked) => form.setValue("press_zero_enabled", checked === true, { shouldDirty: true })}
+        />
+        <div className="grid gap-1">
+          <div className="flex items-center gap-1">
+            <FieldLabel htmlFor="press-zero" className="cursor-pointer">
+              Let callers press 0 to reach a person
+            </FieldLabel>
+            <InfoTip label="Let callers press 0 to reach a person" id="press-zero-description">
+              When this is on, a caller who presses 0 is put through to the fallback extension
+              {fallback ? ` ${fallback}` : ""}, and the receptionist can tell a stuck caller about it while the office
+              is open. When it's off, pressing 0 does nothing.
+            </InfoTip>
+          </div>
+          {!fallback && <FieldDescription id="press-zero-needs">Set a fallback extension above first.</FieldDescription>}
         </div>
-        {!fallback && <FieldDescription id="press-zero-needs">Set a fallback extension above first.</FieldDescription>}
-      </div>
-    </Field>
+      </Field>
+      {on && departments.length > 0 && (
+        <Field className="sm:[&>*:not([data-slot=field-description])]:max-w-sm">
+          <FieldLabel htmlFor="after-hours-press-zero">Press 0 after office hours</FieldLabel>
+          <NativeSelect id="after-hours-press-zero" {...form.register("after_hours_press_zero_department")}>
+            <option value="">Fallback extension{fallback ? ` (${fallback})` : ""}</option>
+            {departments.map((d) => (
+              <option key={d.name} value={d.name.trim().toLowerCase().replace(/\s+/g, "_")}>
+                {d.name.trim()} ({d.extension.trim()})
+              </option>
+            ))}
+          </NativeSelect>
+          <FieldDescription>Which extension pressing 0 rings when the office is closed.</FieldDescription>
+        </Field>
+      )}
+    </div>
   );
 }
 

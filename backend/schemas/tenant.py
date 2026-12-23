@@ -13,6 +13,7 @@ from pydantic import (
     StringConstraints,
     AfterValidator,
     BeforeValidator,
+    model_serializer,
     field_validator,
 )
 
@@ -34,19 +35,69 @@ Prompt = Annotated[str, StringConstraints(min_length=1, max_length=20000)]
 AmiUser = Annotated[str, StringConstraints(min_length=1, max_length=100)]
 AmiSecret = Annotated[str, StringConstraints(min_length=1, max_length=256)]
 Departments = Annotated[dict[DepartmentKey, Extension], Field(max_length=50)]
+WEEKDAY = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+ClockTime = Annotated[str, StringConstraints(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
+Period = Annotated[list[ClockTime], Field(min_length=2, max_length=2)]  # [opens, closes]
+OpeningHours = dict[WEEKDAY, Annotated[list[Period], Field(max_length=3)]]
+DepartmentHoursMode = Literal["office", "always", "custom"]
+AfterHoursReasons = Annotated[str, StringConstraints(max_length=200)]
+BackupNumber = Annotated[str, StringConstraints(pattern=r"^[0-9+*#() -]{2,32}$")]
+
+
 class DepartmentOptions(BaseModel):
     """How one department takes a transfer. Cross-field rules are checked in the router, with plain messages."""
     model_config = STRICT_INPUT
 
     transfer: Literal["cold", "warm"] = "warm"
     ring: Literal["department", "fallback"] = "department"  # whose phone rings: its own extension, or the fallback
+    hours_mode: DepartmentHoursMode = "office"
+    opening_hours: OpeningHours | None = None
+    after_hours_reasons: AfterHoursReasons | None = None
+    backup_number: BackupNumber | None = None
     # Call notes moved to each person on the staff directory (#74): Send notes is theirs, not the department's.
+
+    @field_validator("after_hours_reasons", "backup_number", mode="before")
+    @classmethod
+    def _blank_none(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
+    @model_serializer(mode="plain")
+    def _serialize(self) -> dict:
+        out: dict = {"transfer": self.transfer, "ring": self.ring}
+        if self.hours_mode != "office":
+            out["hours_mode"] = self.hours_mode
+        if self.opening_hours is not None:
+            out["opening_hours"] = self.opening_hours
+        if self.after_hours_reasons is not None:
+            out["after_hours_reasons"] = self.after_hours_reasons
+        if self.backup_number is not None:
+            out["backup_number"] = self.backup_number
+        return out
 
 
 class DepartmentOptionsOut(BaseModel):
     """A department's options as the API shows them; what's stored may hold more (services/transfer_notes.py)."""
     transfer: Literal["cold", "warm"] = "warm"
     ring: Literal["department", "fallback"] = "department"
+    hours_mode: DepartmentHoursMode = "office"
+    opening_hours: OpeningHours | None = None
+    after_hours_reasons: str | None = None
+    backup_number: str | None = None
+
+    @model_serializer(mode="plain")
+    def _serialize(self) -> dict:
+        out: dict = {"transfer": self.transfer, "ring": self.ring}
+        if self.hours_mode != "office":
+            out["hours_mode"] = self.hours_mode
+        if self.opening_hours is not None:
+            out["opening_hours"] = self.opening_hours
+        if self.after_hours_reasons is not None:
+            out["after_hours_reasons"] = self.after_hours_reasons
+        if self.backup_number is not None:
+            out["backup_number"] = self.backup_number
+        return out
 
 
 class NotesToSort(BaseModel):
@@ -67,6 +118,10 @@ def department_options_problem(options: dict, departments: dict, fallback: str =
             return f"There's no department called {name}."
         if option.get("ring") == "fallback" and not (fallback or "").strip():
             return "Set a fallback extension before sending a department's calls there."
+        if option.get("hours_mode") == "custom":
+            hours = option.get("opening_hours")
+            if not isinstance(hours, dict) or not any(hours.values()):
+                return f"Add at least one opening-hours period for {name} when using custom hours."
     return None
 
 
@@ -161,10 +216,6 @@ def share_mode(value: object) -> str:
 # What Keeva does when she notices a frustrated caller (issue #42): offer a person, or put them through at once.
 FrustrationAction = Literal["offer", "transfer"]
 RECEPTIONIST_NAME_MAX = 40
-WEEKDAY = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
-ClockTime = Annotated[str, StringConstraints(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
-Period = Annotated[list[ClockTime], Field(min_length=2, max_length=2)]  # [opens, closes]
-OpeningHours = dict[WEEKDAY, Annotated[list[Period], Field(max_length=3)]]
 # How long call history is kept. At least a week, so a slip of the keyboard cannot wipe it all.
 RetentionDays = Annotated[int, Field(ge=7, le=3650)]
 # How long records of who opened calls are kept: a month, three months, six months, a year, or null for always.
@@ -386,6 +437,7 @@ class TenantUpdate(BaseModel):
     frustration_detection: bool | None = None
     frustration_action: FrustrationAction | None = None
     press_zero_enabled: bool | None = None
+    after_hours_press_zero_department: DepartmentKey | None = None
     outside_line_prefix: OutsideLinePrefix | None = None
     # What callers hear while they wait (Settings -> Waiting audio, and each department's own); null: the hold tone.
     waiting_audio: WaitingAudioSettings | None = None
@@ -499,6 +551,7 @@ class TenantOut(BaseModel):
     frustration_detection: bool = True
     frustration_action: str = "offer"
     press_zero_enabled: bool = False
+    after_hours_press_zero_department: str | None = None
     outside_line_prefix: str = ""
     waiting_audio: dict | None = None  # backend/schemas/waiting_audio.py WaitingAudioSettings; null: the hold tone
     # Who on the staff list has a dial-out PIN (never the PIN). Filled in by the router.
