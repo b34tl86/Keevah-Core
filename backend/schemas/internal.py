@@ -1,7 +1,7 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, StringConstraints, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator, model_serializer
 
 from backend.schemas.call_log import StaffMatch, StaffMatchRule
 from backend.schemas.common import STRICT_INPUT, JsonDatetime, ShortText
@@ -15,6 +15,28 @@ class DepartmentTransfer(BaseModel):
     send_notes: Literal["always", "ask", "never"]  # "always" when anyone in it gets every call's notes (#74)
     ask_notes: bool = False  # whoever answers is asked whether they want the notes (someone in it is set to ask)
     ring: Literal["department", "fallback"] = "department"  # fallback: the call rings the fallback extension
+    hours_mode: Literal["office", "always", "custom"] = "office"
+    opening_hours: dict[str, list[list[str]]] | None = None
+    after_hours_reasons: str | None = None
+    backup_number: str | None = None
+
+    @model_serializer(mode="plain")
+    def _serialize(self) -> dict:
+        out: dict = {
+            "transfer": self.transfer,
+            "send_notes": self.send_notes,
+            "ask_notes": self.ask_notes,
+            "ring": self.ring,
+        }
+        if self.hours_mode != "office":
+            out["hours_mode"] = self.hours_mode
+        if self.opening_hours is not None:
+            out["opening_hours"] = self.opening_hours
+        if self.after_hours_reasons is not None:
+            out["after_hours_reasons"] = self.after_hours_reasons
+        if self.backup_number is not None:
+            out["backup_number"] = self.backup_number
+        return out
 
 
 class StaffPerson(BaseModel):
@@ -96,6 +118,7 @@ class TelephonyConfig(BaseModel):
     frustration_detection: bool = True
     frustration_action: Literal["offer", "transfer"] = "offer"
     press_zero_enabled: bool = False  # a caller pressing 0 reaches the fallback extension
+    after_hours_press_zero_department: str | None = None
     ring_seconds: int = 25
     max_call_minutes: int = 30
     silence_prompt_seconds: int = 15

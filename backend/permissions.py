@@ -299,6 +299,7 @@ TENANT_FIELD_CAPS: dict[str, Cap | tuple[Cap, ...] | None] = {
     "waiting_audio": Cap.SETTINGS_RECEPTION,  # each department's own too: it's what callers hear, not routing
     "frustration_detection": Cap.SETTINGS_RECEPTION, "frustration_action": Cap.SETTINGS_RECEPTION,
     "press_zero_enabled": Cap.SETTINGS_DEPARTMENTS,
+    "after_hours_press_zero_department": Cap.SETTINGS_DEPARTMENTS,
     "return_calls_enabled": Cap.SETTINGS_RECEPTION, "return_calls_window_hours": Cap.SETTINGS_RECEPTION,
     "meetings_enabled": Cap.SETTINGS_RECEPTION, "meetings_max_people": Cap.SETTINGS_RECEPTION,
     "meetings_notes_minutes": Cap.SETTINGS_RECEPTION,

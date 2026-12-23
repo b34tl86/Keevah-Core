@@ -111,6 +111,7 @@ export const FIELD_SECTIONS: Record<string, SectionId> = {
   ai_notice_enabled: "notice",
   ai_fallback_extension: "fallback",
   press_zero_enabled: "fallback",
+  after_hours_press_zero_department: "fallback",
   allow_live_transfer: "fallback",
   ring_seconds: "call-handling",
   max_call_minutes: "call-handling",
@@ -402,11 +403,19 @@ export function normaliseDepartmentName(value: string): string {
 
 /** One department in the form: its name and extension, and how it takes a transfer. Call notes are set per person
  * in the staff directory (#74). */
-export type DepartmentRow = { name: string; extension: string; transfer: DepartmentOptions["transfer"]; ring: "department" | "fallback" };
+export type DepartmentRow = {
+  name: string;
+  extension: string;
+  transfer: DepartmentOptions["transfer"];
+  ring: "department" | "fallback";
+  hours_mode: "office" | "always" | "custom";
+  after_hours_reasons: string;
+  backup_number: string;
+};
 type DepartmentField = keyof DepartmentRow;
 /** In page order: the fields of one department row. */
-const ROW_FIELDS = ["name", "extension", "ring", "transfer"] as const satisfies DepartmentField[];
-const OPTION_FIELDS = new Set<string>(["ring", "transfer"]);
+const ROW_FIELDS = ["name", "extension", "ring", "transfer", "hours_mode", "after_hours_reasons", "backup_number"] as const satisfies DepartmentField[];
+const OPTION_FIELDS = new Set<string>(["ring", "transfer", "hours_mode", "after_hours_reasons", "backup_number"]);
 
 /** A department with no options saved takes a warm transfer and rings its own extension (as the API). */
 export function departmentRow(name = "", extension = "", options?: DepartmentOptions): DepartmentRow {
@@ -415,6 +424,9 @@ export function departmentRow(name = "", extension = "", options?: DepartmentOpt
     extension,
     transfer: options?.transfer ?? "warm",
     ring: options?.ring ?? "department",
+    hours_mode: options?.hours_mode ?? "office",
+    after_hours_reasons: options?.after_hours_reasons ?? "",
+    backup_number: options?.backup_number ?? "",
   };
 }
 
@@ -587,6 +599,9 @@ const departmentRows = z
       extension: z.string(),
       transfer: z.enum(["cold", "warm"]),
       ring: z.enum(["department", "fallback"]),
+      hours_mode: z.enum(["office", "always", "custom"]),
+      after_hours_reasons: z.string().max(200),
+      backup_number: z.string().max(32),
     }),
   )
   .superRefine((rows, ctx) => {
@@ -731,6 +746,7 @@ export function makeSchema(isSuper: boolean) {
         }
       }),
     press_zero_enabled: z.boolean(),
+    after_hours_press_zero_department: z.string(),
     ai_fallback_extension: z
       .string()
       .trim()
@@ -842,6 +858,7 @@ export function valuesFrom(tenant: Tenant): SettingsValues {
     ) as Record<Day, DayHours>,
     ai_fallback_extension: tenant.ai_fallback_extension,
     press_zero_enabled: tenant.press_zero_enabled ?? false,
+    after_hours_press_zero_department: tenant.after_hours_press_zero_department ?? "",
     notification_email: tenant.notification_email ?? "",
     email_trigger: tenant.email_trigger ?? "all",
     departments: Object.entries(tenant.department_extensions ?? {}).map(([name, extension]) =>
@@ -873,8 +890,16 @@ export function departmentOptionsDict(rows: DepartmentRow[]): Record<string, Dep
   const out: Record<string, DepartmentOptions> = {};
   for (const row of rows) {
     if (isBlankRow(row)) continue;
-    if (row.transfer === "warm" && row.ring === "department") continue;
-    out[normaliseDepartmentName(row.name)] = { transfer: row.transfer, ring: row.ring };
+    const reasons = row.after_hours_reasons.trim();
+    const backup = row.backup_number.trim();
+    if (row.transfer === "warm" && row.ring === "department" && row.hours_mode === "office" && !reasons && !backup) continue;
+    out[normaliseDepartmentName(row.name)] = {
+      transfer: row.transfer,
+      ring: row.ring,
+      ...(row.hours_mode !== "office" ? { hours_mode: row.hours_mode } : {}),
+      ...(reasons ? { after_hours_reasons: reasons } : {}),
+      ...(backup ? { backup_number: backup } : {}),
+    };
   }
   return out;
 }
@@ -963,6 +988,9 @@ export function buildPayload(values: SettingsValues, me: Me, saved: Tenant): Ten
       : null,
     ai_fallback_extension: values.ai_fallback_extension.trim(),
     press_zero_enabled: values.press_zero_enabled,
+    ...(values.after_hours_press_zero_department.trim() || saved.after_hours_press_zero_department
+      ? { after_hours_press_zero_department: values.after_hours_press_zero_department.trim() || null }
+      : {}),
     notification_email: values.notification_email?.trim() || null,
     email_trigger: values.email_trigger,
     email_include_transcript: values.email_include_transcript,
@@ -1042,6 +1070,7 @@ const FIELD_CAPS: Record<string, Capability> = {
   opening_hours: "settings.hours",
   ai_fallback_extension: "settings.departments",
   press_zero_enabled: "settings.departments",
+  after_hours_press_zero_department: "settings.departments",
   allow_live_transfer: "settings.departments",
   department_extensions: "settings.departments",
   department_options: "settings.departments",
@@ -1118,6 +1147,7 @@ const DIRECT_FIELDS = [
   "activity_view_days",
   "ai_fallback_extension",
   "press_zero_enabled",
+  "after_hours_press_zero_department",
   "notification_email",
   "email_trigger",
   "report_attachment_domains",
@@ -1166,6 +1196,7 @@ const FIELD_LABELS: Record<string, string> = {
   call_recording_in_backups: "Include recordings in backups",
   ai_fallback_extension: "Fallback extension",
   press_zero_enabled: "Callers can press 0 for a person",
+  after_hours_press_zero_department: "Press 0 after office hours",
   allow_live_transfer: "Let staff send live calls to the fallback",
   notification_email: "Send call summaries to",
   email_trigger: "Which calls",

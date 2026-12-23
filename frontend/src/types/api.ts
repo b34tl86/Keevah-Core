@@ -198,6 +198,8 @@ export interface TransferAttempt {
   dialled?: string | null;
   /** The saved contact's name for the dialled number, when there is one. */
   contact?: string | null;
+  /** True when the transfer happened outside the office's opening hours (#82). */
+  after_hours?: boolean;
   /** A takeover from the dashboard: who pressed it, and whether it went to the fallback or their own phone. */
   by?: string | null;
   reason?: "fallback" | "taken" | "sent" | null;
@@ -544,10 +546,16 @@ export interface AccountUpdate {
  * How one department takes a transfer (backend/schemas/tenant.py DepartmentOptions). A department with none saved is
  * warm and rings its own extension. Call notes are set per person in the staff directory (#74).
  */
+export type DepartmentHoursMode = "office" | "always" | "custom";
+
 export interface DepartmentOptions {
   transfer: TransferStyle;
   /** "fallback": the call rings the fallback extension, and the receptionist still names the department. */
   ring?: "department" | "fallback";
+  hours_mode?: DepartmentHoursMode;
+  opening_hours?: Record<string, string[][]> | null;
+  after_hours_reasons?: string | null;
+  backup_number?: string | null;
 }
 
 // ---- Waiting audio (backend/schemas/waiting_audio.py): what callers hear while they wait.
@@ -675,6 +683,7 @@ export interface Tenant {
   frustration_action?: FrustrationAction;
   /** A caller pressing 0 reaches the fallback extension (off by default). */
   press_zero_enabled?: boolean;
+  after_hours_press_zero_department?: string | null;
   /** 0–4 digits put in front of every outside number, for a PBX that needs "9" for an outside line. */
   outside_line_prefix: string;
   /** The staff names that have a dial-out PIN. The PIN itself is never sent back. */
@@ -792,6 +801,7 @@ export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password" | "owner">>
   frustration_action?: FrustrationAction;
   /** A caller pressing 0 reaches the fallback extension (off by default). */
   press_zero_enabled?: boolean;
+  after_hours_press_zero_department?: string | null;
   /** "^[0-9]{0,4}$"; "" for none. */
   outside_line_prefix?: string;
   /** Replaces the saved choice; null: back to the hold tone. */
