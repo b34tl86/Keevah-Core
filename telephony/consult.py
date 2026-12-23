@@ -91,6 +91,10 @@ ACCEPT_NEXT = "Thank them in a few words and say you're putting the caller throu
 MEETING_ACCEPT_NEXT = "Thank them in a few words and say you're joining them in now. Then stop speaking."
 DECLINE_NEXT = "Thank them in a few words and say goodbye. Don't repeat the caller's details."
 NOBODY_NEXT = "Say nothing. The call ends now."
+# A quiet line consult_speak_first after the answer (see ConsultSession): many people pick up and wait to hear who.
+SPEAK_FIRST = ("[The colleague has picked up but hasn't spoken yet. Speak first now: greet them and say who you are, "
+               "then tell them who is calling and why, and ask your question, as your instructions say. Then stop "
+               "speaking and wait for their answer.]")
 
 
 def _meeting(summary: dict) -> dict | None:
@@ -274,6 +278,7 @@ def build_consult_instruction(organisation: str, receptionist_name: str | None, 
 - Say nothing until a person speaks, for example {greeting}.
 - If what you hear is music, a recorded menu or queue message, a voicemail greeting or any other recording, don't speak at all: call `report_decision` with person false straight away. Never give the caller's details to a recording or a voicemail.
 - If you hear nothing, stay silent; the call ends by itself.
+- If you're told the colleague has picked up but hasn't spoken yet, speak first: greet them, say who you are, then go on as below. If a recording starts instead, stop and call `report_decision` with person false.
 
 ## Once a person answers
 - In one or two short sentences, say who is calling, where from and why{", and that it's urgent" if urgent else ""}.{remind} Then ask: "{question}" and stop speaking: wait for their answer. Never report a yes they haven't said.
@@ -335,12 +340,21 @@ class ConsultSession:
     heard (Gemini's transcription of the line), her reply to them is complete, and the line has had no new words for
     consult_settle. Everything heard by then is checked against the full recording list (RECORDING), and only then
     does she speak; after that, only the unmistakable phrases end the leg. A recording is no answer, and her held audio
-    is dropped. So is a reply Gemini cuts short because the line kept talking. No person within consult_first_speech
-    is no answer. Once a person has spoken, consult_silence with nobody speaking (neither the colleague nor Keeva) and
-    no decision is declined. A hang-up, the AI dropping out, or no decision within consult_decision is declined (no
-    answer if nobody spoke). consult_first_speech and consult_decision count from the moment the colleague's audio
+    is dropped. So is a reply Gemini cuts short because the line kept talking.
+
+    Many people pick up and wait to hear who it is. So if no words have been heard consult_speak_first after the answer
+    (and Gemini is connected), Keeva speaks first: she's prompted once (SPEAK_FIRST) to introduce herself and the
+    caller and ask, and from then on her audio goes straight out (anything already held goes with it, instead of a
+    prompt for a second reply). Until a person's words are heard, the full recording list still applies, so a
+    voicemail greeting that starts late is still no answer, and her audio stops. No person within consult_first_speech
+    is no answer, unless she spoke first: then consult_silence of quiet (her own words count as sound) with no words
+    from the colleague is no answer. Once a person has spoken, consult_silence with nobody speaking (neither the
+    colleague nor Keeva) and no decision is declined, and a yes counts only if they spoke after she started asking. A
+    hang-up, the AI dropping out, or no decision within consult_decision is declined (no answer if nobody spoke).
+    consult_speak_first, consult_first_speech and consult_decision count from the moment the colleague's audio
     connects. Not starting at all (a busy Gemini gets one more try) is declined. The result is settled before the
-    leg's audio ends, because the dialplan asks /consult-result the moment it does."""
+    leg's audio ends, because the dialplan asks /consult-result the moment it does. When the leg ends, one log line
+    says what reached Keeva from the colleague's phone (frame counts and levels, never words)."""
 
     def __init__(self, consult: ConsultContext, bridge, reader: asyncio.StreamReader, writer, *,
                  timing: Timing) -> None:
@@ -360,13 +374,22 @@ class ConsultSession:
         self._line_heard_at = 0.0  # when the colleague's line last carried sound loud enough to be speech
         self._early_yeses = 0  # yeses reported before the colleague had answered Keeva's question
         self._words_before_asking = 0  # the colleague's transcribed words when Keeva started asking
+        self._spoke_first_at = 0.0  # when Keeva was prompted to speak into a quiet line (0: she wasn't)
         self._out_levels: deque[tuple[float, int]] = deque()
         self._echo_ratio = 10 ** (-timing.echo_margin_db / 20)
+        # Diagnostics for the log line at the end of the leg (levels and counts only, never words).
+        self._answered = 0.0
+        self._connect_took: float | None = None
+        self._frames_in = 0  # audio frames read from the colleague's phone
+        self._first_frame_after: float | None = None  # seconds after the answer
+        self._loudest_in = 0  # loudest frame after the echo gate, before noise reduction
+        self._loudest_cleaned = 0  # ...and after it: what Gemini was sent
+        self._model_audio_seen = False  # any of Keeva's audio arrived from Gemini
 
     async def run(self) -> ConsultResult:
-        answered = time.monotonic()  # the colleague's audio has just connected: their clocks start now
+        answered = self._answered = time.monotonic()  # the colleague's audio has just connected: their clocks start now
         tasks: list[asyncio.Task] = []
-        self._later_tasks: list[asyncio.Task] = []  # decision waits started after an early yes
+        self._later_tasks: list[asyncio.Task] = []  # decision waits after an early yes, the speak-first prompt
         result = None
         try:
             # Started before the Gemini connection, and independent of it: Asterisk's AudioSocket() ends a leg
@@ -381,6 +404,8 @@ class ConsultSession:
                             self.consult.call_uuid, type(exc).__name__)
                 result = ConsultResult(DECLINED)
                 return result
+            finally:
+                self._connect_took = time.monotonic() - answered
             inbound = asyncio.create_task(self._pump_inbound(), name="consult-inbound")
             model_audio = asyncio.create_task(self._receive_model_audio(), name="consult-model-audio")
             decision = asyncio.create_task(self._next_decision(), name="consult-tools")
@@ -419,12 +444,28 @@ class ConsultSession:
             self.writer.close()
             with suppress(Exception):
                 await self.writer.wait_closed()
+            self._log_diagnostics()
             log.info("Call %s: the colleague's leg ended (%s)", self.consult.call_uuid, final.outcome)
 
+    def _log_diagnostics(self) -> None:
+        """What reached Keeva from the colleague's phone, so a leg that heard nobody shows why: no sound from the
+        phone, sound that noise reduction took away, or sound Gemini never transcribed. Counts and levels only."""
+        def yes(flag: object) -> str:
+            return "yes" if flag else "no"
+
+        first = "none" if self._first_frame_after is None else f"{self._first_frame_after:.1f}s"
+        connect = "none" if self._connect_took is None else f"{self._connect_took:.1f}s"
+        transcribed = any(t["speaker"] == "caller" for t in getattr(self.bridge, "transcripts", ()))
+        log.info("Call %s: colleague's leg: connect %s, first audio at %s, %d frames, loudest %d (after noise "
+                 "reduction %d), colleague transcribed: %s, Keeva's audio: %s, spoke first: %s",
+                 self.consult.call_uuid, connect, first, self._frames_in, self._loudest_in, self._loudest_cleaned,
+                 yes(transcribed), yes(self._model_audio_seen), yes(self._spoke_first_at))
+
     async def _connect(self, answered: float) -> None:
-        """Open the leg's Live session (Keeva doesn't speak first). A busy or briefly unavailable Gemini (429, 503, as
-        for a caller) is tried once more. All within the colleague's first-speech window: past it, they'd have been
-        listening to silence for too long, and the leg would end as no answer anyway. Raises if it couldn't."""
+        """Open the leg's Live session (no greeting: she waits for the colleague, see _speak_first). A busy or briefly
+        unavailable Gemini (429, 503, as for a caller) is tried once more. All within the colleague's first-speech
+        window: past it, they'd have been listening to silence for too long, and the leg would end as no answer anyway.
+        Raises if it couldn't."""
         deadline = answered + min(self.timing.connect_timeout, self.timing.consult_first_speech)
         for attempt in range(1, CONNECT_TRIES + 1):
             try:
@@ -468,8 +509,15 @@ class ConsultSession:
                     return self._undecided(), None
                 now = time.monotonic()
                 elapsed = now - start
-                if not self._person and elapsed >= timing.consult_first_speech:
+                if not self._person and not self._spoke and elapsed >= timing.consult_speak_first:
+                    self._speak_first()
+                if not self._person and not self._spoke_first_at and elapsed >= timing.consult_first_speech:
                     log.info("Call %s: nobody spoke on the colleague's leg", self.consult.call_uuid)
+                    return ConsultResult(NO_ANSWER), None
+                if (not self._person and self._spoke_first_at
+                        and now - max(self._last_sound(), self._spoke_first_at) >= timing.consult_silence):
+                    log.info("Call %s: Keeva spoke first, but nobody answered on the colleague's leg",
+                             self.consult.call_uuid)
                     return ConsultResult(NO_ANSWER), None
                 if self._person and now - self._last_sound() >= timing.consult_silence:
                     log.info("Call %s: the colleague went quiet without an answer", self.consult.call_uuid)
@@ -524,7 +572,9 @@ class ConsultSession:
         if self._recording:
             return
         heard = " ".join(t["text"] for t in self.bridge.transcripts if t["speaker"] == "caller")
-        if (RECORDING_AFTER_A_PERSON if self._spoke else RECORDING).search(heard):
+        # The short list only once a person has been heard and asked: after Keeva spoke first into a quiet line,
+        # whatever starts talking is checked against the full list until it's taken for a person.
+        if (RECORDING_AFTER_A_PERSON if self._spoke and self._person else RECORDING).search(heard):
             self._recording = True
             self._outbuf.clear()
             self._held.clear()
@@ -536,6 +586,24 @@ class ConsultSession:
             self._words_before_asking = len(self._colleague_words())
             self._outbuf.extend(self._held)
             self._held.clear()
+
+    def _speak_first(self) -> None:
+        """A quiet line consult_speak_first after the answer: Keeva starts asking now, and her audio goes straight out.
+        If Gemini has already begun a reply of its own, that is let out instead of prompting a second one over it."""
+        self._spoke_first_at = time.monotonic()
+        self._spoke = True
+        self._words_before_asking = len(self._colleague_words())
+        log.info("Call %s: the colleague hasn't spoken; Keeva speaks first", self.consult.call_uuid)
+        if self._held:
+            self._outbuf.extend(self._held)
+            self._held.clear()
+            return
+
+        async def prompt() -> None:
+            with suppress(Exception):  # a closed or failed session: the leg's clocks end it as no answer
+                await self.bridge.notify(SPEAK_FIRST)
+
+        self._later_tasks.append(asyncio.create_task(prompt(), name="consult-speak-first"))
 
     def _line_settled(self) -> bool:
         """No new words from the colleague's line for consult_settle: their turn is over, and its transcript (which can
@@ -565,11 +633,17 @@ class ConsultSession:
             kind, payload = frame
             if kind != KIND_AUDIO:
                 continue  # keypad digits mean nothing here, and are never logged
+            self._frames_in += 1
+            if self._first_frame_after is None:
+                self._first_frame_after = time.monotonic() - self._answered
             audio = self._gate_echo(payload)
+            self._loudest_in = max(self._loudest_in, frame_rms(audio))
             if denoiser is not None:
                 audio = denoiser.process(audio)
             if audio:
-                if frame_rms(audio) >= self.timing.speech_rms:
+                level = frame_rms(audio)
+                self._loudest_cleaned = max(self._loudest_cleaned, level)
+                if level >= self.timing.speech_rms:
                     self._line_heard_at = time.monotonic()
                 await self.bridge.send_audio(resampler.convert(audio))
 
@@ -588,6 +662,7 @@ class ConsultSession:
                 self._reply_done = True
                 self._listen()
                 continue
+            self._model_audio_seen = True
             self._listen()  # transcription of the line usually arrives first; check it before this audio goes out
             if self._recording:
                 continue
