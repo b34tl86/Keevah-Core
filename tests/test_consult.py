@@ -675,6 +675,34 @@ async def test_a_reply_still_arriving_when_the_greeting_is_forced_never_goes_out
     assert time.monotonic() - started >= QUIET.consult_first_speech  # the greeting was forced, not sent at 0.1 s
 
 
+async def test_a_greeting_forced_over_an_interrupted_reply_still_plays():
+    """Gemini usually answers the greeting prompt by interrupting the reply it was making: that reply is gone, and
+    the greeting that follows goes out (it isn't held, which would leave the line silent: the original bug)."""
+    writer, session = FakeWriter(), LiveSession([])
+    script = [[KEEVA_LONG, CALLER_DETAILS, When(lambda: prompted(session)), KEEVA_LONG,
+               content_msg(interrupted=True), *greets(session)[1:]],
+              [When(lambda: len(spoken(writer)) >= 10), heard("Hello?"), Pause(), KEEVA,
+               said("John Doe is calling. Can you take the call?"), complete()]]
+    consult, result, writer, session = await leg(script, writer=writer, session=session, timing=QUIET)
+    assert result == ConsultResult(DECLINED) and len(prompted(session)) == 1  # a person, who never answered
+    assert 20 <= len(spoken(writer)) <= 22  # the greeting and her question, none of the interrupted reply
+
+
+async def test_a_hello_before_her_greeting_begins_is_answered_as_a_first_turn():
+    """Prompted to greet, but the colleague says "Hello?" before any of it has arrived: Gemini's reply is to them
+    (it may introduce the caller and ask), so it's held and checked as any first turn, and their yes counts."""
+    writer, session = FakeWriter(), LiveSession([])
+    script = [[When(lambda: prompted(session)), heard("Hello?"), Pause(0.05), KEEVA_QUESTION,
+               said("Hi, it's Keeva at reception. John Doe from Globex is calling. Can you take the call?"),
+               complete()],
+              [When(lambda: len(spoken(writer)) >= 90), heard("Yes, I'll take it."),
+               decision(person=True, accept=True)],
+              [KEEVA, said("Thanks, putting them through now.")]]
+    consult, result, writer, session = await leg(script, writer=writer, session=session, timing=QUIET)
+    assert result == ConsultResult(ACCEPTED) and consult.person_heard
+    assert len(spoken(writer)) >= 100 + 10  # her whole reply (not cut as a greeting), then her thanks
+
+
 async def test_a_greeting_that_runs_on_is_cut_off(caplog):
     """consult_greeting_max of the greeting goes out at most: past it she may be going on to the caller's details.
     The rest of that reply is dropped, and her next reply (to a person) is held and sent as usual."""
