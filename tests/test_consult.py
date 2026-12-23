@@ -636,7 +636,7 @@ async def test_when_the_greeting_is_due():
     now = time.monotonic()
     session._line_heard_at = now  # the line has just carried sound
     assert not session._greet_due(0.15, now)
-    assert session._greet_due(0.15, now + QUIET.consult_settle)
+    assert session._greet_due(0.15, now + QUIET.consult_settle + 0.01)  # a hair past it: float sums can round under
     assert not session._greet_due(0.05, now + 1)  # before consult_speak_first
     assert session._greet_due(QUIET.consult_first_speech, now)  # at consult_first_speech, sound or not
     session._held.extend(b"\x10\x27" * 160)  # a reply of hers to nobody, still arriving

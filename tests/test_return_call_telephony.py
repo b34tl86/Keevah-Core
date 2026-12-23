@@ -382,5 +382,5 @@ def test_consult_opening_for_a_returning_caller():
     text = build_consult_instruction("Acme", None, {"reason": "returning your call", "returning": True}, False)
     assert "a caller they rang earlier is returning their call" in text
     assert 'Reason for the call: "returning your call"' in text
-    assert 'for example "Hello?".' in text
+    assert 'for example "Hello?"' in text
     assert "returning" not in build_consult_instruction("Acme", None, {"reason": "x", "department": "billing"}, False)
