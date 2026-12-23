@@ -91,10 +91,19 @@ ACCEPT_NEXT = "Thank them in a few words and say you're putting the caller throu
 MEETING_ACCEPT_NEXT = "Thank them in a few words and say you're joining them in now. Then stop speaking."
 DECLINE_NEXT = "Thank them in a few words and say goodbye. Don't repeat the caller's details."
 NOBODY_NEXT = "Say nothing. The call ends now."
-# A quiet line consult_speak_first after the answer (see ConsultSession): many people pick up and wait to hear who.
-SPEAK_FIRST = ("[The colleague has picked up but hasn't spoken yet. Speak first now: greet them and say who you are, "
-               "then tell them who is calling and why, and ask your question, as your instructions say. Then stop "
-               "speaking and wait for their answer.]")
+
+
+def greeting_words(receptionist_name: str | None) -> str:
+    """What Keeva says into a quiet line (see ConsultSession): who she is, and nothing about the caller."""
+    return f"Hi, it's {_plain_name(receptionist_name) or 'Keeva'} from reception. Are you there?"
+
+
+def speak_first_prompt(receptionist_name: str | None) -> str:
+    """The prompt for a quiet line consult_speak_first after the answer: many people pick up and wait to hear who it
+    is. A greeting only: the line may still turn out to be a voicemail, so no caller details until a person answers."""
+    words = greeting_words(receptionist_name)
+    return (f"[The colleague has picked up but hasn't spoken yet. Greet them only: say \"{words}\" and then stop and "
+            "wait. Don't say who is calling or why until they answer.]")
 
 
 def _meeting(summary: dict) -> dict | None:
@@ -275,10 +284,9 @@ def build_consult_instruction(organisation: str, receptionist_name: str | None, 
     return f"""You are {me}. {opening} Your only job on this call: tell the colleague who is calling and why, {job}, and report their answer with `report_decision`.
 
 ## Wait for a person
-- Say nothing until a person speaks, for example {greeting}.
+- Say nothing until a person speaks, for example {greeting}, unless you're told they've picked up and are waiting: then only greet them ("{greeting_words(receptionist_name)}") and stop. Give no caller details until a person answers you.
 - If what you hear is music, a recorded menu or queue message, a voicemail greeting or any other recording, don't speak at all: call `report_decision` with person false straight away. Never give the caller's details to a recording or a voicemail.
-- If you hear nothing, stay silent; the call ends by itself.
-- If you're told the colleague has picked up but hasn't spoken yet, speak first: greet them, say who you are, then go on as below. If a recording starts instead, stop and call `report_decision` with person false.
+- If you hear nothing, stay silent (apart from that one greeting, if you're told to give it); the call ends by itself.
 
 ## Once a person answers
 - In one or two short sentences, say who is calling, where from and why{", and that it's urgent" if urgent else ""}.{remind} Then ask: "{question}" and stop speaking: wait for their answer. Never report a yes they haven't said.
@@ -343,14 +351,16 @@ class ConsultSession:
     is dropped. So is a reply Gemini cuts short because the line kept talking.
 
     Many people pick up and wait to hear who it is. So if no words have been heard consult_speak_first after the answer
-    (and Gemini is connected), Keeva speaks first: she's prompted once (SPEAK_FIRST) to introduce herself and the
-    caller and ask, and from then on her audio goes straight out (anything already held goes with it, instead of a
-    prompt for a second reply). Until a person's words are heard, the full recording list still applies, so a
-    voicemail greeting that starts late is still no answer, and her audio stops. No person within consult_first_speech
-    is no answer, unless she spoke first: then consult_silence of quiet (her own words count as sound) with no words
-    from the colleague is no answer. Once a person has spoken, consult_silence with nobody speaking (neither the
-    colleague nor Keeva) and no decision is declined, and a yes counts only if they spoke after she started asking. A
-    hang-up, the AI dropping out, or no decision within consult_decision is declined (no answer if nobody spoke).
+    (Gemini connected, the line quiet for consult_settle, no reply of hers half-generated; at consult_first_speech
+    whatever the line is doing), Keeva greets them, once: "Hi, it's Keeva from reception. Are you there?"
+    (speak_first_prompt). Only that greeting goes straight out; anything she had generated before it is dropped. It
+    is not asking: nothing about the caller, _spoke stays false, and from there on everything is as above (the full
+    recording list, her reply held until a person's whole first turn is checked, their words before her question not
+    counting as an answer). After the greeting, no person within consult_silence of her last words is no answer;
+    without one, no person within consult_first_speech is no answer. Once a person has spoken, consult_silence with
+    nobody speaking (neither the colleague nor Keeva) and no decision is declined, and a yes counts only if they
+    spoke after she started asking. A hang-up, the AI dropping out, or no decision within consult_decision is
+    declined (no answer if nobody spoke).
     consult_speak_first, consult_first_speech and consult_decision count from the moment the colleague's audio
     connects. Not starting at all (a busy Gemini gets one more try) is declined. The result is settled before the
     leg's audio ends, because the dialplan asks /consult-result the moment it does. When the leg ends, one log line
@@ -374,7 +384,10 @@ class ConsultSession:
         self._line_heard_at = 0.0  # when the colleague's line last carried sound loud enough to be speech
         self._early_yeses = 0  # yeses reported before the colleague had answered Keeva's question
         self._words_before_asking = 0  # the colleague's transcribed words when Keeva started asking
-        self._spoke_first_at = 0.0  # when Keeva was prompted to speak into a quiet line (0: she wasn't)
+        self._spoke_first_at = 0.0  # when Keeva was prompted to greet a quiet line (0: she wasn't)
+        self._greeting = False  # her greeting into the quiet line is being generated: its audio goes straight out
+        self._greeting_audio = False  # ...and some of it has arrived
+        self._inbound_started = False
         self._out_levels: deque[tuple[float, int]] = deque()
         self._echo_ratio = 10 ** (-timing.echo_margin_db / 20)
         # Diagnostics for the log line at the end of the leg (levels and counts only, never words).
@@ -406,6 +419,7 @@ class ConsultSession:
                 return result
             finally:
                 self._connect_took = time.monotonic() - answered
+            self._inbound_started = True
             inbound = asyncio.create_task(self._pump_inbound(), name="consult-inbound")
             model_audio = asyncio.create_task(self._receive_model_audio(), name="consult-model-audio")
             decision = asyncio.create_task(self._next_decision(), name="consult-tools")
@@ -453,13 +467,17 @@ class ConsultSession:
         def yes(flag: object) -> str:
             return "yes" if flag else "no"
 
-        first = "none" if self._first_frame_after is None else f"{self._first_frame_after:.1f}s"
         connect = "none" if self._connect_took is None else f"{self._connect_took:.1f}s"
+        if not self._inbound_started:  # Gemini never connected, so the phone's audio was never read
+            inbound = "inbound: not started"
+        else:
+            first = "none" if self._first_frame_after is None else f"{self._first_frame_after:.1f}s"
+            inbound = (f"first audio at {first}, {self._frames_in} frames, loudest {self._loudest_in} "
+                       f"(after noise reduction {self._loudest_cleaned})")
         transcribed = any(t["speaker"] == "caller" for t in getattr(self.bridge, "transcripts", ()))
-        log.info("Call %s: colleague's leg: connect %s, first audio at %s, %d frames, loudest %d (after noise "
-                 "reduction %d), colleague transcribed: %s, Keeva's audio: %s, spoke first: %s",
-                 self.consult.call_uuid, connect, first, self._frames_in, self._loudest_in, self._loudest_cleaned,
-                 yes(transcribed), yes(self._model_audio_seen), yes(self._spoke_first_at))
+        log.info("Call %s: colleague's leg: connect %s, %s, colleague transcribed: %s, Keeva's audio: %s, "
+                 "spoke first: %s", self.consult.call_uuid, connect, inbound, yes(transcribed),
+                 yes(self._model_audio_seen), yes(self._spoke_first_at))
 
     async def _connect(self, answered: float) -> None:
         """Open the leg's Live session (no greeting: she waits for the colleague, see _speak_first). A busy or briefly
@@ -509,13 +527,13 @@ class ConsultSession:
                     return self._undecided(), None
                 now = time.monotonic()
                 elapsed = now - start
-                if not self._person and not self._spoke and elapsed >= timing.consult_speak_first:
+                if self._greet_due(elapsed, now):
                     self._speak_first()
                 if not self._person and not self._spoke_first_at and elapsed >= timing.consult_first_speech:
                     log.info("Call %s: nobody spoke on the colleague's leg", self.consult.call_uuid)
                     return ConsultResult(NO_ANSWER), None
                 if (not self._person and self._spoke_first_at
-                        and now - max(self._last_sound(), self._spoke_first_at) >= timing.consult_silence):
+                        and now - self._keeva_last_sound() >= timing.consult_silence):
                     log.info("Call %s: Keeva spoke first, but nobody answered on the colleague's leg",
                              self.consult.call_uuid)
                     return ConsultResult(NO_ANSWER), None
@@ -572,9 +590,7 @@ class ConsultSession:
         if self._recording:
             return
         heard = " ".join(t["text"] for t in self.bridge.transcripts if t["speaker"] == "caller")
-        # The short list only once a person has been heard and asked: after Keeva spoke first into a quiet line,
-        # whatever starts talking is checked against the full list until it's taken for a person.
-        if (RECORDING_AFTER_A_PERSON if self._spoke and self._person else RECORDING).search(heard):
+        if (RECORDING_AFTER_A_PERSON if self._spoke else RECORDING).search(heard):
             self._recording = True
             self._outbuf.clear()
             self._held.clear()
@@ -587,21 +603,41 @@ class ConsultSession:
             self._outbuf.extend(self._held)
             self._held.clear()
 
+    def _keeva_last_sound(self) -> float:
+        """The last moment Keeva's own voice was on the leg (her greeting at the earliest): after greeting a quiet
+        line, the colleague has consult_silence from then to say something."""
+        if self._outbuf:
+            return time.monotonic()
+        return max(self._spoke_first_at, self._last_model_audio, self._last_played)
+
+    def _greet_due(self, elapsed: float, now: float) -> bool:
+        """Time to greet a quiet line: no words yet, consult_speak_first since the answer, the line quiet for
+        consult_settle (they may be mid-word) and no reply of hers half-generated; at consult_first_speech, regardless.
+        Once per leg."""
+        timing = self.timing
+        if self._person or self._spoke or self._spoke_first_at or self._recording:
+            return False
+        if elapsed < timing.consult_speak_first:
+            return False
+        if elapsed >= timing.consult_first_speech:
+            return True
+        heard_at = max(self._line_heard_at, getattr(self.bridge, "caller_heard_at", 0.0) or 0.0)
+        replying = bool(self._held) and not self._reply_done
+        return now - heard_at >= timing.consult_settle and not replying
+
     def _speak_first(self) -> None:
-        """A quiet line consult_speak_first after the answer: Keeva starts asking now, and her audio goes straight out.
-        If Gemini has already begun a reply of its own, that is let out instead of prompting a second one over it."""
+        """Greet the quiet line: only the greeting goes straight out. It isn't asking (_spoke stays false), and
+        whatever Gemini generated before it, with no person heard, is dropped."""
         self._spoke_first_at = time.monotonic()
-        self._spoke = True
-        self._words_before_asking = len(self._colleague_words())
-        log.info("Call %s: the colleague hasn't spoken; Keeva speaks first", self.consult.call_uuid)
-        if self._held:
-            self._outbuf.extend(self._held)
-            self._held.clear()
-            return
+        self._held.clear()
+        self._reply_done = False
+        self._greeting, self._greeting_audio = True, False
+        log.info("Call %s: the colleague hasn't spoken; Keeva greets them first", self.consult.call_uuid)
+        prompt_text = speak_first_prompt(self.consult.settings.get("receptionist_name"))
 
         async def prompt() -> None:
             with suppress(Exception):  # a closed or failed session: the leg's clocks end it as no answer
-                await self.bridge.notify(SPEAK_FIRST)
+                await self.bridge.notify(prompt_text)
 
         self._later_tasks.append(asyncio.create_task(prompt(), name="consult-speak-first"))
 
@@ -657,9 +693,13 @@ class ConsultSession:
                 self._outbuf.clear()
                 self._held.clear()
                 self._reply_done = False
+                # Her greeting, if that's what was cut short: what follows is held as usual.
+                self._greeting = self._greeting_audio = False
                 continue
             if item is REPLY_DONE:
                 self._reply_done = True
+                if self._greeting_audio:  # her greeting is complete: her next reply waits for a person, as usual
+                    self._greeting = self._greeting_audio = False
                 self._listen()
                 continue
             self._model_audio_seen = True
@@ -667,7 +707,9 @@ class ConsultSession:
             if self._recording:
                 continue
             self._reply_done = False
-            (self._outbuf if self._spoke else self._held).extend(resampler.convert(item))
+            if self._greeting:
+                self._greeting_audio = True
+            (self._outbuf if self._spoke or self._greeting else self._held).extend(resampler.convert(item))
             self._last_model_audio = time.monotonic()
 
     async def _pace_outbound(self) -> None:

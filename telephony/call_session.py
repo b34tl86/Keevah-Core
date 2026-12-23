@@ -204,8 +204,9 @@ class Timing:
     # the ring time plus consult_decision on any outcome but a yes.
     consult_start: float = 5.0        # after the answer, the colleague's leg reaches /consult by then, or nobody's there
     consult_first_speech: float = 6.0  # the colleague's leg: no person speaks within this = no answer
-    consult_speak_first: float = 2.0  # ...but a quiet line this long after the answer hears Keeva first: many people
-                                      # pick up and wait. Then consult_silence of quiet after her words = no answer
+    consult_speak_first: float = 2.0  # ...but a quiet line this long after the answer hears Keeva greet them ("are you
+                                      # there?", no caller details): many people pick up and wait. Then no words
+                                      # within consult_silence of her last words = no answer
     consult_settle: float = 0.5       # Keeva's first words wait for this long without new words from the colleague
     consult_decision: float = 30.0    # after the answer: no yes or no by then = declined (no answer if nobody spoke)
     consult_silence: float = 15.0     # once a person has spoken: this long with nobody speaking = declined (gives a
