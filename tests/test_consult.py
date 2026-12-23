@@ -4,6 +4,7 @@ The consult registry, the colleague's leg (ConsultSession, with a real GeminiLiv
 and the round trip: the caller's call and the colleague's leg run through the telephony service as Asterisk would run
 them (FakeAsterisk plays [keevah-consult]). No network: in-memory audio sockets, fake AMI, fake Live sessions."""
 import asyncio
+import logging
 import re
 import time
 import uuid
@@ -136,11 +137,14 @@ def spoken(writer):
     return [frame for frame in audio_frames(writer) if any(frame)]
 
 
-async def leg(script, *, ask_notes=False, line=stays_on_the_line, timing=T, consult=None, writer=None):
+async def leg(script, *, ask_notes=False, line=stays_on_the_line, timing=T, consult=None, writer=None, session=None):
     """One colleague leg on its own: Gemini hears and says what `script` (fake Live session turns) holds, and `line`
     plays the colleague's phone. Returns (consult, result, writer to the colleague, Live session)."""
     consult = consult or consult_for(ask_notes)
-    session = LiveSession(script)
+    if session is None:
+        session = LiveSession(script)
+    else:
+        session.turns = list(script)
     bridge = make_consult_bridge(connector_for(session), "test-live-model", consult)
     reader, writer = asyncio.StreamReader(), writer or FakeWriter()
     phone = asyncio.create_task(line(reader))
@@ -476,6 +480,117 @@ async def test_a_yes_after_keevas_question_is_still_a_yes():
               [KEEVA, said("Thanks, putting them through now.")]]
     consult, result, writer, session = await leg(script, writer=writer)
     assert result == ConsultResult(ACCEPTED)
+
+
+# ------------------------------------------------------------------ a colleague who answers and waits
+
+QUIET = replace(T, consult_speak_first=0.1, consult_silence=0.4, consult_decision=3.0)
+
+
+def prompted(session):
+    """Keeva was told to speak first on the colleague's quiet line."""
+    return [turns for turns in session.client_content if "hasn't spoken" in str(turns)]
+
+
+def sends_sound(frames):
+    """The colleague's phone: `frames` frames of sound (a breath, a desk), then quiet. Nothing Gemini transcribes."""
+    async def line(reader):
+        for _ in range(frames):
+            reader.feed_data(encode_frame(KIND_AUDIO, tone(-20)))
+        await asyncio.Event().wait()
+    return line
+
+
+async def test_a_quiet_line_hears_keeva_first_and_a_yes_puts_the_caller_through():
+    """The production bug: the colleague picked up and waited for someone to speak, Keeva waited for them, and the leg
+    ended as no answer at consult_first_speech. Now, consult_speak_first into a quiet line, she's prompted once to
+    introduce the caller, her words go out at once (past consult_first_speech), and their yes counts."""
+    writer, session = FakeWriter(), LiveSession([])
+    script = [[When(lambda: prompted(session)), KEEVA_QUESTION,
+               said("Hi, it's Keeva at reception. John Doe from Globex is calling. Can you take it?"), complete()],
+              [When(lambda: len(spoken(writer)) >= 90), heard("Yes, I'll take it."),
+               decision(person=True, accept=True)],
+              [KEEVA, said("Thanks, putting them through now.")]]
+    consult, result, writer, session = await leg(script, writer=writer, session=session, timing=QUIET)
+    assert result == ConsultResult(ACCEPTED) and consult.person_heard
+    assert len(session.client_content) == 1 and len(prompted(session)) == 1  # prompted exactly once
+    assert len(spoken(writer)) >= 100 + 10  # her whole question (past consult_first_speech), then her thanks
+    ((response,),) = session.tool_responses
+    assert "putting the caller through" in response.response["next_step"]
+
+
+async def test_keeva_speaks_first_and_nobody_answers_is_no_answer_after_the_silence(caplog):
+    caplog.set_level(logging.INFO, logger="telephony.consult")
+    session = LiveSession([])
+    script = [[When(lambda: prompted(session)), KEEVA_QUESTION,
+               said("Hi, it's Keeva at reception. John Doe is calling. Can you take the call?"), complete()]]
+    started = time.monotonic()
+    consult, result, writer, session = await leg(script, session=session, timing=QUIET)
+    elapsed = time.monotonic() - started
+    assert result == ConsultResult(NO_ANSWER) and not consult.person_heard
+    assert len(spoken(writer)) >= 95  # not cut off at consult_first_speech (0.3 s) while she was still asking
+    assert 0.1 + 0.5 + 0.4 <= elapsed < 2.0, elapsed  # her question, then consult_silence; not consult_decision
+    messages = [r.getMessage() for r in caplog.records]
+    assert "Call call-1: Keeva spoke first, but nobody answered on the colleague's leg" in messages
+    assert not any("nobody spoke on the colleague's leg" in m for m in messages)
+    assert len(prompted(session)) == 1
+
+
+async def test_a_colleague_who_speaks_at_once_is_never_prompted():
+    """Their hello within consult_speak_first: as before, her reply waits for their first turn to be checked."""
+    writer = FakeWriter()
+    script = [[heard("Hello, billing."), Pause(0.2), KEEVA,
+               said("Hi, John Doe from Globex is calling about a disputed invoice. Can you take it?"), complete()],
+              [When(lambda: len(spoken(writer)) >= 10), Pause(0.05), heard("Yes, put them through."),
+               decision(person=True, accept=True)],
+              [KEEVA, said("Thanks, putting them through now.")]]
+    consult, result, writer, session = await leg(script, writer=writer, timing=replace(QUIET, consult_speak_first=0.05))
+    assert result == ConsultResult(ACCEPTED)
+    assert session.client_content == []  # a person spoke first: nothing to prompt
+
+
+async def test_a_voicemail_greeting_after_keeva_spoke_first_is_no_answer(caplog):
+    """A mailbox whose greeting starts late: she has spoken into the quiet line, but the greeting is checked against
+    the full recording list (no person has been heard), so the leg ends as no answer and the rest of her audio is
+    dropped."""
+    caplog.set_level(logging.INFO, logger="telephony.consult")
+    writer, session = FakeWriter(), LiveSession([])
+    script = [[When(lambda: prompted(session)), KEEVA_LONG, said("Hi, it's Keeva at reception."),
+               When(lambda: len(spoken(writer)) >= 10), heard("Hi, this is Sam's voicemail."), KEEVA_LONG,
+               said("John Doe from Globex is calling about a disputed invoice.")]]
+    consult, result, writer, session = await leg(script, writer=writer, session=session, timing=QUIET)
+    assert result == ConsultResult(NO_ANSWER) and not consult.person_heard
+    assert 10 <= len(spoken(writer)) < 100  # the start of her hello, never the rest, nor the caller's details
+    assert session.tool_responses == [] and writer.closed
+    assert any("a recording answered" in r.getMessage() for r in caplog.records)
+
+
+async def test_the_leg_logs_what_reached_keeva_from_the_colleagues_phone(caplog):
+    """One line when the leg ends: enough to tell a phone that sent no sound from a Gemini that heard none. Never what
+    anyone said."""
+    caplog.set_level(logging.INFO, logger="telephony.consult")
+    writer, session = FakeWriter(), LiveSession([])
+    script = [[When(lambda: prompted(session)), KEEVA_QUESTION,
+               said("Hi, it's Keeva at reception. John Doe is calling. Can you take the call?"), complete()],
+              [When(lambda: len(spoken(writer)) >= 90), heard("Yes, I'll take it."),
+               decision(person=True, accept=True)],
+              [KEEVA, said("Thanks, putting them through now.")]]
+    await leg(script, writer=writer, session=session, timing=QUIET, line=sends_sound(20))
+    messages = [r.getMessage() for r in caplog.records]
+    (line,) = [m for m in messages if "colleague's leg: connect" in m]
+    match = re.fullmatch(r"Call call-1: colleague's leg: connect \d+\.\ds, first audio at \d+\.\ds, 20 frames, "
+                         r"loudest (\d+) \(after noise reduction \d+\), colleague transcribed: yes, "
+                         r"Keeva's audio: yes, spoke first: yes", line)
+    assert match, line
+    assert int(match.group(1)) > 1000  # the -20 dBFS sound the phone sent (about 3270)
+    assert not any(word in m for m in messages for word in ("take it", "John Doe", "Keeva at reception"))
+
+    # A phone that sent nothing at all, and a Gemini that never answered.
+    caplog.clear()
+    await leg([[]], timing=T)
+    (line,) = [r.getMessage() for r in caplog.records if "colleague's leg: connect" in r.getMessage()]
+    assert ("first audio at none, 0 frames, loudest 0 (after noise reduction 0), colleague transcribed: no, "
+            "Keeva's audio: no, spoke first: no") in line
 
 
 # ------------------------------------------------------------------ the round trip, through the service
