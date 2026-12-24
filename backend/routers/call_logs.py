@@ -405,7 +405,7 @@ def share_staff_recipients(
     """The people on the call's own organisation's staff list a call can be emailed to (see _StaffGate), the
     organisation's mode, and how many were left out, by why (hidden: each of STAFF_REASONS; with people, they add up
     to the staff list). hidden_public is hidden["public"], kept for older dashboards. They have no Keevah account, so
-    they get no transcript and no link."""
+    they get no link, and the transcript only while the organisation allows it (transcripts)."""
     call = _call_in_scope(db, scope, call_id)
     tenant = db.get(Tenant, call.tenant_id)
     gate = _StaffGate(db, _members(db, call.tenant_id), tenant.staff_share_mode)
@@ -418,7 +418,8 @@ def share_staff_recipients(
         else:
             hidden[reason] += 1
     return {"people": sorted(people, key=lambda p: (p["name"].casefold(), p["key"])),
-            "hidden_public": hidden["public"], "mode": gate.mode, "hidden": hidden}
+            "hidden_public": hidden["public"], "mode": gate.mode, "hidden": hidden,
+            "transcripts": bool(tenant.staff_transcripts)}
 
 
 def _picked_staff(tenant: Tenant, picks: list[StaffPick], gate: _StaffGate) -> list[tuple[str, str]]:
@@ -464,7 +465,7 @@ def share_call(
     if body.transcript:
         if not scope.can(Cap.CALLS_TRANSCRIPTS):
             raise HTTPException(status.HTTP_403_FORBIDDEN, "You can't read transcripts, so you can't send one")
-        if staff:
+        if staff and not tenant.staff_transcripts:
             outsiders = _no_transcript_for([name for name, _ in staff])
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
                                 f"{outsiders} Untick Transcript, or leave them out.")
@@ -492,7 +493,8 @@ def share_call(
         done.add(to.lower())
         ok, why = email_service.send_call_to_member(db, tenant, call, config, to, sender, details=body.details,
                                                     summary=body.summary,
-                                                    transcript=body.transcript and not from_staff_list,
+                                                    transcript=body.transcript and (
+                                                        not from_staff_list or tenant.staff_transcripts),
                                                     link=not from_staff_list, intended=intended, actor=scope.user,
                                                     actor_role=scope.actor_role, request=request)
         if ok:

@@ -94,7 +94,7 @@ def test_staff_with_an_email_at_an_allowed_domain_are_offered(db, tenant, admin,
         {"key": "cat day", "name": "Cat Day", "email": "cat@test.com"},  # as the staff list saves it
         {"key": "dee name", "name": "Dee Name", "email": "dee@test.com"},
     ], "hidden_public": 0, "mode": "domains",  # the default: v1.23.0's rule
-        "hidden": {"no_email": 5, "domain": 4, "public": 0, "member": 1, "not_ascii": 0, "off": 0}}
+        "hidden": {"no_email": 5, "domain": 4, "public": 0, "member": 1, "not_ascii": 0, "off": 0}, "transcripts": False}
     # The members' list is as it was.
     members = admin_client.get(f"/api/call-logs/{call.id}/recipients").json()
     assert [(r["user_id"], r["email"]) for r in members] == [(admin.id, "admin@test.com")]
@@ -160,7 +160,7 @@ def test_staff_at_a_public_email_provider_are_never_offered(db, tenant, super_ad
     call = make_call_log(db, tenant)
     assert listed(admin_client, call) == {
         "people": [{"key": "bob lee", "name": "Bob Lee", "email": "bob@test.com"}], "hidden_public": 6, "mode": "domains",
-        "hidden": {"no_email": 0, "domain": 0, "public": 6, "member": 1, "not_ascii": 0, "off": 0}}
+        "hidden": {"no_email": 0, "domain": 0, "public": 6, "member": 1, "not_ascii": 0, "off": 0}, "transcripts": False}
     for key, name, address in (("gee mail", "Gee Mail", "gee@gmail.com"), ("oh look", "Oh Look", "o@outlook.com"),
                                ("sub gee", "Sub Gee", "sub@x.gmail.com")):
         response = share(admin_client, call, staff=[(key, address)])

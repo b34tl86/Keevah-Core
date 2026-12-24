@@ -77,6 +77,7 @@ NOTICE_PREVIEW_LIMIT = "10/minute"
 ERASE_LIMIT = "10/minute"
 WRONG_NAME = "Type the organisation's name exactly to confirm."
 STILL_ON = "Switch the organisation off first."
+STAFF_TRANSCRIPTS_NEED_TRANSCRIPTS = "You can't read transcripts, so you can't let them be sent to the staff directory"
 # Audit details: passwords are noted as changed (never their values); long texts as edited (not copied).
 CREDENTIAL_FIELDS = ("ami_password", "sip_password")
 LONG_TEXT_FIELDS = ("ai_persona_prompt", "staff_directory")  # staff_directory: names stay out of the audit
@@ -233,7 +234,7 @@ def tenant_view(db: Session, scope: OrgScope) -> TenantOut:
         subdomain="", pbx_host="", pbx_port=0, ami_username="", ai_persona_prompt="", ai_fallback_extension="",
         department_extensions=dict(tenant.department_extensions or {}) if staff else {},
         staff_directory=[StaffEntry(**person) for person in tenant.staff_directory or []] if staff else [],
-        staff_share_mode=tenant.staff_share_mode)
+        staff_share_mode=tenant.staff_share_mode, staff_transcripts=tenant.staff_transcripts)
 
 
 @router.get("", response_model=list[TenantOut])
@@ -347,7 +348,10 @@ def update_tenant(
     changes = {f: v for f, v in changes.items() if f in changed_now}  # the rest is already saved as sent
     # A staff list on its own touches no call, notice or phone wiring: no recordings, no Asterisk rewrite. Nor does
     # who on it a call can be emailed to.
-    side_effects = bool(set(changes) - {"staff_directory", "staff_share_mode", "wait_amber_seconds", "wait_red_seconds"})
+    if changes.get("staff_transcripts") is True and not scope.can(Cap.CALLS_TRANSCRIPTS):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, STAFF_TRANSCRIPTS_NEED_TRANSCRIPTS)
+    side_effects = bool(set(changes) - {"staff_directory", "staff_share_mode", "staff_transcripts",
+                                        "wait_amber_seconds", "wait_red_seconds"})
     if "wait_amber_seconds" in changes or "wait_red_seconds" in changes:
         amber = changes.get("wait_amber_seconds", tenant.wait_amber_seconds)
         red = changes.get("wait_red_seconds", tenant.wait_red_seconds)
@@ -508,6 +512,7 @@ def update_tenant(
     waiting_before = changed.pop("waiting_audio", None)  # and this, as what was chosen
     share_mode_changed = "staff_share_mode" in changed
     share_mode_before = changed.pop("staff_share_mode", None)  # and who calls can be emailed to
+    staff_transcripts_changed = changed.pop("staff_transcripts", None) is not None  # and whether with the transcript
     recording_changed = sorted(f for f in RECORDING_FIELDS if f in changed)  # audited on its own: names, not values
     for f in recording_changed:
         changed.pop(f)
@@ -542,6 +547,9 @@ def update_tenant(
     if share_mode_changed:
         _audit(db, "tenant.staff_share_mode_changed", scope, tenant, request,
                details={"field": "staff_share_mode", "from": share_mode_before, "to": tenant.staff_share_mode})
+    if staff_transcripts_changed:
+        _audit(db, "tenant.staff_transcripts_changed", scope, tenant, request,
+               details={"include": tenant.staff_transcripts})
     if details:
         _audit(db, "tenant.updated", scope, tenant, request, details=details)
     try:

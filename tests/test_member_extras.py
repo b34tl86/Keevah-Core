@@ -18,7 +18,7 @@ from backend.permissions import (
 from tests.conftest import authenticate, make_member
 
 H = {"X-CSRF-Token": "test-csrf-token"}
-ALL_GRANTABLE = ["appointments.manage", "appointments.view", "branding.manage", "calls.meetings", "calls.meetings_outside", "contacts.delete",
+ALL_GRANTABLE = ["appointments.manage", "appointments.view", "branding.manage", "calls.meetings", "calls.meetings_outside", "calls.resend_email", "contacts.delete",
                  "contacts.edit", "contacts.view", "guide.ask", "guide.view", "settings.sharing",
                  "settings.staff"]  # all the grantable ones
 
