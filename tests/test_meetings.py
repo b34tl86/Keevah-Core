@@ -434,7 +434,8 @@ async def test_drop_of_someone_who_joined_while_their_ring_looked_for_them(rig, 
         assert await asyncio.wait_for(adding, 2) == "added"  # they were added, then dropped: not "failed"
     assert guest.state == "left" and guest.dropped_by == "Ola Smith" and guest.joined_at is not None
     assert rig.rooms.hung_up.count(guest.channel) == 1  # dropped once, not hung up again as "never joined"
-    assert not [r for r in caplog.records if r.name == "telephony.meetings"]
+    # warnings only: an earlier test can leave logging at INFO, and the setup above logs at INFO
+    assert not [r for r in caplog.records if r.name == "telephony.meetings" and r.levelno >= logging.WARNING]
     assert guest.record()["outcome"] == "joined"
 
 
