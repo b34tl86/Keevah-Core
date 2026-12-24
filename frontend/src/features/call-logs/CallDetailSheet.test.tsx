@@ -740,6 +740,19 @@ describe("CallDetailRoute", () => {
     expect(bodies[0]).toMatchObject({ staff: [{ key: "bob lee", email: "bob@acme.example.com" }], transcript: true });
   });
 
+  it("offers no transcript to someone who may email calls but can't read transcripts themselves", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    mockShareRecipients(MEMBERS, STAFF, { transcripts: true });
+    const me = withCaps(makeMe("receptionist"), { add: ["calls.resend_email"], remove: ["calls.transcripts"] });
+    const { user } = renderCallLogs("/call-logs/101", me);
+    const dialog = await openShareDialog(user);
+    const transcript = within(dialog).getByRole("checkbox", { name: "Transcript" });
+    expect(transcript).toBeDisabled();
+    expect(transcript).not.toBeChecked();
+    expect(transcript).toHaveAccessibleDescription("You can't read transcripts, so you can't send one.");
+  });
+
   it("names every staff-directory person who rules out the transcript, and lets it back once they're removed", async () => {
     mockCallLogList();
     mockCallLogDetail();

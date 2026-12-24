@@ -16,6 +16,7 @@ import {
 import { Field, FieldDescription, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import { useCan } from "@/lib/capabilities";
 import { ApiError, errorMessage } from "@/lib/errors";
 import {
   SHARE_MAX,
@@ -105,6 +106,7 @@ export function ShareCallDialog({
 
 function ShareCallForm({ callId, onSent }: { callId: number; onSent: (line: string) => void }) {
   const id = useId();
+  const can = useCan();
   const recipients = useQuery(shareRecipientsQuery(callId));
   // Optional: if the staff list won't load, the members can still be picked.
   const staffRecipients = useQuery(shareStaffRecipientsQuery(callId));
@@ -129,7 +131,9 @@ function ShareCallForm({ callId, onSent }: { callId: number; onSent: (line: stri
   const blocked = chosen.filter((p) => !p.can_read_transcripts);
   // Staff-directory people rule the transcript out unless the organisation lets it go to them.
   const staffBlocked = staffRecipients.data?.transcripts === true ? [] : chosenStaff;
-  const transcript = parts.transcript && blocked.length === 0 && staffBlocked.length === 0;
+  // Only someone who reads transcripts can send one (the server refuses with 403 too).
+  const mayRead = can("calls.transcripts");
+  const transcript = mayRead && parts.transcript && blocked.length === 0 && staffBlocked.length === 0;
   const nothing = !parts.details && !parts.summary && !transcript;
   const loading = recipients.isPending || staffRecipients.isPending;
 
@@ -227,8 +231,8 @@ function ShareCallForm({ callId, onSent }: { callId: number; onSent: (line: stri
         <FieldLegend variant="label">Include</FieldLegend>
         {PARTS.map((part) => {
           const box = `${id}-${part.key}`;
-          const off = part.key === "transcript" && (blocked.length > 0 || staffBlocked.length > 0);
-          const why = [
+          const off = part.key === "transcript" && (!mayRead || blocked.length > 0 || staffBlocked.length > 0);
+          const why = !mayRead ? ["You can't read transcripts, so you can't send one."] : [
             ...(staffBlocked.length ? [notMembersHint(staffBlocked.map((p) => p.name))] : []),
             ...(blocked.length ? [`${blocked.map((p) => p.name).join(", ")} can't read transcripts, so it can't be included.`] : []),
           ];
