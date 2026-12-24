@@ -51,12 +51,14 @@ class TransferAttempt(BaseModel):
     reason: Literal["fallback", "taken", "sent"] | None = None
     # When it happened (ISO 8601, UTC), for "Taken by Sam Lee (Receptionist) at 10:42". Kept as sent: it goes into JSON.
     at: Annotated[str, StringConstraints(pattern=r"^\d{4}-\d{2}-\d{2}T[0-9:.+Z-]{8,20}$")] | None = None
+    # The transfer happened while the office was closed (#82): telephony sends true only then; the call log shows a moon.
+    after_hours: bool | None = None
 
     @model_serializer(mode="wrap")
     def _without_empty_dial_out(self, handler):
         """A transfer to a department or person is stored as before: the dial-out keys only when there is one."""
         data = handler(self)
-        for key in ("notes_yes", "dialled", "contact", "by", "reason", "at"):
+        for key in ("notes_yes", "dialled", "contact", "by", "reason", "at", "after_hours"):
             if data.get(key) is None:
                 data.pop(key, None)
         return data

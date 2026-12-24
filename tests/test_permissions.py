@@ -131,7 +131,7 @@ def test_every_tenant_update_field_has_a_capability():
     assert {f for f, c in TENANT_FIELD_CAPS.items() if c is None} == SUPER_ADMIN_TENANT_FIELDS
     assert {f for f, c in TENANT_FIELD_CAPS.items() if c == Cap.SETTINGS_DEPARTMENTS} == {
         "department_extensions", "department_options", "ai_fallback_extension",
-        "allow_live_transfer", "press_zero_enabled", "staff_extension_length", "staff_strip_prefixes",
+        "allow_live_transfer", "press_zero_enabled", "after_hours_press_zero_department", "staff_extension_length", "staff_strip_prefixes",
         "staff_match_caller_name", "stop_department_notes"}
     assert TENANT_FIELD_CAPS["staff_directory"] == (Cap.SETTINGS_DEPARTMENTS, Cap.SETTINGS_STAFF)  # either will do
     assert TENANT_FIELD_CAPS["opening_hours"] == Cap.SETTINGS_HOURS
