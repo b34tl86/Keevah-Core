@@ -6,10 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.35.0] - 2026-12-24
+
+Call transcripts can be emailed to staff-directory people when the organisation allows it, and one person can be given Email and share calls.
+
 ### Added
 
 - **Transcripts to the staff directory.** A new switch on Settings → Staff directory → Who calls can be emailed to, **Staff-directory people can be sent the transcript**, lets "Email this call to a member" include the transcript for staff-directory people too. It is off for every organisation. Turning it on needs Manage who calls can be emailed to and Read transcripts, and each change is in the audit log. They still get no link to the call.
 - **Email and share calls for one person.** Owners and Admins can give a member **Email and share calls** under Settings → Members → Extra access, for example a receptionist who sends calls on to colleagues. The members list shows it as "Sharing calls".
+
+## [1.34.3] - 2026-12-23
+
+A warm transfer no longer goes silent when the colleague answers and waits.
 
 ### Fixed
 
