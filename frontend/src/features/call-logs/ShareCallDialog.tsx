@@ -65,7 +65,7 @@ function leftOutLine(staff: ShareStaffRecipients | undefined): string | undefine
 const memberPick = (p: ShareRecipient) => `member:${p.user_id}`;
 const staffPick = (p: Pick<ShareStaffRecipient, "key">) => `staff:${p.key}`;
 
-/** Staff-directory people have no Keevah account, so no transcript can go to them. */
+/** Staff-directory people have no Keevah account, so no transcript can go to them unless the organisation allows it. */
 const notMembersHint = (names: string[]) =>
   names.length === 1
     ? `${names[0]} isn't a Keevah member, so they can't be sent a transcript.`
@@ -127,7 +127,9 @@ function ShareCallForm({ callId, onSent }: { callId: number; onSent: (line: stri
   const chosen = picked.flatMap((pick) => people.find((p) => memberPick(p) === pick) ?? []);
   const chosenStaff = picked.flatMap((pick) => staff.find((p) => staffPick(p) === pick) ?? []);
   const blocked = chosen.filter((p) => !p.can_read_transcripts);
-  const transcript = parts.transcript && blocked.length === 0 && chosenStaff.length === 0;
+  // Staff-directory people rule the transcript out unless the organisation lets it go to them.
+  const staffBlocked = staffRecipients.data?.transcripts === true ? [] : chosenStaff;
+  const transcript = parts.transcript && blocked.length === 0 && staffBlocked.length === 0;
   const nothing = !parts.details && !parts.summary && !transcript;
   const loading = recipients.isPending || staffRecipients.isPending;
 
@@ -225,9 +227,9 @@ function ShareCallForm({ callId, onSent }: { callId: number; onSent: (line: stri
         <FieldLegend variant="label">Include</FieldLegend>
         {PARTS.map((part) => {
           const box = `${id}-${part.key}`;
-          const off = part.key === "transcript" && (blocked.length > 0 || chosenStaff.length > 0);
+          const off = part.key === "transcript" && (blocked.length > 0 || staffBlocked.length > 0);
           const why = [
-            ...(chosenStaff.length ? [notMembersHint(chosenStaff.map((p) => p.name))] : []),
+            ...(staffBlocked.length ? [notMembersHint(staffBlocked.map((p) => p.name))] : []),
             ...(blocked.length ? [`${blocked.map((p) => p.name).join(", ")} can't read transcripts, so it can't be included.`] : []),
           ];
           const hint = off ? why.join(" ") : part.hint;

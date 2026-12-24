@@ -529,11 +529,15 @@ describe("CallDetailRoute", () => {
     { key: "bob lee", name: "Bob Lee", email: "bob@acme.example.com" },
     { key: "cy ray", name: "Cy Ray", email: "cy@acme.example.com" },
   ];
-  type StaffOptions = { hidden?: Partial<Record<StaffHiddenReason, number>>; mode?: StaffShareMode };
-  /** The staff-recipients answer: these people, who was left out and why, and the organisation's mode. */
-  const staffBody = (people: ShareStaffRecipient[], { hidden = {}, mode = "domains" }: StaffOptions = {}): ShareStaffRecipients => {
+  type StaffOptions = { hidden?: Partial<Record<StaffHiddenReason, number>>; mode?: StaffShareMode; transcripts?: boolean };
+  /** The staff-recipients answer: these people, who was left out and why, the organisation's mode, and whether they
+   * can be sent the transcript. */
+  const staffBody = (
+    people: ShareStaffRecipient[],
+    { hidden = {}, mode = "domains", transcripts = false }: StaffOptions = {},
+  ): ShareStaffRecipients => {
     const counts = { no_email: 0, domain: 0, public: 0, member: 0, not_ascii: 0, off: 0, ...hidden };
-    return { people, hidden_public: counts.public, mode, hidden: counts };
+    return { people, hidden_public: counts.public, mode, hidden: counts, transcripts };
   };
   /** Who a call can be emailed to: the organisation's members and, by default, nobody from its staff directory. */
   const shareRecipientHandlers = (members: ShareRecipient[] = MEMBERS, staff: ShareStaffRecipient[] = [], options?: StaffOptions) => [
@@ -709,6 +713,31 @@ describe("CallDetailRoute", () => {
     expect(bodies).toEqual([
       { user_ids: [1], staff: [{ key: "bob lee", email: "bob@acme.example.com" }], details: true, summary: true, transcript: false },
     ]);
+  });
+
+  it("lets the transcript go to staff-directory people when the organisation allows it", async () => {
+    mockCallLogList();
+    mockCallLogDetail();
+    const bodies: unknown[] = [];
+    server.use(
+      ...shareRecipientHandlers(MEMBERS, STAFF, { transcripts: true }),
+      http.post("/api/call-logs/:id/share", async ({ request }) => {
+        bodies.push(await request.json());
+        return HttpResponse.json({ sent: ["bob@acme.example.com"], failed: [] });
+      }),
+    );
+    const { user } = renderCallLogs("/call-logs/101");
+    const dialog = await openShareDialog(user);
+    await user.click(await within(dialog).findByRole("combobox", { name: /Send to/ }));
+    await user.click(await screen.findByRole("checkbox", { name: /Bob Lee/ }));
+    await user.keyboard("{Escape}");
+    const transcript = within(dialog).getByRole("checkbox", { name: "Transcript" });
+    expect(transcript).toBeEnabled();
+    await user.click(transcript);
+    expect(transcript).toBeChecked();
+    await user.click(within(dialog).getByRole("button", { name: "Send email" }));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toMatchObject({ staff: [{ key: "bob lee", email: "bob@acme.example.com" }], transcript: true });
   });
 
   it("names every staff-directory person who rules out the transcript, and lets it back once they're removed", async () => {

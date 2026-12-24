@@ -253,6 +253,7 @@ describe("MembersPage: extra access", () => {
       .filter((id) => id.includes("-extra-"));
     expect(boxes.map((id) => id.split("-extra-")[1])).toEqual([
       "contacts.view", "contacts.edit", "branding.manage", "settings.staff", "settings.sharing", "guide.view", "guide.ask", "calls.meetings", "calls.meetings_outside",
+      "calls.resend_email",
     ]);
   });
 

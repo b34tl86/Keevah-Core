@@ -668,6 +668,8 @@ export interface Tenant {
   /** Who on the staff directory a call can be emailed to: nobody, staff at the Owners' and Admins' own domains (the
    * default), or everyone with an address. */
   staff_share_mode?: StaffShareMode;
+  /** Staff-directory people can be sent a call's transcript too (off unless turned on). */
+  staff_transcripts?: boolean;
   /** Staff calling from their extension can ask Keevah to dial a UAE number, after keying in their PIN. */
   dial_out_enabled: boolean;
   /** Staff may send a call in progress to the fallback extension from the dashboard. */
@@ -792,6 +794,8 @@ export type TenantUpdate = Partial<Omit<TenantCreate, "ami_password" | "owner">>
   staff_match_caller_name?: boolean;
   /** settings.sharing only; audited as tenant.staff_share_mode_changed. */
   staff_share_mode?: StaffShareMode;
+  /** settings.sharing, and calls.transcripts to turn on; audited as tenant.staff_transcripts_changed. */
+  staff_transcripts?: boolean;
   dial_out_enabled?: boolean;
   allow_live_transfer?: boolean;
   return_calls_enabled?: boolean;

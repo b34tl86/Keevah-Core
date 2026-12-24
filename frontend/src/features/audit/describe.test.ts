@@ -213,6 +213,17 @@ describe("commercial launch pack events", () => {
     );
   });
 
+  it("say whether staff-directory people can be sent the transcript, and who was given Email and share calls", () => {
+    expect(eventLabel("tenant.staff_transcripts_changed")).toBe(
+      "Changed whether staff-directory people can be sent the transcript",
+    );
+    expect(eventSummary(event("tenant.staff_transcripts_changed", { include: true }))).toBe("On");
+    expect(eventSummary(event("tenant.staff_transcripts_changed", { include: false }))).toBe("Off");
+    expect(eventSummary(event("user.access_changed", { changes: { extra_caps: [[], ["calls.resend_email"]] } }))).toBe(
+      "Extra access: none → Email and share calls",
+    );
+  });
+
   it("say who calls can be emailed to now, and before", () => {
     expect(eventLabel("tenant.staff_share_mode_changed")).toBe("Changed who calls can be emailed to");
     const change = (from: string, to: string) =>

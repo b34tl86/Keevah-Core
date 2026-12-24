@@ -137,6 +137,7 @@ export const FIELD_SECTIONS: Record<string, SectionId> = {
   departments: "departments",
   staff: "staff",
   staff_share_mode: "staff-sharing",
+  staff_transcripts: "staff-sharing",
   staff_extension_length: "staff-recognition",
   staff_strip_prefixes: "staff-recognition",
   staff_match_caller_name: "staff-recognition",
@@ -772,6 +773,7 @@ export function makeSchema(isSuper: boolean) {
       .refine((v) => parsePrefixes(v).length <= MAX_PREFIXES, `Up to ${MAX_PREFIXES} prefixes.`),
     staff_match_caller_name: z.boolean(),
     staff_share_mode: z.enum(["off", "domains", "anyone"]),
+    staff_transcripts: z.boolean(),
     waiting_source: z.enum(["tone", "music", "custom", "silence"]),
     waiting_track: z.string(),
     waiting_file: z.string(),
@@ -869,6 +871,7 @@ export function valuesFrom(tenant: Tenant): SettingsValues {
     staff_strip_prefixes: (tenant.staff_strip_prefixes ?? []).join(", "),
     staff_match_caller_name: tenant.staff_match_caller_name ?? false,
     staff_share_mode: tenant.staff_share_mode ?? "domains",
+    staff_transcripts: tenant.staff_transcripts ?? false,
     ...waitingValues(tenant.waiting_audio),
   };
 }
@@ -1018,6 +1021,9 @@ export function buildPayload(values: SettingsValues, me: Me, saved: Tenant): Ten
   if (values.staff_share_mode !== (saved.staff_share_mode ?? "domains") && editable("staff_share_mode")) {
     body.staff_share_mode = values.staff_share_mode;
   }
+  if (values.staff_transcripts !== (saved.staff_transcripts ?? false) && editable("staff_transcripts")) {
+    body.staff_transcripts = values.staff_transcripts;
+  }
   if (isSuper) {
     body.name = values.name.trim();
     body.subdomain = values.subdomain.trim().toLowerCase();
@@ -1079,6 +1085,7 @@ const FIELD_CAPS: Record<string, Capability> = {
   staff_strip_prefixes: "settings.departments",
   staff_match_caller_name: "settings.departments",
   staff_share_mode: "settings.sharing",
+  staff_transcripts: "settings.sharing",
   dial_out_enabled: "dial_out.manage",
   outside_line_prefix: "dial_out.manage",
   return_calls_enabled: "settings.reception",
@@ -1142,6 +1149,7 @@ const DIRECT_FIELDS = [
   "staff_strip_prefixes",
   "staff_match_caller_name",
   "staff_share_mode",
+  "staff_transcripts",
   "time_zone",
   "retention_days",
   "activity_view_days",
@@ -1211,6 +1219,7 @@ const FIELD_LABELS: Record<string, string> = {
   staff_strip_prefixes: "Prefixes to take off",
   staff_match_caller_name: "Recognise staff by the caller ID name",
   staff_share_mode: "Who calls can be emailed to",
+  staff_transcripts: "Staff-directory people can be sent the transcript",
   waiting_audio: "Waiting audio",
 };
 const DEPT_PREFIX = "department_extensions.";

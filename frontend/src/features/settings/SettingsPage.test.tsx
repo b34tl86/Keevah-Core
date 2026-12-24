@@ -3387,6 +3387,61 @@ describe("SettingsPage: who calls can be emailed to (settings.sharing)", () => {
     expect(puts[0]).toEqual({ staff_share_mode: "off" });
   });
 
+  const TRANSCRIPTS = "Staff-directory people can be sent the transcript";
+  const LEAVES = "Transcripts then leave Keevah by email, word for word, to people with no Keevah account.";
+
+  it("has a transcripts switch, off to start with, that warns when on and saves", async () => {
+    const { puts } = mockTenantApi({ tenant: makeTenant({ staff_share_mode: "domains" }) });
+    const { user } = renderSettings({ page: "staff" });
+    const sharing = await card();
+    const box = within(sharing).getByRole("checkbox", { name: TRANSCRIPTS });
+    expect(box).not.toBeChecked();
+    expect(within(sharing).queryByText(LEAVES)).not.toBeInTheDocument();
+    await user.click(box);
+    expect(box).toBeChecked();
+    expect(box).toHaveAccessibleDescription(new RegExp(LEAVES.replace(/\./g, "\\.")));
+    await user.click(saveButton());
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]).toMatchObject({ staff_transcripts: true });
+  });
+
+  it("isn't sent from another page's save", async () => {
+    const { puts } = mockTenantApi({ tenant: makeTenant({ staff_transcripts: false }) });
+    const { user } = renderSettings({ page: "hours" });
+    await user.selectOptions(await screen.findByLabelText("Time zone"), "Asia/Dubai");
+    await user.click(saveButton());
+    await screen.findByText(SAVED);
+    expect(puts[0]).not.toHaveProperty("staff_transcripts");
+  });
+
+  it("can't be turned on by someone who can't read transcripts, but can be turned off", async () => {
+    const tenant = makeTenant({
+      staff_share_mode: "domains", staff_transcripts: true, staff_directory: [], department_extensions: {}, pbx_host: "",
+      pbx_port: 0, ami_username: "", ai_persona_prompt: "", ai_fallback_extension: "", subdomain: "",
+    });
+    const { puts } = mockTenantApi({ tenant });
+    const me = withCaps(makeMe("receptionist"), { add: ["settings.sharing"], remove: ["calls.transcripts"] });
+    const { user } = renderSettings({ me, page: "staff" });
+    const box = within(await card()).getByRole("checkbox", { name: TRANSCRIPTS });
+    expect(box).toBeChecked();
+    expect(box).toBeEnabled(); // on: it can still be turned off
+    await user.click(box);
+    expect(box).not.toBeChecked();
+    expect(box).toBeDisabled(); // off now, and they can't turn it back on
+    expect(box).toHaveAccessibleDescription(/Only someone who can read transcripts can turn this on\./);
+    await user.click(saveButton());
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]).toEqual({ staff_transcripts: false });
+  });
+
+  it("is disabled, with a note, while nobody on the staff directory can be emailed", async () => {
+    mockTenantApi({ tenant: makeTenant({ staff_share_mode: "off" }) });
+    renderSettings({ page: "staff" });
+    const box = within(await card()).getByRole("checkbox", { name: TRANSCRIPTS });
+    expect(box).toBeDisabled();
+    expect(box).toHaveAccessibleDescription(/Turned off: calls can't be emailed to the staff directory\./);
+  });
+
   it("gives each choice a 44 px target on phones", async () => {
     setWidth(375);
     try {
