@@ -177,7 +177,8 @@ class Access:
 # What an admin may give one person without changing their role (#60, #61). Nothing else can be an extra.
 PERSON_GRANTABLE: tuple[Cap, ...] = (Cap.CONTACTS_VIEW, Cap.CONTACTS_EDIT, Cap.CONTACTS_DELETE, Cap.APPOINTMENTS_VIEW,
                                      Cap.APPOINTMENTS_MANAGE, Cap.BRANDING_MANAGE, Cap.SETTINGS_STAFF, Cap.SETTINGS_SHARING, Cap.GUIDE_VIEW,
-                                     Cap.GUIDE_ASK, Cap.CALLS_MEETINGS, Cap.CALLS_MEETINGS_OUTSIDE)
+                                     Cap.GUIDE_ASK, Cap.CALLS_MEETINGS, Cap.CALLS_MEETINGS_OUTSIDE,
+                                     Cap.CALLS_RESEND_EMAIL)
 
 
 def with_implied(caps: Iterable[Cap]) -> frozenset[Cap]:
@@ -294,6 +295,7 @@ TENANT_FIELD_CAPS: dict[str, Cap | tuple[Cap, ...] | None] = {
     # Who on the staff list a call can be emailed to: its own capability, never the staff list's, so whoever edits the
     # list can't also widen where it sends calls.
     "staff_share_mode": Cap.SETTINGS_SHARING,
+    "staff_transcripts": Cap.SETTINGS_SHARING,  # turning it on also needs calls.transcripts (routers/tenants.py)
     "dial_out_enabled": Cap.DIAL_OUT_MANAGE, "outside_line_prefix": Cap.DIAL_OUT_MANAGE,
     "allow_live_transfer": Cap.SETTINGS_DEPARTMENTS,
     "waiting_audio": Cap.SETTINGS_RECEPTION,  # each department's own too: it's what callers hear, not routing

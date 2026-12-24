@@ -181,7 +181,7 @@ def test_contacts_and_appointments_view_are_explained():
 def test_person_grantable_is_the_extras_and_no_limited_built_in_has_them():
     assert PERSON_GRANTABLE == (Cap.CONTACTS_VIEW, Cap.CONTACTS_EDIT, Cap.CONTACTS_DELETE, Cap.APPOINTMENTS_VIEW,
                                 Cap.APPOINTMENTS_MANAGE, Cap.BRANDING_MANAGE, Cap.SETTINGS_STAFF, Cap.SETTINGS_SHARING, Cap.GUIDE_VIEW,
-                                Cap.GUIDE_ASK, Cap.CALLS_MEETINGS, Cap.CALLS_MEETINGS_OUTSIDE)
+                                Cap.GUIDE_ASK, Cap.CALLS_MEETINGS, Cap.CALLS_MEETINGS_OUTSIDE, Cap.CALLS_RESEND_EMAIL)
     # Every built-in role holds the two help permissions, Managers already edit staff, and Managers and Receptionists
     # start meetings (only Managers add outside numbers)
     help_caps = {Cap.GUIDE_VIEW, Cap.GUIDE_ASK}

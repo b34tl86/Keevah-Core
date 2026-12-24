@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Transcripts to the staff directory.** A new switch on Settings → Staff directory → Who calls can be emailed to, **Staff-directory people can be sent the transcript**, lets "Email this call to a member" include the transcript for staff-directory people too. It is off for every organisation. Turning it on needs Manage who calls can be emailed to and Read transcripts, and each change is in the audit log. They still get no link to the call.
+- **Email and share calls for one person.** Owners and Admins can give a member **Email and share calls** under Settings → Members → Extra access, for example a receptionist who sends calls on to colleagues. The members list shows it as "Sharing calls".
+
+### Fixed
+
+- **A warm transfer no longer goes silent when the colleague answers and waits.** Keeva used to wait for the colleague to speak first, so someone who picked up and waited heard nothing and the transfer ended as no answer. If they haven't spoken 2 seconds after answering, Keeva now greets them first ("Hi, it's Keeva from reception. Are you there?") and introduces the caller once they answer, so a voicemail that picks up silently still hears nothing about the caller. The telephony log also now says, for each colleague's leg, whether any sound reached Keeva from the colleague's phone and whether Gemini heard it.
+
 ## [1.34.2] - 2026-12-22
 
 Settings → Receptionist uses a left section rail and a 2×2 Bento grid.

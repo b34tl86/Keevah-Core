@@ -25,6 +25,14 @@ describe("members api", () => {
     expect(accessSummary({ ...base, extra_caps: ["settings.sharing", "settings.staff"] })).toBe(
       "Transcripts · All departments · Staff directory · Emailing calls",
     );
+    expect(accessSummary({ ...base, extra_caps: ["calls.resend_email", "settings.sharing"] })).toBe(
+      "Transcripts · All departments · Emailing calls · Sharing calls",
+    );
+    expect(EXTRA_ACCESS.find((e) => e.cap === "calls.resend_email")).toEqual({
+      cap: "calls.resend_email",
+      label: "Email and share calls",
+      hint: "Email a call's details, summary and, when they can read transcripts, the transcript, to members and staff-directory people.",
+    });
     expect(accessSummary({ ...base, extra_caps: ["guide.ask", "guide.view"] })).toBe("Transcripts · All departments · Ask for help");
     expect(accessSummary({ ...base, extra_caps: ["guide.view"] })).toBe("Transcripts · All departments · About Keevah");
     expect(accessSummary({ ...base, extra_caps: ["appointments.manage", "appointments.view"] })).toBe("Transcripts · All departments · Appointments: manage");

@@ -90,6 +90,7 @@ export const EXTRA_ACCESS: ReadonlyArray<{ cap: Capability; label: string; hint:
   { cap: "guide.ask", label: "Ask for help", hint: "Ask questions about using Keevah and get answers from its manuals. Questions are sent to Google's Gemini. Includes About Keevah." },
   { cap: "calls.meetings", label: "Start meetings", hint: "Bring colleagues into a call in progress and talk it over together." },
   { cap: "calls.meetings_outside", label: "Add outside numbers to meetings", hint: "Dial an outside number into a meeting. Includes starting meetings." },
+  { cap: "calls.resend_email", label: "Email and share calls", hint: "Email a call's details, summary and, when they can read transcripts, the transcript, to members and staff-directory people." },
 ];
 const EXTRA_CAPS = new Set<Capability>(EXTRA_ACCESS.map((e) => e.cap));
 
@@ -120,6 +121,7 @@ export function accessSummary(
   if (extras.includes("branding.manage")) parts.push("Branding");
   if (extras.includes("settings.staff")) parts.push("Staff directory");
   if (extras.includes("settings.sharing")) parts.push("Emailing calls");
+  if (extras.includes("calls.resend_email")) parts.push("Sharing calls");
   if (extras.includes("calls.meetings_outside")) parts.push("Meetings: outside numbers");
   else if (extras.includes("calls.meetings")) parts.push("Meetings");
   if (extras.includes("guide.ask")) parts.push("Ask for help");

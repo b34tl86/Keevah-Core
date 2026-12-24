@@ -422,6 +422,7 @@ class TenantUpdate(BaseModel):
     staff_strip_prefixes: StaffPrefixes | None = None
     staff_match_caller_name: bool | None = None
     staff_share_mode: StaffShareMode | None = None  # settings.sharing; audited on its own
+    staff_transcripts: bool | None = None  # settings.sharing, and calls.transcripts to turn on; audited on its own
     dial_out_enabled: bool | None = None
     allow_live_transfer: bool | None = None
     return_calls_enabled: bool | None = None
@@ -530,6 +531,7 @@ class TenantOut(BaseModel):
     staff_strip_prefixes: list[str] = Field(default_factory=list)
     staff_match_caller_name: bool = False
     staff_share_mode: StaffShareMode = "domains"  # who on the staff list a call can be emailed to; as it acts
+    staff_transcripts: bool = False  # whether staff-directory people can be sent a call's transcript
 
     @field_validator("staff_share_mode", mode="before")
     @classmethod

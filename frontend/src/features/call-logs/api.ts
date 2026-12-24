@@ -104,6 +104,8 @@ export interface ShareStaffRecipients {
   mode: StaffShareMode;
   /** How many on the staff directory were left out, by why; with people, they add up to the list. */
   hidden: Record<StaffHiddenReason, number>;
+  /** Whether they can be sent the transcript (Settings → Staff directory); absent from an older server: no. */
+  transcripts?: boolean;
 }
 
 /** The staff-directory people of the call's organisation it can be emailed to (admins). */

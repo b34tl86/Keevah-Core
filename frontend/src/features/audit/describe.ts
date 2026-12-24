@@ -128,6 +128,7 @@ const LABELS: Record<string, string> = {
   "waiting_audio.deleted": "Deleted waiting audio",
   "tenant.email_transcript_changed": "Changed the transcript in summary emails",
   "tenant.staff_share_mode_changed": "Changed who calls can be emailed to",
+  "tenant.staff_transcripts_changed": "Changed whether staff-directory people can be sent the transcript",
   "tenant.wiring_changed": "Changed the phone system wiring",
   "tenant.history_cleared": "Cleared an organisation's history",
   "tenant.removed": "Removed an organisation",
@@ -312,6 +313,7 @@ const EXTRA_ACCESS: Record<string, string> = {
   "guide.ask": "Ask for help",
   "calls.meetings": "Start meetings",
   "calls.meetings_outside": "Add outside numbers to meetings",
+  "calls.resend_email": "Email and share calls",
 };
 // Notice frustrated callers: what the receptionist does then.
 const FRUSTRATION_ACTIONS: Record<string, string> = {
@@ -564,6 +566,9 @@ export function eventSummary(event: AuditEvent): string {
   // Who calls can be emailed to now, then what it was.
   if (event.action === "tenant.staff_share_mode_changed" && typeof d.to === "string") {
     return typeof d.from === "string" ? `${staffShareModeLabel(d.to)} · before: ${staffShareModeLabel(d.from)}` : staffShareModeLabel(d.to);
+  }
+  if (event.action === "tenant.staff_transcripts_changed" && typeof d.include === "boolean") {
+    return d.include ? "On" : "Off";
   }
   if (event.action === "tenant.email_transcript_changed" && typeof d.include === "boolean") {
     return d.include ? "Transcript included" : "Transcript left out";

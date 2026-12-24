@@ -130,7 +130,7 @@ def test_domains_is_v1_23_0s_rule_and_says_why_people_were_left_out(db, tenant, 
     assert listed(admin_client, call) == {
         "people": [{"key": "bob lee", "name": "Bob Lee", "email": "bob@test.com"}],
         "hidden_public": 1, "mode": "domains",
-        "hidden": nothing_hidden(no_email=1, domain=1, public=1, member=1, not_ascii=1)}
+        "hidden": nothing_hidden(no_email=1, domain=1, public=1, member=1, not_ascii=1), "transcripts": False}
 
 
 def test_anyone_offers_staff_at_public_providers_and_unrelated_domains(db, tenant, super_admin, admin_client, mail):
@@ -147,7 +147,7 @@ def test_anyone_offers_staff_at_public_providers_and_unrelated_domains(db, tenan
         {"key": "duck duck", "name": "Duck Duck", "email": "dd@duck.com"},
         {"key": "far away", "name": "Far Away", "email": "far@unrelated.example"},
         {"key": "gee mail", "name": "Gee Mail", "email": "gee@gmail.com"},
-    ], "hidden_public": 0, "mode": "anyone", "hidden": nothing_hidden()}
+    ], "hidden_public": 0, "mode": "anyone", "hidden": nothing_hidden(), "transcripts": False}
     response = share(admin_client, call, staff=[("gee mail", "gee@gmail.com"), ("far away", "far@unrelated.example")])
     assert response.status_code == 200, response.text
     assert response.json() == {"sent": ["gee@gmail.com", "far@unrelated.example"], "failed": []}
@@ -186,7 +186,7 @@ def test_off_offers_nobody_and_refuses_a_staff_pick(db, tenant, super_admin, adm
     staff_list(db, tenant, ("Bob Lee", "bob@test.com"), ("Gee Mail", "gee@gmail.com"), ("No Mail", None))
     call = make_call_log(db, tenant)
     assert listed(admin_client, call) == {"people": [], "hidden_public": 0, "mode": "off",
-                                          "hidden": nothing_hidden(off=3)}
+                                          "hidden": nothing_hidden(off=3), "transcripts": False}
     for picks in ([("bob lee", "bob@test.com")], [("nobody", "x@test.com")]):
         response = share(admin_client, call, user_ids=[admin.id], staff=picks)
         assert response.status_code == 422
